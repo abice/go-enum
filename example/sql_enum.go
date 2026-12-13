@@ -119,10 +119,10 @@ func (x *ProjectStatus) Scan(value interface{}) (err error) {
 		return nil
 	}
 	scanFloatProjectStatus := func(value float64) error {
-		n := math.Trunc(value)
-		limit := math.Ldexp(1, strconv.IntSize-1)
-		if -limit <= n && n < limit {
-			*x = ProjectStatus(n)
+		nProjectStatus := math.Trunc(value)
+		limitProjectStatus := math.Ldexp(1, strconv.IntSize-1)
+		if -limitProjectStatus <= nProjectStatus && nProjectStatus < limitProjectStatus {
+			*x = ProjectStatus(nProjectStatus)
 			return nil
 		}
 		return strconv.ErrRange

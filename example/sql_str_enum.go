@@ -94,10 +94,10 @@ func (x *JobState) Scan(value interface{}) (err error) {
 		return nil
 	}
 	scanFloatJobState := func(value float64) error {
-		n := math.Trunc(value)
-		limit := math.Ldexp(1, strconv.IntSize-1)
-		if -limit <= n && n < limit {
-			*x = JobState(n)
+		nJobState := math.Trunc(value)
+		limitJobState := math.Ldexp(1, strconv.IntSize-1)
+		if -limitJobState <= nJobState && nJobState < limitJobState {
+			*x = JobState(nJobState)
 			return nil
 		}
 		return strconv.ErrRange

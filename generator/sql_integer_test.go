@@ -32,6 +32,12 @@ type scanFloat int
 // ENUM(Zero, One)
 type scanString int
 // ENUM(Zero, One)
+type n int
+// ENUM(Zero, One)
+type limit int
+// ENUM(Zero, One)
+type parsed CustomSigned
+// ENUM(Zero, One)
 type Float32Enum float32
 // ENUM(Zero, One)
 type Float64Enum float64
@@ -59,15 +65,55 @@ type CustomFloatEnum CustomFloat
 			require.NoError(t, err)
 			dir := t.TempDir()
 			for name, contents := range map[string]string{
-				"go.mod":         "module bounds\n\ngo 1.25.0\n",
+				"go.mod":         "module bounds\n\ngo 1.26.0\n",
 				"bounds.go":      input,
 				"bounds_enum.go": string(output),
 				"bounds_test.go": strings.ReplaceAll(sqlIntegerBoundsTest, "NUMERIC_STRINGS", fmt.Sprint(mode.numericStrings)),
 			} {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600))
 			}
+			if mode.numericStrings {
+				nullTest := `package bounds
+import (
+	"errors"
+	"math"
+	"strconv"
+	"testing"
+)
+func TestNullIntValue(t *testing.T) {
+	var nu64 NullNumber9
+	if err := nu64.Scan("9223372036854775808"); err != nil || !nu64.Valid {
+		t.Fatalf("NullNumber9.Scan(2^63) = %+v, err=%v", nu64, err)
+	}
+	if _, err := nu64.Value(); !errors.Is(err, strconv.ErrRange) {
+		t.Fatalf("NullNumber9(2^63).Value() err = %v, want strconv.ErrRange", err)
+	}
+	if err := nu64.Scan(uint64(math.MaxInt64)); err != nil || !nu64.Valid {
+		t.Fatalf("NullNumber9.Scan(MaxInt64) = %+v, err=%v", nu64, err)
+	}
+	if val, err := nu64.Value(); err != nil || val != int64(math.MaxInt64) {
+		t.Fatalf("NullNumber9(MaxInt64).Value() = %v, %v", val, err)
+	}
+	var nf64 NullFloat64Enum
+	if err := nf64.Scan("1.5"); err != nil || !nf64.Valid {
+		t.Fatalf("NullFloat64Enum.Scan(1.5) = %+v, err=%v", nf64, err)
+	}
+	if _, err := nf64.Value(); !errors.Is(err, strconv.ErrRange) {
+		t.Fatalf("NullFloat64Enum(1.5).Value() err = %v, want strconv.ErrRange", err)
+	}
+	if err := nf64.Scan("2"); err != nil || !nf64.Valid {
+		t.Fatalf("NullFloat64Enum.Scan(2) = %+v, err=%v", nf64, err)
+	}
+	if val, err := nf64.Value(); err != nil || val != int64(2) {
+		t.Fatalf("NullFloat64Enum(2).Value() = %v, %v", val, err)
+	}
+}
+`
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "null_value_test.go"), []byte(nullTest), 0600))
+			}
 			cmd := exec.Command("go", "test", "-count=1", "./...")
 			cmd.Dir = dir
+			cmd.Env = append(cmd.Environ(), "GOWORK=off")
 			result, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", result)
 		})
@@ -338,10 +384,21 @@ func TestFloatEnums(t *testing.T) {
    }
   })
  }
+
+ // Verify float32 converts int64/uint64 directly without double rounding via float64.
+ const exactTestInt64 int64 = 18014399583223809
+ const exactTestUint64 uint64 = 18014399583223809
+ var f32 Float32Enum
+ if err := f32.Scan(exactTestInt64); err != nil || f32 != Float32Enum(exactTestInt64) {
+  t.Fatalf("Float32Enum.Scan(int64) = %g, err=%v; want %g", f32, err, Float32Enum(exactTestInt64))
+ }
+ if err := f32.Scan(exactTestUint64); err != nil || f32 != Float32Enum(exactTestUint64) {
+  t.Fatalf("Float32Enum.Scan(uint64) = %g, err=%v; want %g", f32, err, Float32Enum(exactTestUint64))
+ }
 }
 
 func TestClosureNameCollisionsAndTypedNil(t *testing.T) {
- // Enum types named after scan helpers must compile and scan cleanly (including same-type case).
+ // Enum types named after scan helpers or local variables must compile and scan cleanly.
  s1 := ScanSignedOne
  if err := s1.Scan(scanSigned(2)); err != nil || s1 != 2 {
   t.Fatalf("scanSigned same-type Scan = %v, %v", s1, err)
@@ -370,11 +427,53 @@ func TestClosureNameCollisionsAndTypedNil(t *testing.T) {
  if err := s4.Scan("Zero"); err != nil || s4 != 0 {
   t.Fatalf("scanString string Scan = %v, %v", s4, err)
  }
+ sn := NOne
+ if err := sn.Scan(float64(3.5)); err != nil || sn != 3 {
+  t.Fatalf("n float64 Scan = %v, %v", sn, err)
+ }
+ sl := LimitOne
+ if err := sl.Scan(float64(4.5)); err != nil || sl != 4 {
+  t.Fatalf("limit float64 Scan = %v, %v", sl, err)
+ }
+ sp := ParsedOne
+ if err := sp.Scan(int64(42)); err != nil || sp != 42 {
+  t.Fatalf("parsed int64 Scan = %v, %v", sp, err)
+ }
+ if NUMERIC_STRINGS {
+  if err := sp.Scan("12"); err != nil || sp != 12 {
+   t.Fatalf("parsed numeric string Scan = %v, %v", sp, err)
+  }
+ }
 
  // Typed-nil input on a nil named-integer receiver must return errNilPtr, not panic.
  var nilDst *Number13
  if err := nilDst.Scan((*int64)(nil)); !errors.Is(err, errNumber13NilPtr) {
   t.Fatalf("nil receiver typed-nil Scan err = %v, want %v", err, errNumber13NilPtr)
+ }
+
+ // In integer SQL mode (--sqlnullint), Value() must reject unsigned values > MaxInt64
+ // and fractional float values rather than silently wrapping or truncating.
+ if NUMERIC_STRINGS {
+  u64 := Number9(uint64(1) << 63)
+  if _, err := u64.Value(); !errors.Is(err, strconv.ErrRange) {
+   t.Fatalf("uint64(1<<63).Value() err = %v, want strconv.ErrRange", err)
+  }
+  u64OK := Number9(math.MaxInt64)
+  if val, err := u64OK.Value(); err != nil || val != int64(math.MaxInt64) {
+   t.Fatalf("uint64(MaxInt64).Value() = %v, %v", val, err)
+  }
+  cu64 := Number16(uint64(1) << 63)
+  if _, err := cu64.Value(); !errors.Is(err, strconv.ErrRange) {
+   t.Fatalf("CustomUint64(1<<63).Value() err = %v, want strconv.ErrRange", err)
+  }
+  f64Frac := Float64Enum(1.5)
+  if _, err := f64Frac.Value(); !errors.Is(err, strconv.ErrRange) {
+   t.Fatalf("Float64Enum(1.5).Value() err = %v, want strconv.ErrRange", err)
+  }
+  f64Int := Float64Enum(2)
+  if val, err := f64Int.Value(); err != nil || val != int64(2) {
+   t.Fatalf("Float64Enum(2).Value() = %v, %v", val, err)
+  }
  }
 }
 

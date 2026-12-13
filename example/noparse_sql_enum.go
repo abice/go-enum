@@ -180,10 +180,10 @@ func (x *UnparsedSqlValues) Scan(value interface{}) (err error) {
 		return scanUnsignedUnparsedSqlValues(uint64(v))
 	}
 	scanFloatUnparsedSqlValues := func(value float64) error {
-		n := math.Trunc(value)
-		limit := math.Ldexp(1, 8)
-		if 0 <= n && n < limit {
-			*x = UnparsedSqlValues(n)
+		nUnparsedSqlValues := math.Trunc(value)
+		limitUnparsedSqlValues := math.Ldexp(1, 8)
+		if 0 <= nUnparsedSqlValues && nUnparsedSqlValues < limitUnparsedSqlValues {
+			*x = UnparsedSqlValues(nUnparsedSqlValues)
 			return nil
 		}
 		return strconv.ErrRange

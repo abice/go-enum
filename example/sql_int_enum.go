@@ -98,10 +98,10 @@ func (x *ImageType) Scan(value interface{}) (err error) {
 		return nil
 	}
 	scanFloatImageType := func(value float64) error {
-		n := math.Trunc(value)
-		limit := math.Ldexp(1, strconv.IntSize-1)
-		if -limit <= n && n < limit {
-			*x = ImageType(n)
+		nImageType := math.Trunc(value)
+		limitImageType := math.Ldexp(1, strconv.IntSize-1)
+		if -limitImageType <= nImageType && nImageType < limitImageType {
+			*x = ImageType(nImageType)
 			return nil
 		}
 		return strconv.ErrRange
