@@ -40,13 +40,13 @@ An enum generator for Go that creates type-safe enumerations with useful methods
 
 ## Quick Start
 
-1. Install go-enum as a project tool (Go 1.24+):
+1. Install go-enum as a project tool (recommended; requires Go 1.26.0+):
 
    ```shell
    go get -tool github.com/abice/go-enum@latest
    ```
 
-   Or for older Go versions:
+   Or install the binary globally (requires Go 1.26.0+):
 
    ```shell
    go install github.com/abice/go-enum@latest
@@ -64,10 +64,10 @@ An enum generator for Go that creates type-safe enumerations with useful methods
 3. Generate the enum:
 
    ```shell
-   # Go 1.24+ (recommended)
+   # Using go tool (recommended)
    go tool go-enum -f your_file.go
    
-   # Or for older Go versions
+   # Or using a globally installed binary
    go-enum -f your_file.go
    ```
 
@@ -199,9 +199,11 @@ docker run -w /app -v $(pwd):/app abice/go-enum:latest
 
 ## Installation
 
-### Using go get -tool (Go 1.24+, recommended)
+Building or installing `go-enum` from source requires Go 1.26.0 or later.
 
-Install go-enum as a project tool with dependency tracking in `go.mod`:
+### Using `go get -tool` (recommended)
+
+Install go-enum as a project tool with dependency tracking in `go.mod` (`go get -tool` was introduced in Go 1.24; this module requires Go 1.26.0 or later):
 
 ```shell
 go get -tool github.com/abice/go-enum@latest
@@ -219,9 +221,9 @@ You can then run the tool using:
 go tool go-enum [options]
 ```
 
-### Using go install (older Go versions)
+### Using `go install`
 
-Install the latest version directly from source:
+Install the latest version globally from source (requires Go 1.26.0 or later):
 
 ```shell
 go install github.com/abice/go-enum@latest
@@ -274,14 +276,14 @@ environment.systemPackages = [ pkgs.go-enum ];
 
 ### Using go generate
 
-For Go 1.24+ with tool dependency:
+With a `go.mod` tool dependency (recommended; requires Go 1.26.0+):
 
 1. Install the tool dependency: `go get -tool github.com/abice/go-enum@latest`
 1. Add a go:generate line to your file: `//go:generate go tool go-enum --marshal`
 1. Run go generate: `go generate ./...`
 1. Enjoy your newly created Enumeration!
 
-For older Go versions:
+With a standalone `go-enum` binary:
 
 1. Add a go:generate line to your file: `//go:generate go-enum --marshal`
 1. Run go generate: `go generate ./...`
@@ -291,7 +293,7 @@ For older Go versions:
 
 If you prefer makefile stuff, you can always do something like this:
 
-For Go 1.24+ with tool dependency:
+With a `go.mod` tool dependency (recommended; requires Go 1.26.0+):
 
 ```Makefile
 STANDARD_ENUMS = ./example/animal_enum.go \
@@ -304,12 +306,12 @@ $(NULLABLE_ENUMS): GO_ENUM_FLAGS=--nocase --marshal --names --sqlnullint --ptr
 
 enums: $(STANDARD_ENUMS) $(NULLABLE_ENUMS)
 
-# The generator statement for go enum files using go tool (Go 1.24+)
+# The generator statement for go enum files using go tool
 %_enum.go: %.go Makefile
  go tool go-enum -f $*.go $(GO_ENUM_FLAGS)
 ```
 
-For older Go versions:
+With a standalone `go-enum` binary:
 
 ```Makefile
 # The generator statement for go enum files using go-enum binary
