@@ -13,6 +13,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 )
 
@@ -81,78 +82,99 @@ func (x *ImageType) Scan(value interface{}) (err error) {
 		return
 	}
 
+	// Validate numeric values against the enum's range before converting to avoid overflow.
+	scanSignedImageType := func(v int64) error {
+		if v < math.MinInt || v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = ImageType(v)
+		return nil
+	}
+	scanUnsignedImageType := func(v uint64) error {
+		if v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = ImageType(v)
+		return nil
+	}
+	scanFloatImageType := func(value float64) error {
+		nImageType := math.Trunc(value)
+		limitImageType := math.Ldexp(1, strconv.IntSize-1)
+		if -limitImageType <= nImageType && nImageType < limitImageType {
+			*x = ImageType(nImageType)
+			return nil
+		}
+		return strconv.ErrRange
+	}
+
+	scanStringImageType := func(value string) error {
+		parsed, err := ParseImageType(value)
+		if err == nil {
+			*x = parsed
+			return nil
+		}
+		if parsedNum, intErr := strconv.ParseInt(value, 10, strconv.IntSize); intErr == nil {
+			return scanSignedImageType(parsedNum)
+		} else if errors.Is(intErr, strconv.ErrRange) {
+			return intErr
+		}
+		return err
+	}
+
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		*x = ImageType(v)
+		return scanSignedImageType(v)
 	case string:
-		*x, err = ParseImageType(v)
-		if err != nil {
-			// try parsing the integer value as a string
-			if val, verr := strconv.Atoi(v); verr == nil {
-				*x, err = ImageType(val), nil
-			}
-		}
+		return scanStringImageType(v)
 	case []byte:
-		*x, err = ParseImageType(string(v))
-		if err != nil {
-			// try parsing the integer value as a string
-			if val, verr := strconv.Atoi(string(v)); verr == nil {
-				*x, err = ImageType(val), nil
-			}
-		}
+		return scanStringImageType(string(v))
 	case ImageType:
 		*x = v
 	case int:
-		*x = ImageType(v)
+		return scanSignedImageType(int64(v))
 	case *ImageType:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
 		*x = *v
 	case uint:
-		*x = ImageType(v)
+		return scanUnsignedImageType(uint64(v))
 	case uint64:
-		*x = ImageType(v)
+		return scanUnsignedImageType(v)
 	case *int:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		*x = ImageType(*v)
+		return scanSignedImageType(int64(*v))
 	case *int64:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		*x = ImageType(*v)
+		return scanSignedImageType(*v)
 	case float64: // json marshals everything as a float64 if it's a number
-		*x = ImageType(v)
+		return scanFloatImageType(v)
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		*x = ImageType(*v)
+		return scanFloatImageType(*v)
 	case *uint:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		*x = ImageType(*v)
+		return scanUnsignedImageType(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		*x = ImageType(*v)
+		return scanUnsignedImageType(*v)
 	case *string:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		*x, err = ParseImageType(*v)
-		if err != nil {
-			// try parsing the integer value as a string
-			if val, verr := strconv.Atoi(*v); verr == nil {
-				*x, err = ImageType(val), nil
-			}
-		}
+		return scanStringImageType(*v)
 	}
 
 	return
