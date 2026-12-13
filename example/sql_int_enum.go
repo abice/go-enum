@@ -82,31 +82,39 @@ func (x *ImageType) Scan(value interface{}) (err error) {
 		return
 	}
 
-	// Parse integers using the enum's width before converting to avoid overflow.
-	scanInteger := func(value string) error {
-		parsed, err := strconv.ParseInt(value, 10, strconv.IntSize)
-		if err != nil {
-			return err
+	// Validate numeric values against the enum's range before converting to avoid overflow.
+	scanSignedImageType := func(v int64) error {
+		if v < math.MinInt || v > math.MaxInt {
+			return strconv.ErrRange
 		}
-		*x = ImageType(parsed)
+		*x = ImageType(v)
 		return nil
 	}
-	scanFloat := func(value float64) error {
-		truncated := math.Trunc(value)
-		if truncated == 0 {
-			return scanInteger("0")
+	scanUnsignedImageType := func(v uint64) error {
+		if v > math.MaxInt {
+			return strconv.ErrRange
 		}
-		return scanInteger(strconv.FormatFloat(truncated, 'f', 0, 64))
+		*x = ImageType(v)
+		return nil
+	}
+	scanFloatImageType := func(value float64) error {
+		n := math.Trunc(value)
+		limit := math.Ldexp(1, strconv.IntSize-1)
+		if -limit <= n && n < limit {
+			*x = ImageType(n)
+			return nil
+		}
+		return strconv.ErrRange
 	}
 
-	scanString := func(value string) error {
+	scanStringImageType := func(value string) error {
 		parsed, err := ParseImageType(value)
 		if err == nil {
 			*x = parsed
 			return nil
 		}
-		if intErr := scanInteger(value); intErr == nil {
-			return nil
+		if parsedNum, intErr := strconv.ParseInt(value, 10, strconv.IntSize); intErr == nil {
+			return scanSignedImageType(parsedNum)
 		} else if errors.Is(intErr, strconv.ErrRange) {
 			return intErr
 		}
@@ -117,56 +125,56 @@ func (x *ImageType) Scan(value interface{}) (err error) {
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		return scanInteger(strconv.FormatInt(v, 10))
+		return scanSignedImageType(v)
 	case string:
-		return scanString(v)
+		return scanStringImageType(v)
 	case []byte:
-		return scanString(string(v))
+		return scanStringImageType(string(v))
 	case ImageType:
 		*x = v
 	case int:
-		return scanInteger(strconv.FormatInt(int64(v), 10))
+		return scanSignedImageType(int64(v))
 	case *ImageType:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
 		*x = *v
 	case uint:
-		return scanInteger(strconv.FormatUint(uint64(v), 10))
+		return scanUnsignedImageType(uint64(v))
 	case uint64:
-		return scanInteger(strconv.FormatUint(v, 10))
+		return scanUnsignedImageType(v)
 	case *int:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		return scanInteger(strconv.FormatInt(int64(*v), 10))
+		return scanSignedImageType(int64(*v))
 	case *int64:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		return scanInteger(strconv.FormatInt(*v, 10))
+		return scanSignedImageType(*v)
 	case float64: // json marshals everything as a float64 if it's a number
-		return scanFloat(v)
+		return scanFloatImageType(v)
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		return scanFloat(*v)
+		return scanFloatImageType(*v)
 	case *uint:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		return scanInteger(strconv.FormatUint(uint64(*v), 10))
+		return scanUnsignedImageType(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		return scanInteger(strconv.FormatUint(*v, 10))
+		return scanUnsignedImageType(*v)
 	case *string:
 		if v == nil {
 			return errImageTypeNilPtr
 		}
-		return scanString(*v)
+		return scanStringImageType(*v)
 	}
 
 	return

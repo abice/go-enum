@@ -165,28 +165,35 @@ func (x *UnparsedSqlValues) Scan(value interface{}) (err error) {
 		return
 	}
 
-	// Parse integers using the enum's width before converting to avoid overflow.
-	scanInteger := func(value string) error {
-		parsed, err := strconv.ParseUint(value, 10, 8)
-		if err != nil {
-			return err
+	// Validate numeric values against the enum's range before converting to avoid overflow.
+	scanUnsignedUnparsedSqlValues := func(v uint64) error {
+		if v > math.MaxUint8 {
+			return strconv.ErrRange
 		}
-		*x = UnparsedSqlValues(parsed)
+		*x = UnparsedSqlValues(v)
 		return nil
 	}
-	scanFloat := func(value float64) error {
-		truncated := math.Trunc(value)
-		if truncated == 0 {
-			return scanInteger("0")
+	scanSignedUnparsedSqlValues := func(v int64) error {
+		if v < 0 {
+			return strconv.ErrRange
 		}
-		return scanInteger(strconv.FormatFloat(truncated, 'f', 0, 64))
+		return scanUnsignedUnparsedSqlValues(uint64(v))
+	}
+	scanFloatUnparsedSqlValues := func(value float64) error {
+		n := math.Trunc(value)
+		limit := math.Ldexp(1, 8)
+		if 0 <= n && n < limit {
+			*x = UnparsedSqlValues(n)
+			return nil
+		}
+		return strconv.ErrRange
 	}
 
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		return scanInteger(strconv.FormatInt(v, 10))
+		return scanSignedUnparsedSqlValues(v)
 	case string:
 		*x, err = parseUnparsedSqlValues(v)
 	case []byte:
@@ -194,43 +201,43 @@ func (x *UnparsedSqlValues) Scan(value interface{}) (err error) {
 	case UnparsedSqlValues:
 		*x = v
 	case int:
-		return scanInteger(strconv.FormatInt(int64(v), 10))
+		return scanSignedUnparsedSqlValues(int64(v))
 	case *UnparsedSqlValues:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
 		*x = *v
 	case uint:
-		return scanInteger(strconv.FormatUint(uint64(v), 10))
+		return scanUnsignedUnparsedSqlValues(uint64(v))
 	case uint64:
-		return scanInteger(strconv.FormatUint(v, 10))
+		return scanUnsignedUnparsedSqlValues(v)
 	case *int:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanInteger(strconv.FormatInt(int64(*v), 10))
+		return scanSignedUnparsedSqlValues(int64(*v))
 	case *int64:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanInteger(strconv.FormatInt(*v, 10))
+		return scanSignedUnparsedSqlValues(*v)
 	case float64: // json marshals everything as a float64 if it's a number
-		return scanFloat(v)
+		return scanFloatUnparsedSqlValues(v)
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanFloat(*v)
+		return scanFloatUnparsedSqlValues(*v)
 	case *uint:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanInteger(strconv.FormatUint(uint64(*v), 10))
+		return scanUnsignedUnparsedSqlValues(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanInteger(strconv.FormatUint(*v, 10))
+		return scanUnsignedUnparsedSqlValues(*v)
 	case *string:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr

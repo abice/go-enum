@@ -141,3 +141,35 @@ func DirectValue(enumType string, val EnumValue) (strResult string) {
 		return strconv.FormatInt(val.ValueInt.(int64), 10)
 	}
 }
+
+type intTypeSpec struct {
+	Known      bool
+	Unsigned   bool
+	FullWidth  bool
+	Bits       string
+	FloatExp   string
+	MinConst   string
+	MaxConst   string
+	ParseFunc  string
+	ScanHelper string
+}
+
+var knownIntSpecs = map[string]intTypeSpec{
+	"int":     {Known: true, Bits: "strconv.IntSize", FloatExp: "strconv.IntSize-1", MinConst: "math.MinInt", MaxConst: "math.MaxInt", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
+	"int8":    {Known: true, Bits: "8", FloatExp: "7", MinConst: "math.MinInt8", MaxConst: "math.MaxInt8", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
+	"int16":   {Known: true, Bits: "16", FloatExp: "15", MinConst: "math.MinInt16", MaxConst: "math.MaxInt16", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
+	"int32":   {Known: true, Bits: "32", FloatExp: "31", MinConst: "math.MinInt32", MaxConst: "math.MaxInt32", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
+	"rune":    {Known: true, Bits: "32", FloatExp: "31", MinConst: "math.MinInt32", MaxConst: "math.MaxInt32", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
+	"int64":   {Known: true, FullWidth: true, Bits: "64", FloatExp: "63", MinConst: "math.MinInt64", MaxConst: "math.MaxInt64", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
+	"uint":    {Known: true, Unsigned: true, Bits: "strconv.IntSize", FloatExp: "strconv.IntSize", MaxConst: "math.MaxUint", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
+	"uintptr": {Known: true, Unsigned: true, Bits: "strconv.IntSize", FloatExp: "strconv.IntSize", MaxConst: "math.MaxUint", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
+	"uint8":   {Known: true, Unsigned: true, Bits: "8", FloatExp: "8", MaxConst: "math.MaxUint8", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
+	"byte":    {Known: true, Unsigned: true, Bits: "8", FloatExp: "8", MaxConst: "math.MaxUint8", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
+	"uint16":  {Known: true, Unsigned: true, Bits: "16", FloatExp: "16", MaxConst: "math.MaxUint16", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
+	"uint32":  {Known: true, Unsigned: true, Bits: "32", FloatExp: "32", MaxConst: "math.MaxUint32", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
+	"uint64":  {Known: true, Unsigned: true, FullWidth: true, Bits: "64", FloatExp: "64", MaxConst: "math.MaxUint64", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
+}
+
+func intSpec(enumType string) intTypeSpec {
+	return knownIntSpecs[enumType]
+}
