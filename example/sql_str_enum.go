@@ -13,6 +13,8 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 )
 
 const (
@@ -76,11 +78,36 @@ func (x *JobState) Scan(value interface{}) (err error) {
 		return
 	}
 
+	// Validate numeric values against the enum's range before converting to avoid overflow.
+	scanSignedJobState := func(v int64) error {
+		if v < math.MinInt || v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = JobState(v)
+		return nil
+	}
+	scanUnsignedJobState := func(v uint64) error {
+		if v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = JobState(v)
+		return nil
+	}
+	scanFloatJobState := func(value float64) error {
+		nJobState := math.Trunc(value)
+		limitJobState := math.Ldexp(1, strconv.IntSize-1)
+		if -limitJobState <= nJobState && nJobState < limitJobState {
+			*x = JobState(nJobState)
+			return nil
+		}
+		return strconv.ErrRange
+	}
+
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		*x = JobState(v)
+		return scanSignedJobState(v)
 	case string:
 		*x, err = ParseJobState(v)
 	case []byte:
@@ -88,43 +115,43 @@ func (x *JobState) Scan(value interface{}) (err error) {
 	case JobState:
 		*x = v
 	case int:
-		*x = JobState(v)
+		return scanSignedJobState(int64(v))
 	case *JobState:
 		if v == nil {
 			return errJobStateNilPtr
 		}
 		*x = *v
 	case uint:
-		*x = JobState(v)
+		return scanUnsignedJobState(uint64(v))
 	case uint64:
-		*x = JobState(v)
+		return scanUnsignedJobState(v)
 	case *int:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		*x = JobState(*v)
+		return scanSignedJobState(int64(*v))
 	case *int64:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		*x = JobState(*v)
+		return scanSignedJobState(*v)
 	case float64: // json marshals everything as a float64 if it's a number
-		*x = JobState(v)
+		return scanFloatJobState(v)
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		*x = JobState(*v)
+		return scanFloatJobState(*v)
 	case *uint:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		*x = JobState(*v)
+		return scanUnsignedJobState(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		*x = JobState(*v)
+		return scanUnsignedJobState(*v)
 	case *string:
 		if v == nil {
 			return errJobStateNilPtr

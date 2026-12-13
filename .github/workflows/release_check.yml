@@ -15,7 +15,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: ">=1.23.2"
+          go-version: ">=1.26.0"
       - name: Ensure Go
         run: go version
 

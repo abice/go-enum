@@ -94,6 +94,7 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 	funcs["offset"] = Offset
 	funcs["quote"] = strconv.Quote
 	funcs["directVal"] = DirectValue
+	funcs["intSpec"] = intSpec
 
 	g.t.Funcs(funcs)
 

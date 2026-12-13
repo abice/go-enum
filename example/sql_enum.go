@@ -14,6 +14,7 @@ import (
 	json "encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 )
 
@@ -102,78 +103,99 @@ func (x *ProjectStatus) Scan(value interface{}) (err error) {
 		return
 	}
 
+	// Validate numeric values against the enum's range before converting to avoid overflow.
+	scanSignedProjectStatus := func(v int64) error {
+		if v < math.MinInt || v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = ProjectStatus(v)
+		return nil
+	}
+	scanUnsignedProjectStatus := func(v uint64) error {
+		if v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = ProjectStatus(v)
+		return nil
+	}
+	scanFloatProjectStatus := func(value float64) error {
+		nProjectStatus := math.Trunc(value)
+		limitProjectStatus := math.Ldexp(1, strconv.IntSize-1)
+		if -limitProjectStatus <= nProjectStatus && nProjectStatus < limitProjectStatus {
+			*x = ProjectStatus(nProjectStatus)
+			return nil
+		}
+		return strconv.ErrRange
+	}
+
+	scanStringProjectStatus := func(value string) error {
+		parsed, err := ParseProjectStatus(value)
+		if err == nil {
+			*x = parsed
+			return nil
+		}
+		if parsedNum, intErr := strconv.ParseInt(value, 10, strconv.IntSize); intErr == nil {
+			return scanSignedProjectStatus(parsedNum)
+		} else if errors.Is(intErr, strconv.ErrRange) {
+			return intErr
+		}
+		return err
+	}
+
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		*x = ProjectStatus(v)
+		return scanSignedProjectStatus(v)
 	case string:
-		*x, err = ParseProjectStatus(v)
-		if err != nil {
-			// try parsing the integer value as a string
-			if val, verr := strconv.Atoi(v); verr == nil {
-				*x, err = ProjectStatus(val), nil
-			}
-		}
+		return scanStringProjectStatus(v)
 	case []byte:
-		*x, err = ParseProjectStatus(string(v))
-		if err != nil {
-			// try parsing the integer value as a string
-			if val, verr := strconv.Atoi(string(v)); verr == nil {
-				*x, err = ProjectStatus(val), nil
-			}
-		}
+		return scanStringProjectStatus(string(v))
 	case ProjectStatus:
 		*x = v
 	case int:
-		*x = ProjectStatus(v)
+		return scanSignedProjectStatus(int64(v))
 	case *ProjectStatus:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
 		*x = *v
 	case uint:
-		*x = ProjectStatus(v)
+		return scanUnsignedProjectStatus(uint64(v))
 	case uint64:
-		*x = ProjectStatus(v)
+		return scanUnsignedProjectStatus(v)
 	case *int:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		*x = ProjectStatus(*v)
+		return scanSignedProjectStatus(int64(*v))
 	case *int64:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		*x = ProjectStatus(*v)
+		return scanSignedProjectStatus(*v)
 	case float64: // json marshals everything as a float64 if it's a number
-		*x = ProjectStatus(v)
+		return scanFloatProjectStatus(v)
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		*x = ProjectStatus(*v)
+		return scanFloatProjectStatus(*v)
 	case *uint:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		*x = ProjectStatus(*v)
+		return scanUnsignedProjectStatus(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		*x = ProjectStatus(*v)
+		return scanUnsignedProjectStatus(*v)
 	case *string:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		*x, err = ParseProjectStatus(*v)
-		if err != nil {
-			// try parsing the integer value as a string
-			if val, verr := strconv.Atoi(*v); verr == nil {
-				*x, err = ProjectStatus(val), nil
-			}
-		}
+		return scanStringProjectStatus(*v)
 	}
 
 	return

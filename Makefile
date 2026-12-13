@@ -99,23 +99,23 @@ bin/goveralls: go.sum
 	$(call goinstall,github.com/mattn/goveralls)
 
 # snapshots: snapshots_1.17
-snapshots: snapshots_1.24
+snapshots: snapshots_1.27
 
 snapshots_%: clean
 	echo "##### updating snapshots for golang $* #####"
 	docker run -i -t -w /app -v $(shell pwd):/app --entrypoint /bin/sh golang:$* -c './update-snapshots.sh || true'
 
 .PHONY: ci
-ci: docker_1.23
-ci: docker_1.24
+ci: docker_1.26
+ci: docker_1.27
 
 docker_%:
 	echo "##### testing golang $* #####"
 	docker run -i -t -w /app -v $(shell pwd):/app --entrypoint /bin/sh golang:$* -c 'make clean && make'
 
 .PHONY: pullimages
-pullimages: pullimage_1.23
-pullimages: pullimage_1.24
+pullimages: pullimage_1.26
+pullimages: pullimage_1.27
 
 pullimage_%:
 	docker pull golang:$*
