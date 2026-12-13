@@ -213,7 +213,8 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 		rv := reflect.ValueOf(x).Elem()
 		switch kind := rv.Kind(); {
 		case kind == reflect.Float32:
-			rv.SetFloat(float64(float32(v)))
+			fv, _ := strconv.ParseFloat(strconv.FormatUint(v, 10), 32)
+			rv.SetFloat(fv)
 			return nil
 		case kind == reflect.Float64:
 			rv.SetFloat(float64(v))
@@ -240,7 +241,8 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 		rv := reflect.ValueOf(x).Elem()
 		switch kind := rv.Kind(); {
 		case kind == reflect.Float32:
-			rv.SetFloat(float64(float32(v)))
+			fv, _ := strconv.ParseFloat(strconv.FormatInt(v, 10), 32)
+			rv.SetFloat(fv)
 			return nil
 		case kind == reflect.Float64:
 			rv.SetFloat(float64(v))
@@ -261,8 +263,19 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 	scanFloat{{.enum.Name}} := func(value float64) error {
 		rv := reflect.ValueOf(x).Elem()
 		switch kind := rv.Kind(); {
-		case kind == reflect.Float32 || kind == reflect.Float64:
-			if math.IsNaN(value) || math.IsInf(value, 0) || rv.OverflowFloat(value) {
+		case kind == reflect.Float32:
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return strconv.ErrRange
+			}
+			tmp := reflect.New(rv.Type()).Elem()
+			tmp.SetFloat(value)
+			if math.IsInf(tmp.Float(), 0) {
+				return strconv.ErrRange
+			}
+			rv.Set(tmp)
+			return nil
+		case kind == reflect.Float64:
+			if math.IsNaN(value) || math.IsInf(value, 0) {
 				return strconv.ErrRange
 			}
 			rv.SetFloat(value)
@@ -385,34 +398,7 @@ func (x {{.enum.Name}}) Value() (driver.Value, error) {
 {{ else }}
 // Value implements the driver Valuer interface.
 func (x {{.enum.Name}}) Value() (driver.Value, error) {
-{{- $valSpec := intSpec .enum.Type }}
-{{- if $valSpec.MayExceedInt64 }}
-	v := uint64(x)
-	if v > math.MaxInt64 {
-		return nil, strconv.ErrRange
-	}
-	return int64(v), nil
-{{- else if $valSpec.Known }}
-	return int64(x), nil
-{{- else }}
-	switch rv := reflect.ValueOf(x); rv.Kind() {
-	case reflect.Float32, reflect.Float64:
-		fv := rv.Float()
-		limit := math.Ldexp(1, 63)
-		if math.Trunc(fv) != fv || fv < -limit || fv >= limit {
-			return nil, strconv.ErrRange
-		}
-		return int64(fv), nil
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		uv := rv.Uint()
-		if uv > math.MaxInt64 {
-			return nil, strconv.ErrRange
-		}
-		return int64(uv), nil
-	default:
-		return rv.Int(), nil
-	}
-{{- end }}
+{{- template "sqlIntValue" (dict "type" .enum.Type "expr" "x") }}
 }
 {{end}}
 
@@ -470,34 +456,7 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	// driver.Value accepts int64 for int values.
-{{- $nullValSpec := intSpec .enum.Type }}
-{{- if $nullValSpec.MayExceedInt64 }}
-	v := uint64(x.{{.enum.Name}})
-	if v > math.MaxInt64 {
-		return nil, strconv.ErrRange
-	}
-	return int64(v), nil
-{{- else if $nullValSpec.Known }}
-	return int64(x.{{.enum.Name}}), nil
-{{- else }}
-	switch rv := reflect.ValueOf(x.{{.enum.Name}}); rv.Kind() {
-	case reflect.Float32, reflect.Float64:
-		fv := rv.Float()
-		limit := math.Ldexp(1, 63)
-		if math.Trunc(fv) != fv || fv < -limit || fv >= limit {
-			return nil, strconv.ErrRange
-		}
-		return int64(fv), nil
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		uv := rv.Uint()
-		if uv > math.MaxInt64 {
-			return nil, strconv.ErrRange
-		}
-		return int64(uv), nil
-	default:
-		return rv.Int(), nil
-	}
-{{- end }}
+{{- template "sqlIntValue" (dict "type" .enum.Type "expr" (printf "x.%s" .enum.Name)) }}
 }
 {{ else }}
 // Value implements the driver Valuer interface.
@@ -603,3 +562,34 @@ func {{.enum.Name}}Values() []{{.enum.Name}} {
 {{ end -}}
 
 {{end}}
+
+{{- define "sqlIntValue"}}
+{{- $valSpec := intSpec .type }}
+{{- if $valSpec.MayExceedInt64 }}
+	v := uint64({{.expr}})
+	if v > math.MaxInt64 {
+		return nil, strconv.ErrRange
+	}
+	return int64(v), nil
+{{- else if $valSpec.Known }}
+	return int64({{.expr}}), nil
+{{- else }}
+	switch rv := reflect.ValueOf({{.expr}}); rv.Kind() {
+	case reflect.Float32, reflect.Float64:
+		fv := rv.Float()
+		limit := math.Ldexp(1, 63)
+		if math.Trunc(fv) != fv || fv < -limit || fv >= limit {
+			return nil, strconv.ErrRange
+		}
+		return int64(fv), nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		uv := rv.Uint()
+		if uv > math.MaxInt64 {
+			return nil, strconv.ErrRange
+		}
+		return int64(uv), nil
+	default:
+		return rv.Int(), nil
+	}
+{{- end }}
+{{- end}}

@@ -22,6 +22,7 @@ type CustomUnsigned uint8
 type CustomInt64 int64
 type CustomUint64 uint64
 type CustomFloat float64
+type CustomFloat32 float32
 
 // ENUM(Zero, One)
 type scanSigned int
@@ -39,6 +40,8 @@ type limit int
 type parsed CustomSigned
 // ENUM(Zero, One)
 type Float32Enum float32
+// ENUM(Zero, One)
+type CustomFloat32Enum CustomFloat32
 // ENUM(Zero, One)
 type Float64Enum float64
 // ENUM(Zero, One)
@@ -331,14 +334,31 @@ func TestBounds(t *testing.T) {
 }
 
 func TestFloatEnums(t *testing.T) {
+ maxF32Str := strconv.FormatFloat(math.MaxFloat32, 'g', -1, 32)
+ minF32Str := strconv.FormatFloat(-math.MaxFloat32, 'g', -1, 32)
  cases := []struct {
-  name    string
-  create  func() scanner
-  invalid []interface{}
+  name        string
+  create      func() scanner
+  invalid     []interface{}
+  valid       []validCase
+  stringValid []validCase
  }{
-  {"float32", func() scanner { x := Float32EnumOne; return &x }, []interface{}{math.NaN(), math.Inf(1), math.Inf(-1), math.MaxFloat64, -math.MaxFloat64}},
-  {"float64", func() scanner { x := Float64EnumOne; return &x }, []interface{}{math.NaN(), math.Inf(1), math.Inf(-1)}},
-  {"CustomFloat", func() scanner { x := CustomFloatEnumOne; return &x }, []interface{}{math.NaN(), math.Inf(1), math.Inf(-1)}},
+  {
+   "float32",
+   func() scanner { x := Float32EnumOne; return &x },
+   []interface{}{math.NaN(), math.Inf(1), math.Inf(-1), math.MaxFloat64, -math.MaxFloat64, float64(3.4028236e38), float64(-3.4028236e38)},
+   []validCase{{float64(3.4028235e38), maxF32Str}, {float64(-3.4028235e38), minF32Str}},
+   []validCase{{"3.4028235e38", maxF32Str}, {"-3.4028235e38", minF32Str}},
+  },
+  {
+   "CustomFloat32",
+   func() scanner { x := CustomFloat32EnumOne; return &x },
+   []interface{}{math.NaN(), math.Inf(1), math.Inf(-1), math.MaxFloat64, -math.MaxFloat64, float64(3.4028236e38), float64(-3.4028236e38)},
+   []validCase{{float64(3.4028235e38), maxF32Str}, {float64(-3.4028235e38), minF32Str}},
+   []validCase{{"3.4028235e38", maxF32Str}, {"-3.4028235e38", minF32Str}},
+  },
+  {"float64", func() scanner { x := Float64EnumOne; return &x }, []interface{}{math.NaN(), math.Inf(1), math.Inf(-1)}, nil, nil},
+  {"CustomFloat", func() scanner { x := CustomFloatEnumOne; return &x }, []interface{}{math.NaN(), math.Inf(1), math.Inf(-1)}, nil, nil},
  }
  for _, tc := range cases {
   t.Run(tc.name, func(t *testing.T) {
@@ -361,8 +381,10 @@ func TestFloatEnums(t *testing.T) {
     {"Zero", "0"},
     {[]byte("Zero"), "0"},
    }
+   validInputs = append(validInputs, tc.valid...)
    if NUMERIC_STRINGS {
     validInputs = append(validInputs, validCase{"2.5", "2.5"}, validCase{[]byte("-3.5"), "-3.5"})
+    validInputs = append(validInputs, tc.stringValid...)
     for _, badText := range []string{"NaN", "Inf", "-Inf", "1e309"} {
      x := tc.create()
      if err := x.Scan(badText); err == nil {
@@ -394,6 +416,13 @@ func TestFloatEnums(t *testing.T) {
  }
  if err := f32.Scan(exactTestUint64); err != nil || f32 != Float32Enum(exactTestUint64) {
   t.Fatalf("Float32Enum.Scan(uint64) = %g, err=%v; want %g", f32, err, Float32Enum(exactTestUint64))
+ }
+ var cf32 CustomFloat32Enum
+ if err := cf32.Scan(exactTestInt64); err != nil || cf32 != CustomFloat32Enum(exactTestInt64) {
+  t.Fatalf("CustomFloat32Enum.Scan(int64) = %g, err=%v; want %g", cf32, err, CustomFloat32Enum(exactTestInt64))
+ }
+ if err := cf32.Scan(exactTestUint64); err != nil || cf32 != CustomFloat32Enum(exactTestUint64) {
+  t.Fatalf("CustomFloat32Enum.Scan(uint64) = %g, err=%v; want %g", cf32, err, CustomFloat32Enum(exactTestUint64))
  }
 }
 
@@ -489,3 +518,72 @@ func number(x scanner) string {
  }
 }
 `
+
+func TestSQLShadowedFloat32(t *testing.T) {
+	input := `package shadow
+
+type float32 struct{}
+type Base int8
+
+// ENUM(Zero, One)
+type Code Base
+`
+	const shadowTest = `package shadow
+
+import (
+	"errors"
+	"strconv"
+	"testing"
+)
+
+func TestShadowedFloat32Scan(t *testing.T) {
+	c := CodeOne
+	if err := c.Scan(int64(42)); err != nil || c != 42 {
+		t.Fatalf("Scan(int64(42)) = %d, %v", c, err)
+	}
+	if err := c.Scan(uint64(42)); err != nil || c != 42 {
+		t.Fatalf("Scan(uint64(42)) = %d, %v", c, err)
+	}
+	if err := c.Scan(float64(12.9)); err != nil || c != 12 {
+		t.Fatalf("Scan(float64(12.9)) = %d, %v", c, err)
+	}
+	c = CodeOne
+	if err := c.Scan(int64(128)); !errors.Is(err, strconv.ErrRange) || c != CodeOne {
+		t.Fatalf("Scan(int64(128)) = %d, err=%v", c, err)
+	}
+	if err := c.Scan(uint64(256)); !errors.Is(err, strconv.ErrRange) || c != CodeOne {
+		t.Fatalf("Scan(uint64(256)) = %d, err=%v", c, err)
+	}
+}
+`
+	for _, mode := range []struct {
+		name   string
+		option Option
+	}{
+		{"sql", WithSQLDriver()},
+		{"sqlnullstr", WithSQLNullStr()},
+		{"sqlnullint", WithSQLNullInt()},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			g := NewGenerator(mode.option)
+			f, err := parser.ParseFile(g.fileSet, "shadow.go", input, parser.ParseComments)
+			require.NoError(t, err)
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			dir := t.TempDir()
+			for name, contents := range map[string]string{
+				"go.mod":         "module shadow\n\ngo 1.26.0\n",
+				"shadow.go":      input,
+				"shadow_enum.go": string(output),
+				"shadow_test.go": shadowTest,
+			} {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600))
+			}
+			cmd := exec.Command("go", "test", "-count=1", "./...")
+			cmd.Dir = dir
+			cmd.Env = append(cmd.Environ(), "GOWORK=off")
+			result, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", result)
+		})
+	}
+}
