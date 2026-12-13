@@ -36,8 +36,7 @@ An enum generator for Go that creates type-safe enumerations with useful methods
 
 ## Requirements
 
-- Go 1.24.0 or later (recommended for new tool installation method)
-- Go 1.23.0 or later (minimum for legacy installation)
+- Go 1.26.0 or later
 
 ## Quick Start
 
