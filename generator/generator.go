@@ -195,8 +195,10 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 
 		created++
 
-		// Determine parse method generation logic
-		parseNeeded := g.MustParse || g.Marshal || g.anySQLEnabled() || g.Flag
+		// Determine parse method generation logic. --sqlint only adds SQL methods to
+		// string enums, so it needs a parser only there.
+		sqlNeedsParse := g.SQL || g.SQLNullStr || g.SQLNullInt || (enum.Type == "string" && g.SQLInt)
+		parseNeeded := g.MustParse || g.Marshal || sqlNeedsParse || g.Flag
 		generateParse := !g.NoParse || parseNeeded
 		parseIsPublic := !g.NoParse
 		parseName := "Parse"

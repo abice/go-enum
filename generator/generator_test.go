@@ -811,6 +811,42 @@ type Number int
 	assert.Regexp(t, `parseNumber\([^)]+\)`, outputStr)
 }
 
+// TestNoParseWithSQLIntOmitsNumericParse tests that --sqlint, which only adds SQL
+// methods to string enums, does not keep the parse code of numeric enums.
+func TestNoParseWithSQLIntOmitsNumericParse(t *testing.T) {
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+
+// ENUM(alpha, beta, gamma)
+type Greek string
+`
+	g := NewGenerator(WithNoParse(), WithSQLInt())
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	require.NotNil(t, output)
+
+	outputStr := string(output)
+
+	// The numeric enum has no SQL methods, so nothing needs its parser.
+	assert.NotContains(t, outputStr, "func ParseNumber(")
+	assert.NotContains(t, outputStr, "func parseNumber(")
+	assert.NotContains(t, outputStr, "var _NumberValue")
+	assert.NotContains(t, outputStr, "ErrInvalidNumber")
+	assert.NotContains(t, outputStr, "func (x *Number) Scan(")
+
+	// The string enum keeps its SQL integer methods and the unexported parser they use.
+	assert.NotContains(t, outputStr, "func ParseGreek(")
+	assert.Contains(t, outputStr, "func parseGreek(")
+	assert.Contains(t, outputStr, "func (x *Greek) Scan(")
+	assert.Contains(t, outputStr, "func (x Greek) Value(")
+	assert.Contains(t, outputStr, "ErrInvalidGreek")
+}
+
 // TestNoParseWithFlagCreatesUnexported tests that NoParse with Flag creates unexported parse
 func TestNoParseWithFlagCreatesUnexported(t *testing.T) {
 	input := `package test
