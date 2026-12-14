@@ -1383,11 +1383,18 @@ type Status string
 			"type NullStatusStr struct{NullStatus}",
 			"func NewNullStatusStr(interface{}) NullStatusStr",
 			"func (NullStatusStr) Value() (driver.Value, error)",
-			"func (NullStatusStr) MarshalJSON() ([]byte, error)",
-			"func (*NullStatusStr) UnmarshalJSON([]byte) error",
+			"func (NullStatus) MarshalJSON() ([]byte, error)",
+			"func (*NullStatus) UnmarshalJSON([]byte) error",
 		} {
 			assert.Contains(t, numDecls, expected)
 			assert.Contains(t, strDecls, expected)
+		}
+		for _, redundant := range []string{
+			"func (NullStatusStr) MarshalJSON() ([]byte, error)",
+			"func (*NullStatusStr) UnmarshalJSON([]byte) error",
+		} {
+			assert.NotContains(t, numDecls, redundant)
+			assert.NotContains(t, strDecls, redundant)
 		}
 		assert.True(t, nullScanSetsSetField(t, numOut, "NullStatus"))
 		assert.True(t, nullScanSetsSetField(t, strOut, "NullStatus"))
@@ -1485,6 +1492,38 @@ func TestNullScanSetParity(t *testing.T) {
 		var strValidVal NullNumMarshalStr
 		if err := strValidVal.Scan("pending"); err != nil || !strValidVal.Set || !strValidVal.Valid || strValidVal.NumMarshal != NumMarshalPending {
 			t.Fatalf("NullNumMarshalStr.Scan(pending) = %+v, err=%v", strValidVal, err)
+		}
+
+		var _ json.Marshaler = NullNumMarshalStr{}
+		var _ json.Unmarshaler = (*NullNumMarshalStr)(nil)
+
+		ctorNil := NewNullNumMarshalStr(nil)
+		if !ctorNil.Set || ctorNil.Valid {
+			t.Fatalf("NewNullNumMarshalStr(nil) = %+v", ctorNil)
+		}
+		if marshaled, err := json.Marshal(ctorNil); err != nil || string(marshaled) != "null" {
+			t.Fatalf("json.Marshal(NewNullNumMarshalStr(nil)) = %q, err=%v", marshaled, err)
+		}
+
+		ctorValid := NewNullNumMarshalStr("pending")
+		if !ctorValid.Set || !ctorValid.Valid || ctorValid.NumMarshal != NumMarshalPending {
+			t.Fatalf("NewNullNumMarshalStr(pending) = %+v", ctorValid)
+		}
+		if marshaled, err := json.Marshal(ctorValid); err != nil || string(marshaled) != ` + "`\"pending\"`" + ` {
+			t.Fatalf("json.Marshal(NewNullNumMarshalStr(pending)) = %q, err=%v", marshaled, err)
+		}
+
+		var strPayload struct {
+			S NullNumMarshalStr ` + "`json:\"s\"`" + `
+		}
+		if err := json.Unmarshal([]byte(` + "`{}`" + `), &strPayload); err != nil || strPayload.S.Set || strPayload.S.Valid {
+			t.Fatalf("Unmarshal({}) = %+v, err=%v", strPayload, err)
+		}
+		if err := json.Unmarshal([]byte(` + "`{\"s\":null}`" + `), &strPayload); err != nil || !strPayload.S.Set || strPayload.S.Valid {
+			t.Fatalf("Unmarshal(null) = %+v, err=%v", strPayload, err)
+		}
+		if err := json.Unmarshal([]byte(` + "`{\"s\":\"running\"}`" + `), &strPayload); err != nil || !strPayload.S.Set || !strPayload.S.Valid || strPayload.S.NumMarshal != NumMarshalRunning {
+			t.Fatalf("Unmarshal(running) = %+v, err=%v", strPayload, err)
 		}
 	})
 
