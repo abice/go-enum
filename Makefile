@@ -26,71 +26,69 @@ LDFLAGS += -extldflags '-static'
 define goinstall
 	mkdir -p $(shell pwd)/bin
 	echo "Installing $(1)"
-	GOBIN=$(shell pwd)/bin go install $(1)
+	GOBIN=$(shell pwd)/bin $(GO) install $(1)
 endef
 
-GOIMPORTS=bin/goimports
 GOVERALLS=bin/goveralls
 MOCKGEN=bin/mockgen
 deps: $(MOCKGEN)
-deps: $(GOIMPORTS)
 
-PACKAGES='./generator' './example'
+PACKAGES='./example' './example/globs'
 
-.PHONY: all
+.PHONY: all build deps fmt vet test cover tc clean assert-no-changes generate example install update-snapshots verify ci pullimages snapshots build_docker coveralls
+
 all: build fmt test example cover install
 
 build: deps
-	$(GO) generate ./generator
 	if [ ! -d bin ]; then mkdir bin; fi
-	$(GO) build -v -o bin/go-enum -ldflags='-X "main.version=example" -X "main.commit=example" -X "main.date=example" -X "main.builtBy=example"'  .
+	$(GO) build -v -o bin/go-enum -ldflags='-X "main.version=example" -X "main.commit=example" -X "main.date=example" -X "main.builtBy=example"' .
 
 fmt:
 	-$(GO) fmt ./...
 
-test: gen-test generate
-	$(GO) test -v -race -shuffle on -coverprofile=coverage.out ./...
-	$(GO) test -v -race -shuffle on --tags=example ./example
+vet:
+	$(GO) vet ./... && $(GO) vet --tags=example ./example/...
 
-cover: gen-test test
+test: generate
+	$(GO) test -v -race -shuffle on -coverprofile=coverage.out ./...
+	$(GO) test -v -race -shuffle on --tags=example ./example/...
+
+cover: test
 	$(GO) tool cover -html=coverage.out -o coverage.html
 
 tc: test cover
+
 coveralls: $(GOVERALLS)
 	$(GOVERALLS) -coverprofile=coverage.out -service=$(SERVICE) -repotoken=$(COVERALLS_TOKEN)
 
 clean:
 	rm -f bin/go-enum
+	rm -f coverage.out coverage.html
 	rm -rf coverage/
 	rm -rf bin/
 	rm -rf dist/
 	$(GO) clean
 
-.PHONY: assert-no-changes
 assert-no-changes:
-	@if [ -n "$(shell git status --porcelain)" ]; then \
-		echo "git changes found: $(shell git status --porcelain)"; \
+	@status="$$(git status --porcelain)"; \
+	if [ -n "$$status" ]; then \
+		echo "git changes found: $$status"; \
 		exit 1; \
 	fi
 
-.PHONY: generate
-generate:
-	$(GO) generate --tags=example $(PACKAGES)
-
-gen-test: build
+generate: build
 	$(GO) generate --tags=example $(PACKAGES)
 
 install:
 	$(GO) install
 
-phony: clean tc build
+example: build
+	$(GO) generate --tags=example ./example/...
 
-.PHONY: example
-example:
-	$(GO) generate ./example/...
+update-snapshots:
+	UPDATE_SNAPSHOTS=true $(GO) test ./generator
 
-bin/goimports: go.sum
-	$(call goinstall,golang.org/x/tools/cmd/goimports)
+verify: build vet test assert-no-changes
 
 bin/mockgen: go.sum
 	$(call goinstall,github.com/golang/mock/mockgen)
@@ -103,17 +101,15 @@ snapshots: snapshots_1.27
 
 snapshots_%: clean
 	echo "##### updating snapshots for golang $* #####"
-	docker run -i -t -w /app -v $(shell pwd):/app --entrypoint /bin/sh golang:$* -c './update-snapshots.sh || true'
+	docker run --rm -i -w /app -v $(shell pwd):/app --entrypoint /bin/sh golang:$* -c './update-snapshots.sh || true'
 
-.PHONY: ci
 ci: docker_1.26
 ci: docker_1.27
 
 docker_%:
 	echo "##### testing golang $* #####"
-	docker run -i -t -w /app -v $(shell pwd):/app --entrypoint /bin/sh golang:$* -c 'make clean && make'
+	docker run --rm -i -w /app -v $(shell pwd):/app --entrypoint /bin/sh golang:$* -c 'make clean && make'
 
-.PHONY: pullimages
 pullimages: pullimage_1.26
 pullimages: pullimage_1.27
 
