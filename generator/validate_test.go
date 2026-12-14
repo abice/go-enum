@@ -103,10 +103,16 @@ func TestValidateEnumDuplicateEmittedNames(t *testing.T) {
 				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
 			},
 			{
-				name:        "numeric noparse nocase sqlint collision",
-				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				name:        "string noparse nocase sqlint collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Str string\n",
 				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithSQLInt()},
-				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+				errContains: []string{`enum "Str"`, `colliding case-insensitive name "foo"`, "StrFoo", "StrFOO"},
+			},
+			{
+				name:        "mixed noparse nocase sqlint rejects colliding string enum while allowing numeric",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n// ENUM(Bar, BAR)\ntype Str string\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithSQLInt()},
+				errContains: []string{`enum "Str"`, `colliding case-insensitive name "bar"`, "StrBar", "StrBAR"},
 			},
 			{
 				name:        "numeric noparse nocase sqlnullstr collision",
@@ -177,6 +183,11 @@ func TestValidateEnumDuplicateEmittedNames(t *testing.T) {
 				opts: []Option{WithNoParse(), WithCaseInsensitiveParse()},
 			},
 			{
+				name: "numeric distinct case with noparse nocase and sqlint",
+				src:  "package p\n// ENUM(Foo, FOO)\ntype DistNPSQLInt int\n",
+				opts: []Option{WithNoParse(), WithCaseInsensitiveParse(), WithSQLInt()},
+			},
+			{
 				name: "numeric multiple skip placeholders",
 				src:  "package p\n// ENUM(A, _, B, _)\ntype Skips int\n",
 			},
@@ -233,6 +244,21 @@ func TestValidateEnumDuplicateEmittedNames(t *testing.T) {
 		generated := string(out)
 		assert.NotContains(t, generated, "_NumValue")
 		assert.Contains(t, generated, "_StrValue")
+	})
+
+	t.Run("mixed noparse nocase sqlint allows numeric collision with distinct string enum", func(t *testing.T) {
+		src := "package p\n// ENUM(Foo, FOO)\ntype Num int\n// ENUM(Bar, Baz)\ntype Str string\n"
+		g := NewGenerator(WithNoParse(), WithCaseInsensitiveParse(), WithSQLInt())
+		f, err := parser.ParseFile(g.fileSet, "mixed.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		require.NotEmpty(t, out)
+		generated := string(out)
+		assert.NotContains(t, generated, "_NumValue")
+		assert.NotContains(t, generated, "parseNum(")
+		assert.Contains(t, generated, "_StrValue")
+		assert.Contains(t, generated, "parseStr(")
 	})
 
 	t.Run("exported template helpers preserve signatures and default offset behavior", func(t *testing.T) {
