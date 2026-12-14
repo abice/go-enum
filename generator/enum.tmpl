@@ -36,13 +36,7 @@ const (
 		{{- end}}
 {{- end}}
 )
-{{- if .generateError }}
-{{if .names -}}
-var ErrInvalid{{.enum.Name}} = fmt.Errorf("not a valid {{.enum.Name}}, try [%s]", strings.Join(_{{.enum.Name}}Names, ", "))
-{{- else -}}
-var ErrInvalid{{.enum.Name}} = errors.New("not a valid {{.enum.Name}}")
-{{- end}}
-{{- end }}
+{{ template "errInvalid" . }}
 
 {{ template "stringer" . }}
 
@@ -94,22 +88,9 @@ func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
 }
 {{- end }}
 
-{{ if .mustparse }}
-// MustParse{{.enum.Name}} converts a string to a {{.enum.Name}}, and panics if is not valid.
-func MustParse{{.enum.Name}}(name string) {{.enum.Name}} {
-	val, err := {{.parseName}}{{.enum.Name}}(name)
-	if err != nil {
-		panic(err)
-	}
-	return val
-}
-{{end}}
+{{ template "mustparse" . }}
 
-{{ if .ptr }}
-func (x {{.enum.Name}}) Ptr() *{{.enum.Name}} {
-	return &x
-}
-{{end}}
+{{ template "ptr" . }}
 
 {{ if .marshal }}
 // MarshalText implements the text marshaller method.
@@ -128,17 +109,11 @@ func (x *{{.enum.Name}}) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// AppendText appends the textual representation of itself to the end of b
-// (allocating a larger slice if necessary) and returns the updated slice.
-//
-// Implementations must not retain b, nor mutate any bytes within b[:len(b)].
-func (x {{.enum.Name}}) AppendText(b []byte) ([]byte, error) {
-	return append(b, x.String()...), nil
-}
+{{ template "appendText" . }}
 {{end}}
 
 {{ if or .sql .sqlnullint .sqlnullstr}}
-var err{{.enum.Name}}NilPtr = errors.New("value pointer is nil") // one per type for package clashes
+{{ template "errNilPtr" . }}
 
 // Scan implements the Scanner interface.
 func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
@@ -405,49 +380,17 @@ func (x {{.enum.Name}}) Value() (driver.Value, error) {
 {{end}}
 
 
-{{ if .flag }}
-// Set implements the Golang flag.Value interface func.
-func (x *{{.enum.Name}}) Set(val string) error {
-	v, err := {{.parseName}}{{.enum.Name}}(val)
-	*x = v
-	return err
-}
-
-// Get implements the Golang flag.Getter interface func.
-func (x *{{.enum.Name}}) Get() interface{} {
-	return *x
-}
-
-// Type implements the github.com/spf13/pFlag Value interface.
-func (x *{{.enum.Name}}) Type() string {
-	return "{{.enum.Name}}"
-}
-{{end}}
+{{ template "flag" . }}
 
 {{ if or .sqlnullint .sqlnullstr }}
-type Null{{.enum.Name}} struct{
-	{{.enum.Name}}	{{.enum.Name}}
-	Valid 					bool{{/* Add some info as to whether this value was set during unmarshalling or not */}}{{if .marshal }}
-	Set							bool{{ end }}
-}
+{{ template "nullStruct" . }}
 
 func NewNull{{.enum.Name}}(val interface{}) (x Null{{.enum.Name}}) {
 	x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
 	return
 }
 
-// Scan implements the Scanner interface.
-func (x *Null{{.enum.Name}}) Scan(value interface{}) (err error) {
-	{{- if .marshal }}x.Set = true{{ end }}
-	if value == nil {
-		x.{{.enum.Name}}, x.Valid = {{.enum.Name}}(0), false
-		return
-	}
-
-	err = x.{{.enum.Name}}.Scan(value)
-	x.Valid = (err == nil)
-	return
-}
+{{ template "nullScan" . }}
 
 {{ if .sqlnullint }}
 // Value implements the driver Valuer interface.
@@ -459,80 +402,14 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 {{- template "sqlIntValue" (dict "type" .enum.Type "expr" (printf "x.%s" .enum.Name)) }}
 }
 {{ else }}
-// Value implements the driver Valuer interface.
-func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
-	if !x.Valid{
-		return nil, nil
-	}
-	return x.{{.enum.Name}}.String(), nil
-}
+{{ template "nullStrValue" . }}
 {{ end }}
 
-{{ if .marshal }}
-// MarshalJSON correctly serializes a Null{{.enum.Name}} to JSON.
-func (n Null{{.enum.Name}}) MarshalJSON() ([]byte, error) {
-	const nullStr = "null"
-	if n.Valid {
-		return json.Marshal(n.{{.enum.Name}})
-	}
-	return []byte(nullStr), nil
-}
-
-// UnmarshalJSON correctly deserializes a Null{{.enum.Name}} from JSON.
-func (n *Null{{.enum.Name}}) UnmarshalJSON(b []byte) error {
-	n.Set = true
-	var x interface{}
-	err := json.Unmarshal(b, &x)
-	if err != nil{
-		return err
-	}
-	err = n.Scan(x)
-	return err
-}
-{{ end }}
+{{ template "nullJSON" . }}
 
 {{ end }}
 
-{{ if and .sqlnullint .sqlnullstr }}
-type Null{{.enum.Name}}Str struct {
-	Null{{.enum.Name}}
-}
-
-func NewNull{{.enum.Name}}Str(val interface{}) (x Null{{.enum.Name}}Str) {
-	x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
-	return
-}
-
-// Value implements the driver Valuer interface.
-func (x Null{{.enum.Name}}Str) Value() (driver.Value, error) {
-	if !x.Valid{
-		return nil, nil
-	}
-	return x.{{.enum.Name}}.String(), nil
-}
-{{ if .marshal }}
-// MarshalJSON correctly serializes a Null{{.enum.Name}} to JSON.
-func (n Null{{.enum.Name}}Str) MarshalJSON() ([]byte, error) {
-	const nullStr = "null"
-	if n.Valid {
-		return json.Marshal(n.{{.enum.Name}})
-	}
-	return []byte(nullStr), nil
-}
-
-// UnmarshalJSON correctly deserializes a Null{{.enum.Name}} from JSON.
-func (n *Null{{.enum.Name}}Str) UnmarshalJSON(b []byte) error {
-	n.Set = true
-	var x interface{}
-	err := json.Unmarshal(b, &x)
-	if err != nil{
-		return err
-	}
-	err = n.Scan(x)
-	return err
-}
-{{ end }}
-{{ end }}
+{{ template "nullStr" . }}
 
 {{end}}
 
@@ -540,26 +417,9 @@ func (n *Null{{.enum.Name}}Str) UnmarshalJSON(b []byte) error {
 {{- define "stringer"}}
 	const _{{.enum.Name}}Name = "{{ stringify .enum .forcelower .forceupper }}"
 
-{{ if .names }}var _{{.enum.Name}}Names = {{namify .enum}}
+{{ template "names" . }}
 
-// {{.enum.Name}}Names returns a list of possible string values of {{.enum.Name}}.
-func {{.enum.Name}}Names() []string {
-	tmp := make([]string, len(_{{.enum.Name}}Names))
-	copy(tmp, _{{.enum.Name}}Names)
-	return tmp
-}
-{{ end -}}
-
-{{ if .values }}
-
-// {{.enum.Name}}Values returns a list of the values for {{.enum.Name}}
-func {{.enum.Name}}Values() []{{.enum.Name}} {
-    return []{{.enum.Name}}{ {{ range $rIndex, $value := .enum.Values }}{{ if ne $value.Name "_"}}
-		{{$value.PrefixedName}},{{ end }}
-{{- end}}
-    }
-}
-{{ end -}}
+{{ template "values" . }}
 
 {{end}}
 

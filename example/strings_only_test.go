@@ -252,7 +252,63 @@ func TestStrStateSQLExtras(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			status := NewNullStrState(tc.input)
-			assert.Equal(t, status, tc.result)
+			tc.result.Set = true
+			assert.Equal(t, tc.result, status)
 		})
 	}
+}
+
+func TestNullStrStateScanSet(t *testing.T) {
+	t.Run("Scan(nil)", func(t *testing.T) {
+		var s NullStrState
+		require.False(t, s.Set)
+		require.False(t, s.Valid)
+
+		require.NoError(t, s.Scan(nil))
+		assert.True(t, s.Set)
+		assert.False(t, s.Valid)
+		assert.Equal(t, StrState(""), s.StrState)
+	})
+
+	t.Run("Scan(pending)", func(t *testing.T) {
+		var s NullStrState
+		require.False(t, s.Set)
+		require.False(t, s.Valid)
+
+		require.NoError(t, s.Scan("pending"))
+		assert.True(t, s.Set)
+		assert.True(t, s.Valid)
+		assert.Equal(t, StrStatePending, s.StrState)
+	})
+
+	t.Run("Scan(invalid)", func(t *testing.T) {
+		var s NullStrState
+		require.False(t, s.Set)
+
+		require.Error(t, s.Scan("invalid"))
+		assert.True(t, s.Set)
+		assert.False(t, s.Valid)
+	})
+
+	t.Run("JSON unmarshal sets Set appropriately", func(t *testing.T) {
+		type payload struct {
+			State NullStrState `json:"state"`
+		}
+
+		var omitted payload
+		require.NoError(t, json.Unmarshal([]byte(`{}`), &omitted))
+		assert.False(t, omitted.State.Set)
+		assert.False(t, omitted.State.Valid)
+
+		var nullVal payload
+		require.NoError(t, json.Unmarshal([]byte(`{"state":null}`), &nullVal))
+		assert.True(t, nullVal.State.Set)
+		assert.False(t, nullVal.State.Valid)
+
+		var validVal payload
+		require.NoError(t, json.Unmarshal([]byte(`{"state":"pending"}`), &validVal))
+		assert.True(t, validVal.State.Set)
+		assert.True(t, validVal.State.Valid)
+		assert.Equal(t, StrStatePending, validVal.State.StrState)
+	})
 }
