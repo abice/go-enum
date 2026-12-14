@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum  --forceupper -b example
+//go:generate ../bin/go-enum  --forceupper
 
 package example
 

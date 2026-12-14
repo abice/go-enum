@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum  --names -b example
+//go:generate ../bin/go-enum  --names
 
 package example
 

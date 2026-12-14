@@ -1,7 +1,4 @@
-//go:build example
-// +build example
-
-//go:generate ../bin/go-enum --noparse -b example --sql
+//go:generate ../bin/go-enum --noparse --sql
 
 package example
 

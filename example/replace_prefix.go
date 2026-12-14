@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum  --marshal --prefix=AcmeInc_ --noprefix --nocamel --names -b example
+//go:generate ../bin/go-enum  --marshal --prefix=AcmeInc_ --noprefix --nocamel --names
 
 package example
 

@@ -1,7 +1,4 @@
-//go:build example
-// +build example
-
-//go:generate ../bin/go-enum  --marshal --lower --ptr --mustparse -b example
+//go:generate ../bin/go-enum  --marshal --lower --ptr --mustparse
 
 package example
 

@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum --marshal --nocase --flag --names --values -b example
+//go:generate ../bin/go-enum --marshal --nocase --flag --names --values
 
 package example
 
