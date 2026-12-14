@@ -1,18 +1,33 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/abice/go-enum/generator"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
 )
+
+func newTestApp(argv *rootT, out func(string, ...any)) (*cli.App, *bytes.Buffer, *bytes.Buffer) {
+	var stdout, stderr bytes.Buffer
+	app := newApp(argv, out)
+	app.Writer = &stdout
+	app.ErrWriter = &stderr
+	app.ExitErrHandler = func(*cli.Context, error) {}
+	return app, &stdout, &stderr
+}
+
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+}
 
 func TestGlobFilenames(t *testing.T) {
 	tests := []struct {
@@ -153,13 +168,16 @@ func TestRootTStruct(t *testing.T) {
 	var argv rootT
 
 	// Test default values
+	assert.Empty(t, argv.FileNames.Value())
 	assert.False(t, argv.NoPrefix)
+	assert.False(t, argv.NoIota)
 	assert.False(t, argv.Lowercase)
 	assert.False(t, argv.NoCase)
 	assert.False(t, argv.Marshal)
 	assert.False(t, argv.SQL)
 	assert.False(t, argv.SQLInt)
 	assert.False(t, argv.Flag)
+	assert.Empty(t, argv.JsonPkg)
 	assert.Empty(t, argv.Prefix)
 	assert.False(t, argv.Names)
 	assert.False(t, argv.Values)
@@ -167,10 +185,14 @@ func TestRootTStruct(t *testing.T) {
 	assert.False(t, argv.SQLNullStr)
 	assert.False(t, argv.SQLNullInt)
 	assert.False(t, argv.Ptr)
+	assert.Empty(t, argv.TemplateFileNames.Value())
+	assert.Empty(t, argv.Aliases.Value())
+	assert.Empty(t, argv.BuildTags.Value())
 	assert.False(t, argv.MustParse)
 	assert.False(t, argv.ForceLower)
 	assert.False(t, argv.ForceUpper)
 	assert.False(t, argv.NoComments)
+	assert.False(t, argv.NoParse)
 	assert.Empty(t, argv.OutputSuffix)
 }
 
@@ -178,427 +200,203 @@ func TestCliApp(t *testing.T) {
 	tests := []struct {
 		name        string
 		args        []string
-		setup       func() (string, func()) // setup function returns temp dir and cleanup
 		wantErr     bool
 		errContains string
+		outContains []string
 	}{
 		{
 			name:        "missing required file flag",
 			args:        []string{"go-enum"},
-			wantErr:     false, // CLI framework shows help instead of error in this version
-			errContains: "",
+			wantErr:     true,
+			errContains: `Required flag "file" not set`,
+			outContains: []string{"go-enum"},
 		},
 		{
-			name: "help flag",
-			args: []string{"go-enum", "--help"},
-			// Help doesn't return an error, it exits with 0
-			wantErr: false,
+			name:        "help flag",
+			args:        []string{"go-enum", "--help"},
+			wantErr:     false,
+			outContains: []string{"go-enum", "--noparse", "--no-iota"},
 		},
 		{
-			name: "version flag",
-			args: []string{"go-enum", "--version"},
-			// Version doesn't return an error, it exits with 0
-			wantErr: false,
+			name:        "version flag",
+			args:        []string{"go-enum", "--version"},
+			wantErr:     false,
+			outContains: []string{"go-enum version"},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var cleanup func()
-			if tt.setup != nil {
-				_, cleanup = tt.setup()
-				defer cleanup()
-			}
-
-			// Capture the original os.Args
-			oldArgs := os.Args
-			defer func() { os.Args = oldArgs }()
-
-			// Set test args
-			os.Args = tt.args
+			unsetEnvForTest(t, "GOFILE")
 
 			var argv rootT
-			app := createCliApp(&argv)
+			app, stdout, _ := newTestApp(&argv, nil)
 
-			err := app.Run(os.Args)
+			err := app.Run(tt.args)
 
 			if tt.wantErr {
 				require.Error(t, err)
 				if tt.errContains != "" {
 					assert.Contains(t, err.Error(), tt.errContains)
 				}
+			} else {
+				require.NoError(t, err)
+			}
+
+			for _, substr := range tt.outContains {
+				assert.Contains(t, stdout.String(), substr)
 			}
 		})
 	}
 }
 
 func TestCliFlagsConfiguration(t *testing.T) {
-	tests := []struct {
-		name     string
-		args     []string
-		expected rootT
-		setup    func() (string, func()) // setup function returns temp dir and cleanup
-	}{
-		{
-			name: "all boolean flags set",
-			args: []string{
-				"go-enum",
-				"--file", "test.go",
-				"--noprefix",
-				"--lower",
-				"--nocase",
-				"--marshal",
-				"--sql",
-				"--sqlint",
-				"--flag",
-				"--names",
-				"--values",
-				"--nocamel",
-				"--ptr",
-				"--sqlnullint",
-				"--sqlnullstr",
-				"--mustparse",
-				"--forcelower",
-				"--forceupper",
-				"--nocomments",
-			},
-			setup: func() (string, func()) {
-				tmpDir, err := os.MkdirTemp("", "go-enum-test")
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				// Create test file
-				testFile := filepath.Join(tmpDir, "test.go")
-				err = os.WriteFile(testFile, []byte(`package main
+	enumSource := `package main
 // Color is an enum for colors
+// ENUM(Red, Blue)
 type Color int
+`
 
-const (
-	// Red is red
-	Red Color = iota
-	// Blue is blue
-	Blue
-)
-`), 0o644)
-				if err != nil {
-					t.Fatal(err)
-				}
+	t.Run("all compatible boolean flags set", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
 
-				oldDir, _ := os.Getwd()
-				os.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte(enumSource), 0o644))
 
-				return tmpDir, func() {
-					os.Chdir(oldDir)
-					os.RemoveAll(tmpDir)
-				}
-			},
-			expected: rootT{
-				NoPrefix:       true,
-				Lowercase:      true,
-				NoCase:         true,
-				Marshal:        true,
-				SQL:            true,
-				SQLInt:         true,
-				Flag:           true,
-				Names:          true,
-				Values:         true,
-				LeaveSnakeCase: true,
-				Ptr:            true,
-				SQLNullInt:     true,
-				SQLNullStr:     true,
-				MustParse:      true,
-				ForceLower:     true,
-				ForceUpper:     true,
-				NoComments:     true,
-			},
-		},
-		{
-			name: "string flags set",
-			args: []string{
-				"go-enum",
-				"--file", "test.go",
-				"--prefix", "MyPrefix",
-				"--output-suffix", "_custom",
-				"--template", "template1.tmpl",
-				"--template", "template2.tmpl",
-				"--alias", "key1:value1",
-				"--alias", "key2:value2",
-				"--buildtag", "tag1",
-				"--buildtag", "tag2",
-			},
-			setup: func() (string, func()) {
-				tmpDir, err := os.MkdirTemp("", "go-enum-test")
-				if err != nil {
-					t.Fatal(err)
-				}
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		args := []string{
+			"go-enum",
+			"--file", "test.go",
+			"--noprefix",
+			"--no-iota",
+			"--lower",
+			"--nocase",
+			"--marshal",
+			"--sql",
+			"--sqlint",
+			"--flag",
+			"--names",
+			"--values",
+			"--nocamel",
+			"--ptr",
+			"--sqlnullint",
+			"--sqlnullstr",
+			"--mustparse",
+			"--forcelower",
+			"--forceupper",
+			"--nocomments",
+		}
 
-				// Create test file
-				testFile := filepath.Join(tmpDir, "test.go")
-				err = os.WriteFile(testFile, []byte(`package main
-// Color is an enum for colors
-type Color int
+		require.NoError(t, app.Run(args))
 
-const (
-	// Red is red
-	Red Color = iota
-	// Blue is blue
-	Blue
-)
-`), 0o644)
-				if err != nil {
-					t.Fatal(err)
-				}
+		assert.Equal(t, []string{"test.go"}, argv.FileNames.Value())
+		assert.True(t, argv.NoPrefix)
+		assert.True(t, argv.NoIota)
+		assert.True(t, argv.Lowercase)
+		assert.True(t, argv.NoCase)
+		assert.True(t, argv.Marshal)
+		assert.True(t, argv.SQL)
+		assert.True(t, argv.SQLInt)
+		assert.True(t, argv.Flag)
+		assert.True(t, argv.Names)
+		assert.True(t, argv.Values)
+		assert.True(t, argv.LeaveSnakeCase)
+		assert.True(t, argv.Ptr)
+		assert.True(t, argv.SQLNullInt)
+		assert.True(t, argv.SQLNullStr)
+		assert.True(t, argv.MustParse)
+		assert.True(t, argv.ForceLower)
+		assert.True(t, argv.ForceUpper)
+		assert.True(t, argv.NoComments)
+		assert.False(t, argv.NoParse)
 
-				oldDir, _ := os.Getwd()
-				os.Chdir(tmpDir)
+		generated, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
+		require.NoError(t, err)
+		generatedStr := string(generated)
+		assert.NotContains(t, generatedStr, "iota")
+		assert.Regexp(t, `Red\s+Color = 0`, generatedStr)
+		assert.Contains(t, generatedStr, "Blue Color = 1")
+		assert.Contains(t, generatedStr, "MustParseColor")
+	})
 
-				return tmpDir, func() {
-					os.Chdir(oldDir)
-					os.RemoveAll(tmpDir)
-				}
-			},
-			expected: rootT{
-				Prefix:       "MyPrefix",
-				OutputSuffix: "_custom",
-			},
-		},
-	}
+	t.Run("noparse and no-iota flags set", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var cleanup func()
-			if tt.setup != nil {
-				_, cleanup = tt.setup()
-				defer cleanup()
-			}
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte(enumSource), 0o644))
 
-			// Capture the original os.Args
-			oldArgs := os.Args
-			defer func() { os.Args = oldArgs }()
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		args := []string{
+			"go-enum",
+			"--file", "test.go",
+			"--noparse",
+			"--no-iota",
+		}
 
-			var argv rootT
-			app := createCliApp(&argv)
+		require.NoError(t, app.Run(args))
 
-			// Set test args
-			os.Args = tt.args
+		assert.True(t, argv.NoParse)
+		assert.True(t, argv.NoIota)
+		assert.False(t, argv.MustParse)
 
-			// We expect this to run without error in setup cases
-			err := app.Run(os.Args)
+		generated, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
+		require.NoError(t, err)
+		generatedStr := string(generated)
+		assert.NotContains(t, generatedStr, "iota")
+		assert.Contains(t, generatedStr, "ColorRed Color = 0")
+		assert.Contains(t, generatedStr, "ColorBlue Color = 1")
+		assert.NotContains(t, generatedStr, "ParseColor")
+		assert.NotContains(t, generatedStr, "parseColor")
+	})
 
-			// For our test cases with proper setup, we expect success
-			// The actual enum generation might fail, but CLI parsing should work
-			if cleanup != nil {
-				// Only check specific fields that we set in our test
-				if tt.expected.NoPrefix {
-					assert.True(t, argv.NoPrefix)
-				}
-				if tt.expected.Lowercase {
-					assert.True(t, argv.Lowercase)
-				}
-				if tt.expected.NoCase {
-					assert.True(t, argv.NoCase)
-				}
-				if tt.expected.Marshal {
-					assert.True(t, argv.Marshal)
-				}
-				if tt.expected.SQL {
-					assert.True(t, argv.SQL)
-				}
-				if tt.expected.SQLInt {
-					assert.True(t, argv.SQLInt)
-				}
-				if tt.expected.Flag {
-					assert.True(t, argv.Flag)
-				}
-				if tt.expected.Names {
-					assert.True(t, argv.Names)
-				}
-				if tt.expected.Values {
-					assert.True(t, argv.Values)
-				}
-				if tt.expected.LeaveSnakeCase {
-					assert.True(t, argv.LeaveSnakeCase)
-				}
-				if tt.expected.Ptr {
-					assert.True(t, argv.Ptr)
-				}
-				if tt.expected.SQLNullInt {
-					assert.True(t, argv.SQLNullInt)
-				}
-				if tt.expected.SQLNullStr {
-					assert.True(t, argv.SQLNullStr)
-				}
-				if tt.expected.MustParse {
-					assert.True(t, argv.MustParse)
-				}
-				if tt.expected.ForceLower {
-					assert.True(t, argv.ForceLower)
-				}
-				if tt.expected.ForceUpper {
-					assert.True(t, argv.ForceUpper)
-				}
-				if tt.expected.NoComments {
-					assert.True(t, argv.NoComments)
-				}
-				if tt.expected.Prefix != "" {
-					assert.Equal(t, tt.expected.Prefix, argv.Prefix)
-				}
-				if tt.expected.OutputSuffix != "" {
-					assert.Equal(t, tt.expected.OutputSuffix, argv.OutputSuffix)
-				}
-			}
+	t.Run("string and slice flags set", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
 
-			if cleanup != nil && err != nil {
-				// If there's an error, it might be due to enum generation, not CLI parsing
-				// We'll allow this for integration tests
-				t.Logf("App run resulted in error (might be expected): %v", err)
-			}
-		})
-	}
-}
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte(enumSource), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "template1.tmpl"), []byte("// template 1\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "template2.tmpl"), []byte("// template 2\n"), 0o644))
 
-// createCliApp creates the CLI app for testing (extracted from main function)
-func createCliApp(argv *rootT) *cli.App {
-	return &cli.App{
-		Name:            "go-enum",
-		Usage:           "An enum generator for go",
-		HideHelpCommand: true,
-		Version:         version,
-		Flags: []cli.Flag{
-			&cli.StringSliceFlag{
-				Name:        "file",
-				Aliases:     []string{"f"},
-				EnvVars:     []string{"GOFILE"},
-				Usage:       "The file(s) to generate enums.  Use more than one flag for more files.",
-				Required:    true,
-				Destination: &argv.FileNames,
-			},
-			&cli.BoolFlag{
-				Name:        "noprefix",
-				Usage:       "Prevents the constants generated from having the Enum as a prefix.",
-				Destination: &argv.NoPrefix,
-			},
-			&cli.BoolFlag{
-				Name:        "lower",
-				Usage:       "Adds lowercase variants of the enum strings for lookup.",
-				Destination: &argv.Lowercase,
-			},
-			&cli.BoolFlag{
-				Name:        "nocase",
-				Usage:       "Adds case insensitive parsing to the enumeration (forces lower flag).",
-				Destination: &argv.NoCase,
-			},
-			&cli.BoolFlag{
-				Name:        "marshal",
-				Usage:       "Adds text (and inherently json) marshalling functions.",
-				Destination: &argv.Marshal,
-			},
-			&cli.BoolFlag{
-				Name:        "sql",
-				Usage:       "Adds SQL database scan and value functions.",
-				Destination: &argv.SQL,
-			},
-			&cli.BoolFlag{
-				Name:        "sqlint",
-				Usage:       "Tells the generator that a string typed enum should be stored in sql as an integer value.",
-				Destination: &argv.SQLInt,
-			},
-			&cli.BoolFlag{
-				Name:        "flag",
-				Usage:       "Adds golang flag functions.",
-				Destination: &argv.Flag,
-			},
-			&cli.StringFlag{
-				Name:        "jsonpkg",
-				Usage:       "Custom json package for imports instead encoding/json.",
-				Destination: &argv.JsonPkg,
-			},
-			&cli.StringFlag{
-				Name:        "prefix",
-				Usage:       "Adds a prefix with a user one. If you would like to replace the prefix, then combine this option with --noprefix.",
-				Destination: &argv.Prefix,
-			},
-			&cli.BoolFlag{
-				Name:        "names",
-				Usage:       "Generates a 'Names() []string' function, and adds the possible enum values in the error response during parsing",
-				Destination: &argv.Names,
-			},
-			&cli.BoolFlag{
-				Name:        "values",
-				Usage:       "Generates a 'Values() []{{ENUM}}' function.",
-				Destination: &argv.Values,
-			},
-			&cli.BoolFlag{
-				Name:        "nocamel",
-				Usage:       "Removes the snake_case to CamelCase name changing",
-				Destination: &argv.LeaveSnakeCase,
-			},
-			&cli.BoolFlag{
-				Name:        "ptr",
-				Usage:       "Adds a pointer method to get a pointer from const values",
-				Destination: &argv.Ptr,
-			},
-			&cli.BoolFlag{
-				Name:        "sqlnullint",
-				Usage:       "Adds a Null{{ENUM}} type for marshalling a nullable int value to sql",
-				Destination: &argv.SQLNullInt,
-			},
-			&cli.BoolFlag{
-				Name:        "sqlnullstr",
-				Usage:       "Adds a Null{{ENUM}} type for marshalling a nullable string value to sql.  If sqlnullint is specified too, it will be Null{{ENUM}}Str",
-				Destination: &argv.SQLNullStr,
-			},
-			&cli.StringSliceFlag{
-				Name:        "template",
-				Aliases:     []string{"t"},
-				Usage:       "Additional template file(s) to generate enums.  Use more than one flag for more files. Templates will be executed in alphabetical order.",
-				Destination: &argv.TemplateFileNames,
-			},
-			&cli.StringSliceFlag{
-				Name:        "alias",
-				Aliases:     []string{"a"},
-				Usage:       "Adds or replaces aliases for a non alphanumeric value that needs to be accounted for. [Format should be \"key:value,key2:value2\", or specify multiple entries, or both!]",
-				Destination: &argv.Aliases,
-			},
-			&cli.BoolFlag{
-				Name:        "mustparse",
-				Usage:       "Adds a Must version of the Parse that will panic on failure.",
-				Destination: &argv.MustParse,
-			},
-			&cli.BoolFlag{
-				Name:        "forcelower",
-				Usage:       "Forces a camel cased comment to generate lowercased names.",
-				Destination: &argv.ForceLower,
-			},
-			&cli.BoolFlag{
-				Name:        "forceupper",
-				Usage:       "Forces a camel cased comment to generate uppercased names.",
-				Destination: &argv.ForceUpper,
-			},
-			&cli.BoolFlag{
-				Name:        "nocomments",
-				Usage:       "Removes auto generated comments.  If you add your own comments, these will still be created.",
-				Destination: &argv.NoComments,
-			},
-			&cli.StringSliceFlag{
-				Name:        "buildtag",
-				Aliases:     []string{"b"},
-				Usage:       "Adds build tags to a generated enum file.",
-				Destination: &argv.BuildTags,
-			},
-			&cli.StringFlag{
-				Name:        "output-suffix",
-				Usage:       "Changes the default filename suffix of _enum to something else.  `.go` will be appended to the end of the string no matter what, so that `_test.go` cases can be accommodated ",
-				Destination: &argv.OutputSuffix,
-			},
-		},
-		Action: func(ctx *cli.Context) error {
-			// For testing, we mimic the real app's validation without doing actual work
-			// The CLI framework should handle required flag validation automatically
-			return nil
-		},
-	}
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		args := []string{
+			"go-enum",
+			"--file", "test.go",
+			"--jsonpkg", "github.com/custom/json",
+			"--prefix", "MyPrefix",
+			"--output-suffix", "_custom",
+			"--template", "template1.tmpl",
+			"--template", "template2.tmpl",
+			"--alias", "key1:value1",
+			"--alias", "key2:value2",
+			"--buildtag", "tag1",
+			"--buildtag", "tag2",
+		}
+
+		require.NoError(t, app.Run(args))
+
+		assert.Equal(t, []string{"test.go"}, argv.FileNames.Value())
+		assert.Equal(t, "github.com/custom/json", argv.JsonPkg)
+		assert.Equal(t, "MyPrefix", argv.Prefix)
+		assert.Equal(t, "_custom", argv.OutputSuffix)
+		assert.Equal(t, []string{"template1.tmpl", "template2.tmpl"}, argv.TemplateFileNames.Value())
+		assert.Equal(t, []string{"key1:value1", "key2:value2"}, argv.Aliases.Value())
+		assert.Equal(t, []string{"tag1", "tag2"}, argv.BuildTags.Value())
+
+		generated, err := os.ReadFile(filepath.Join(tmpDir, "test_custom.go"))
+		require.NoError(t, err)
+		generatedStr := string(generated)
+		assert.Contains(t, generatedStr, "//go:build tag1")
+		assert.Contains(t, generatedStr, "//go:build tag2")
+		assert.Contains(t, generatedStr, "MyPrefixColorRed")
+		assert.Contains(t, generatedStr, "// template 1")
+		assert.Contains(t, generatedStr, "// template 2")
+	})
 }
 
 func TestGlobFilenamesErrorHandling(t *testing.T) {
@@ -669,57 +467,62 @@ func TestOutputFilenameGeneration(t *testing.T) {
 
 func TestCliFlagAliases(t *testing.T) {
 	tests := []struct {
-		name     string
-		args     []string
-		expected bool
+		name  string
+		args  []string
+		check func(t *testing.T, argv *rootT)
 	}{
 		{
-			name:     "file flag with alias -f",
-			args:     []string{"go-enum", "-f", "test.go"},
-			expected: true,
+			name: "file flag with alias -f",
+			args: []string{"go-enum", "-f", "test.go"},
+			check: func(t *testing.T, argv *rootT) {
+				assert.Equal(t, []string{"test.go"}, argv.FileNames.Value())
+			},
 		},
 		{
-			name:     "template flag with alias -t",
-			args:     []string{"go-enum", "--file", "test.go", "-t", "template.tmpl"},
-			expected: true,
+			name: "template flag with alias -t",
+			args: []string{"go-enum", "--file", "test.go", "-t", "template.tmpl"},
+			check: func(t *testing.T, argv *rootT) {
+				assert.Equal(t, []string{"test.go"}, argv.FileNames.Value())
+				assert.Equal(t, []string{"template.tmpl"}, argv.TemplateFileNames.Value())
+			},
 		},
 		{
-			name:     "alias flag with alias -a",
-			args:     []string{"go-enum", "--file", "test.go", "-a", "key:value"},
-			expected: true,
+			name: "alias flag with alias -a",
+			args: []string{"go-enum", "--file", "test.go", "-a", "key:value"},
+			check: func(t *testing.T, argv *rootT) {
+				assert.Equal(t, []string{"test.go"}, argv.FileNames.Value())
+				assert.Equal(t, []string{"key:value"}, argv.Aliases.Value())
+			},
 		},
 		{
-			name:     "buildtag flag with alias -b",
-			args:     []string{"go-enum", "--file", "test.go", "-b", "tag1"},
-			expected: true,
+			name: "buildtag flag with alias -b",
+			args: []string{"go-enum", "--file", "test.go", "-b", "tag1"},
+			check: func(t *testing.T, argv *rootT) {
+				assert.Equal(t, []string{"test.go"}, argv.FileNames.Value())
+				assert.Equal(t, []string{"tag1"}, argv.BuildTags.Value())
+			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Capture the original os.Args
-			oldArgs := os.Args
-			defer func() { os.Args = oldArgs }()
+			unsetEnvForTest(t, "GOFILE")
+			tmpDir := t.TempDir()
+			t.Chdir(tmpDir)
+
+			require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte(`package main
+// Color is an enum for colors
+// ENUM(Red, Blue)
+type Color int
+`), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "template.tmpl"), []byte("// template\n"), 0o644))
 
 			var argv rootT
-			app := createCliApp(&argv)
+			app, _, _ := newTestApp(&argv, nil)
 
-			// Set test args
-			os.Args = tt.args
-
-			// Parse args but don't execute action
-			err := app.Run(os.Args)
-
-			// We expect parsing to succeed (actual execution might fail due to missing files)
-			if tt.expected {
-				// Check that the file flag was parsed correctly
-				assert.True(t, len(argv.FileNames.Value()) > 0)
-			}
-
-			// Log any errors for debugging (they might be expected due to file not existing)
-			if err != nil {
-				t.Logf("Expected error during test execution: %v", err)
-			}
+			err := app.Run(tt.args)
+			require.NoError(t, err)
+			tt.check(t, &argv)
 		})
 	}
 }
@@ -789,13 +592,14 @@ func TestGlobFilenamesEdgeCases(t *testing.T) {
 
 func TestCliAppConfiguration(t *testing.T) {
 	var argv rootT
-	app := createCliApp(&argv)
+	app := newApp(&argv, nil)
 
 	// Test app configuration
 	assert.Equal(t, "go-enum", app.Name)
 	assert.Equal(t, "An enum generator for go", app.Usage)
 	assert.True(t, app.HideHelpCommand)
 	assert.Equal(t, version, app.Version)
+	assert.NotNil(t, app.Action)
 
 	// Test that all expected flags are present
 	expectedFlags := []string{
@@ -807,6 +611,7 @@ func TestCliAppConfiguration(t *testing.T) {
 		"sql",
 		"sqlint",
 		"flag",
+		"jsonpkg",
 		"prefix",
 		"names",
 		"values",
@@ -820,11 +625,14 @@ func TestCliAppConfiguration(t *testing.T) {
 		"forcelower",
 		"forceupper",
 		"nocomments",
+		"noparse",
 		"buildtag", "b",
 		"output-suffix",
+		"no-iota",
 	}
 
 	var foundFlags []string
+	boolFlags := map[string]*cli.BoolFlag{}
 	for _, flag := range app.Flags {
 		switch f := flag.(type) {
 		case *cli.StringSliceFlag:
@@ -832,14 +640,15 @@ func TestCliAppConfiguration(t *testing.T) {
 			foundFlags = append(foundFlags, f.Aliases...)
 		case *cli.BoolFlag:
 			foundFlags = append(foundFlags, f.Name)
+			boolFlags[f.Name] = f
 		case *cli.StringFlag:
 			foundFlags = append(foundFlags, f.Name)
 		}
 	}
 
-	for _, expectedFlag := range expectedFlags {
-		assert.Contains(t, foundFlags, expectedFlag, "Expected flag %s not found", expectedFlag)
-	}
+	assert.ElementsMatch(t, expectedFlags, foundFlags)
+	require.Contains(t, boolFlags, "noparse")
+	require.Contains(t, boolFlags, "no-iota")
 }
 
 func TestMultipleFileProcessing(t *testing.T) {
@@ -876,14 +685,18 @@ const (
 }
 
 func TestEnvironmentVariableSupport(t *testing.T) {
-	// Test GOFILE environment variable support
-	oldEnv := os.Getenv("GOFILE")
-	defer os.Setenv("GOFILE", oldEnv)
+	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
+	t.Setenv("GOFILE", "test.go")
 
-	os.Setenv("GOFILE", "test.go")
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte(`package main
+// Color is an enum for colors
+// ENUM(Red, Blue)
+type Color int
+`), 0o644))
 
 	var argv rootT
-	app := createCliApp(&argv)
+	app, _, _ := newTestApp(&argv, nil)
 
 	// Find the file flag
 	var fileFlag *cli.StringSliceFlag
@@ -896,11 +709,17 @@ func TestEnvironmentVariableSupport(t *testing.T) {
 
 	require.NotNil(t, fileFlag)
 	assert.Contains(t, fileFlag.EnvVars, "GOFILE")
+
+	require.NoError(t, app.Run([]string{"go-enum"}))
+	assert.Equal(t, []string{"test.go"}, argv.FileNames.Value())
+	assert.FileExists(t, filepath.Join(tmpDir, "test_enum.go"))
 }
 
 func TestValidateRequiredFlags(t *testing.T) {
+	unsetEnvForTest(t, "GOFILE")
+
 	var argv rootT
-	app := createCliApp(&argv)
+	app, _, _ := newTestApp(&argv, nil)
 
 	// Find the file flag and verify it's required
 	var fileFlag *cli.StringSliceFlag
@@ -913,6 +732,10 @@ func TestValidateRequiredFlags(t *testing.T) {
 
 	require.NotNil(t, fileFlag)
 	assert.True(t, fileFlag.Required)
+
+	err := app.Run([]string{"go-enum"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `Required flag "file" not set`)
 }
 
 func TestRootTStructFieldTypes(t *testing.T) {
@@ -927,6 +750,7 @@ func TestRootTStructFieldTypes(t *testing.T) {
 
 	// Test bool fields
 	assert.IsType(t, false, argv.NoPrefix)
+	assert.IsType(t, false, argv.NoIota)
 	assert.IsType(t, false, argv.Lowercase)
 	assert.IsType(t, false, argv.NoCase)
 	assert.IsType(t, false, argv.Marshal)
@@ -943,196 +767,79 @@ func TestRootTStructFieldTypes(t *testing.T) {
 	assert.IsType(t, false, argv.ForceLower)
 	assert.IsType(t, false, argv.ForceUpper)
 	assert.IsType(t, false, argv.NoComments)
+	assert.IsType(t, false, argv.NoParse)
 
 	// Test string fields
+	assert.IsType(t, "", argv.JsonPkg)
 	assert.IsType(t, "", argv.Prefix)
 	assert.IsType(t, "", argv.OutputSuffix)
 }
 
 func TestActualEnumGeneration(t *testing.T) {
-	// Test CLI parsing and configuration setup rather than full execution
-	tests := []struct {
-		name        string
-		args        []string
-		setup       func() (string, func())
-		expectError bool
-	}{
-		{
-			name: "basic enum configuration",
-			args: []string{"go-enum", "--file", "test_enum.go"},
-			setup: func() (string, func()) {
-				tmpDir, err := os.MkdirTemp("", "go-enum-test-config")
-				require.NoError(t, err)
+	unsetEnvForTest(t, "GOFILE")
+	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
 
-				testFile := filepath.Join(tmpDir, "test_enum.go")
-				err = os.WriteFile(testFile, []byte(`package main
+	testFile := filepath.Join(tmpDir, "test_enum.go")
+	require.NoError(t, os.WriteFile(testFile, []byte(`package main
 // Color is an enumeration of colors
 // ENUM(Red, Blue, Green)
 type Color int
-`), 0o644)
-				require.NoError(t, err)
+`), 0o644))
 
-				oldDir, _ := os.Getwd()
-				os.Chdir(tmpDir)
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
 
-				return tmpDir, func() {
-					os.Chdir(oldDir)
-					os.RemoveAll(tmpDir)
-				}
-			},
-			expectError: false,
-		},
-	}
+	err := app.Run([]string{"go-enum", "--file", "test_enum.go"})
+	require.NoError(t, err)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var cleanup func()
-			if tt.setup != nil {
-				_, cleanup = tt.setup()
-				defer cleanup()
-			}
-
-			// Test CLI parsing without execution
-			oldArgs := os.Args
-			defer func() { os.Args = oldArgs }()
-
-			var argv rootT
-			app := createCliApp(&argv)
-			os.Args = tt.args
-
-			// Override the action to test configuration setup without execution
-			app.Action = func(ctx *cli.Context) error {
-				// Test that aliases parsing works
-				aliases, err := generator.ParseAliases(argv.Aliases.Value())
-				if err != nil {
-					return err
-				}
-				assert.NotNil(t, aliases)
-
-				// Test configuration structure creation
-				jsonPkg := argv.JsonPkg
-				if jsonPkg == "" {
-					jsonPkg = "encoding/json"
-				}
-
-				config := generator.GeneratorConfig{
-					NoPrefix:         argv.NoPrefix,
-					LowercaseLookup:  argv.Lowercase || argv.NoCase,
-					CaseInsensitive:  argv.NoCase,
-					Marshal:          argv.Marshal,
-					SQL:              argv.SQL,
-					SQLInt:           argv.SQLInt,
-					Flag:             argv.Flag,
-					Names:            argv.Names,
-					Values:           argv.Values,
-					LeaveSnakeCase:   argv.LeaveSnakeCase,
-					JSONPkg:          jsonPkg,
-					Prefix:           argv.Prefix,
-					SQLNullInt:       argv.SQLNullInt,
-					SQLNullStr:       argv.SQLNullStr,
-					Ptr:              argv.Ptr,
-					MustParse:        argv.MustParse,
-					ForceLower:       argv.ForceLower,
-					ForceUpper:       argv.ForceUpper,
-					NoComments:       argv.NoComments,
-					BuildTags:        argv.BuildTags.Value(),
-					ReplacementNames: aliases,
-				}
-
-				// Test that generator can be created
-				g := generator.NewGeneratorWithConfig(config)
-				assert.NotNil(t, g)
-
-				// Test glob functionality
-				for _, fileOption := range argv.FileNames.Value() {
-					filenames, err := globFilenames(fileOption)
-					if err != nil {
-						return err
-					}
-					assert.NotEmpty(t, filenames)
-				}
-
-				return nil
-			}
-
-			err := app.Run(os.Args)
-
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
+	outputPath := filepath.Join(tmpDir, "test_enum_enum.go")
+	assert.FileExists(t, outputPath)
+	content, err := os.ReadFile(outputPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "ColorRed")
+	assert.Contains(t, string(content), "ParseColor")
 }
 
 func TestErrorHandlingInMainLogic(t *testing.T) {
 	tests := []struct {
 		name      string
 		args      []string
-		setup     func() (string, func()) // setup function returns temp dir and cleanup
-		wantError bool
 		errorText string
 	}{
 		{
-			name: "invalid alias format",
-			args: []string{"go-enum", "--file", "test.go", "--alias", "invalid_format"},
-			setup: func() (string, func()) {
-				tmpDir, err := os.MkdirTemp("", "go-enum-test-error")
-				require.NoError(t, err)
-
-				testFile := filepath.Join(tmpDir, "test.go")
-				err = os.WriteFile(testFile, []byte(`package main
-// Color ENUM(Red, Blue)
-type Color int
-`), 0o644)
-				require.NoError(t, err)
-
-				oldDir, _ := os.Getwd()
-				os.Chdir(tmpDir)
-
-				return tmpDir, func() {
-					os.Chdir(oldDir)
-					os.RemoveAll(tmpDir)
-				}
-			},
-			wantError: true,
+			name:      "invalid alias format",
+			args:      []string{"go-enum", "--file", "test.go", "--alias", "invalid_format"},
 			errorText: "invalid formatted alias entry",
+		},
+		{
+			name:      "noparse and mustparse incompatible",
+			args:      []string{"go-enum", "--file", "test.go", "--noparse", "--mustparse"},
+			errorText: "--noparse and --mustparse are incompatible",
+		},
+		{
+			name:      "missing input file",
+			args:      []string{"go-enum", "--file", "does_not_exist.go"},
+			errorText: "failed generating enums",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var cleanup func()
-			if tt.setup != nil {
-				_, cleanup = tt.setup()
-				defer cleanup()
-			}
+			unsetEnvForTest(t, "GOFILE")
+			tmpDir := t.TempDir()
+			t.Chdir(tmpDir)
 
-			// Test the alias parsing directly instead of through CLI
-			if strings.Contains(tt.name, "invalid alias") {
-				// Extract alias value from args
-				var aliasValue string
-				for i, arg := range tt.args {
-					if arg == "--alias" && i+1 < len(tt.args) {
-						aliasValue = tt.args[i+1]
-						break
-					}
-				}
+			require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte(`package main
+// Color ENUM(Red, Blue)
+type Color int
+`), 0o644))
 
-				// Test ParseAliases function directly
-				aliases := []string{aliasValue}
-				_, err := generator.ParseAliases(aliases)
-
-				if tt.wantError {
-					assert.Error(t, err, "Expected an error to occur")
-					if tt.errorText != "" {
-						assert.Contains(t, err.Error(), tt.errorText, "Error should contain expected text")
-					}
-				} else {
-					assert.NoError(t, err, "Expected no error")
-				}
-			}
+			var argv rootT
+			app, _, _ := newTestApp(&argv, nil)
+			err := app.Run(tt.args)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.errorText)
 		})
 	}
 }
@@ -1164,131 +871,98 @@ func TestGlobFilenamesWithTemplate(t *testing.T) {
 }
 
 func TestAdvancedEnumGeneration(t *testing.T) {
-	// Test configuration mapping for different flag combinations
 	tests := []struct {
 		name        string
+		source      string
 		flags       []string
-		expectError bool
-		checkConfig func(t *testing.T, config generator.GeneratorConfig)
+		checkOutput func(t *testing.T, content string)
 	}{
 		{
 			name: "enum with all flags",
+			source: `package main
+// Environment types
+// ENUM(Dev, Staging, Prod)
+type Environment string
+`,
 			flags: []string{
 				"--marshal", "--sql", "--names", "--values", "--ptr", "--mustparse",
 				"--nocase", "--flag", "--lower", "--nocomments",
 			},
-			checkConfig: func(t *testing.T, config generator.GeneratorConfig) {
-				assert.True(t, config.Marshal, "Marshal should be enabled")
-				assert.True(t, config.SQL, "SQL should be enabled")
-				assert.True(t, config.Names, "Names should be enabled")
-				assert.True(t, config.Values, "Values should be enabled")
-				assert.True(t, config.Ptr, "Ptr should be enabled")
-				assert.True(t, config.MustParse, "MustParse should be enabled")
-				assert.True(t, config.CaseInsensitive, "CaseInsensitive should be enabled")
-				assert.True(t, config.Flag, "Flag should be enabled")
-				assert.True(t, config.LowercaseLookup, "LowercaseLookup should be enabled")
-				assert.True(t, config.NoComments, "NoComments should be enabled")
+			checkOutput: func(t *testing.T, content string) {
+				assert.Contains(t, content, "MarshalText()")
+				assert.Contains(t, content, "Scan(value interface{})")
+				assert.Contains(t, content, "EnvironmentNames()")
+				assert.Contains(t, content, "EnvironmentValues()")
+				assert.Contains(t, content, "Ptr() *Environment")
+				assert.Contains(t, content, "MustParseEnvironment(")
+				assert.Contains(t, content, "strings.ToLower(")
+				assert.Contains(t, content, "Set(val string)")
+				assert.NotContains(t, content, "EnvironmentDev is a Environment of type")
 			},
 		},
 		{
-			name:  "enum with custom prefix",
+			name: "enum with custom prefix",
+			source: `package main
+// Environment types
+// ENUM(Dev, Staging, Prod)
+type Environment string
+`,
 			flags: []string{"--noprefix", "--prefix", "CUSTOM_"},
-			checkConfig: func(t *testing.T, config generator.GeneratorConfig) {
-				assert.True(t, config.NoPrefix, "NoPrefix should be enabled")
-				assert.Equal(t, "CUSTOM_", config.Prefix, "Custom prefix should be set")
+			checkOutput: func(t *testing.T, content string) {
+				assert.Contains(t, content, "CUSTOMDev")
+				assert.Contains(t, content, "CUSTOMStaging")
+				assert.Contains(t, content, "CUSTOMProd")
 			},
 		},
 		{
-			name:  "enum with build tags",
+			name: "enum with build tags",
+			source: `package main
+// Environment types
+// ENUM(Dev, Staging, Prod)
+type Environment string
+`,
 			flags: []string{"--buildtag", "integration", "--buildtag", "!unit"},
-			checkConfig: func(t *testing.T, config generator.GeneratorConfig) {
-				assert.Contains(t, config.BuildTags, "integration", "Should contain integration build tag")
-				assert.Contains(t, config.BuildTags, "!unit", "Should contain !unit build tag")
-				assert.Len(t, config.BuildTags, 2, "Should have exactly 2 build tags")
+			checkOutput: func(t *testing.T, content string) {
+				assert.Contains(t, content, "//go:build integration")
+				assert.Contains(t, content, "//go:build !unit")
+			},
+		},
+		{
+			name: "enum with noparse and no-iota",
+			source: `package main
+// Status types
+// ENUM(Open, Closed)
+type Status int
+`,
+			flags: []string{"--noparse", "--no-iota"},
+			checkOutput: func(t *testing.T, content string) {
+				assert.NotContains(t, content, "iota")
+				assert.Contains(t, content, "StatusOpen Status = 0")
+				assert.Contains(t, content, "StatusClosed Status = 1")
+				assert.NotContains(t, content, "ParseStatus")
+				assert.NotContains(t, content, "parseStatus")
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tmpDir, err := os.MkdirTemp("", "go-enum-advanced-test")
-			require.NoError(t, err)
-			defer os.RemoveAll(tmpDir)
+			unsetEnvForTest(t, "GOFILE")
+			tmpDir := t.TempDir()
+			t.Chdir(tmpDir)
 
-			oldDir, _ := os.Getwd()
-			defer os.Chdir(oldDir)
-			os.Chdir(tmpDir)
-
-			// Write test file
 			sourceFile := "test_advanced.go"
-			err = os.WriteFile(sourceFile, []byte(`package main
-// Environment types
-// ENUM(Dev, Staging, Prod)
-type Environment string
-`), 0o644)
-			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(tmpDir, sourceFile), []byte(tt.source), 0o644))
 
-			// Build args
 			args := append([]string{"go-enum", "--file", sourceFile}, tt.flags...)
 
-			// Test configuration setup
-			oldArgs := os.Args
-			defer func() { os.Args = oldArgs }()
-
 			var argv rootT
-			app := createCliApp(&argv)
-			os.Args = args
+			app, _, _ := newTestApp(&argv, nil)
+			require.NoError(t, app.Run(args))
 
-			// Override action to test configuration
-			app.Action = func(ctx *cli.Context) error {
-				aliases, err := generator.ParseAliases(argv.Aliases.Value())
-				if err != nil {
-					return err
-				}
-
-				jsonPkg := argv.JsonPkg
-				if jsonPkg == "" {
-					jsonPkg = "encoding/json"
-				}
-
-				config := generator.GeneratorConfig{
-					NoPrefix:         argv.NoPrefix,
-					LowercaseLookup:  argv.Lowercase || argv.NoCase,
-					CaseInsensitive:  argv.NoCase,
-					Marshal:          argv.Marshal,
-					SQL:              argv.SQL,
-					SQLInt:           argv.SQLInt,
-					Flag:             argv.Flag,
-					Names:            argv.Names,
-					Values:           argv.Values,
-					LeaveSnakeCase:   argv.LeaveSnakeCase,
-					JSONPkg:          jsonPkg,
-					Prefix:           argv.Prefix,
-					SQLNullInt:       argv.SQLNullInt,
-					SQLNullStr:       argv.SQLNullStr,
-					Ptr:              argv.Ptr,
-					MustParse:        argv.MustParse,
-					ForceLower:       argv.ForceLower,
-					ForceUpper:       argv.ForceUpper,
-					NoComments:       argv.NoComments,
-					BuildTags:        argv.BuildTags.Value(),
-					ReplacementNames: aliases,
-				}
-
-				if tt.checkConfig != nil {
-					tt.checkConfig(t, config)
-				}
-
-				return nil
-			}
-
-			err = app.Run(os.Args)
-
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
+			outBytes, err := os.ReadFile(filepath.Join(tmpDir, "test_advanced_enum.go"))
+			require.NoError(t, err)
+			tt.checkOutput(t, string(outBytes))
 		})
 	}
 }
@@ -1297,6 +971,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 	// Test the configuration mapping from CLI args to generator config
 	argv := rootT{
 		NoPrefix:       true,
+		NoIota:         true,
 		Lowercase:      true,
 		NoCase:         true,
 		Marshal:        true,
@@ -1313,14 +988,15 @@ func TestGeneratorConfigCreation(t *testing.T) {
 		ForceLower:     true,
 		ForceUpper:     true,
 		NoComments:     true,
+		NoParse:        true,
 		Prefix:         "TEST_",
 		JsonPkg:        "custom/json",
 		OutputSuffix:   "_custom",
 	}
 
 	argv.BuildTags = cli.StringSlice{}
-	argv.BuildTags.Set("tag1")
-	argv.BuildTags.Set("tag2")
+	require.NoError(t, argv.BuildTags.Set("tag1"))
+	require.NoError(t, argv.BuildTags.Set("tag2"))
 
 	// Simulate the config creation logic from main
 	jsonPkg := argv.JsonPkg
@@ -1330,6 +1006,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 
 	expectedConfig := map[string]interface{}{
 		"NoPrefix":        argv.NoPrefix,
+		"NoIota":          argv.NoIota,
 		"LowercaseLookup": argv.Lowercase || argv.NoCase,
 		"CaseInsensitive": argv.NoCase,
 		"Marshal":         argv.Marshal,
@@ -1348,11 +1025,13 @@ func TestGeneratorConfigCreation(t *testing.T) {
 		"ForceLower":      argv.ForceLower,
 		"ForceUpper":      argv.ForceUpper,
 		"NoComments":      argv.NoComments,
+		"NoParse":         argv.NoParse,
 		"BuildTags":       argv.BuildTags.Value(),
 	}
 
 	// Test each configuration value
 	assert.True(t, expectedConfig["NoPrefix"].(bool))
+	assert.True(t, expectedConfig["NoIota"].(bool))
 	assert.True(t, expectedConfig["LowercaseLookup"].(bool)) // Should be true because NoCase is true
 	assert.True(t, expectedConfig["CaseInsensitive"].(bool))
 	assert.True(t, expectedConfig["Marshal"].(bool))
@@ -1371,18 +1050,15 @@ func TestGeneratorConfigCreation(t *testing.T) {
 	assert.True(t, expectedConfig["ForceLower"].(bool))
 	assert.True(t, expectedConfig["ForceUpper"].(bool))
 	assert.True(t, expectedConfig["NoComments"].(bool))
+	assert.True(t, expectedConfig["NoParse"].(bool))
 	assert.Contains(t, expectedConfig["BuildTags"], "tag1")
 	assert.Contains(t, expectedConfig["BuildTags"], "tag2")
 }
 
 func TestMultipleFilesWithGlob(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "go-enum-multi-test")
-	require.NoError(t, err)
-	defer os.RemoveAll(tmpDir)
-
-	oldDir, _ := os.Getwd()
-	defer os.Chdir(oldDir)
-	os.Chdir(tmpDir)
+	unsetEnvForTest(t, "GOFILE")
+	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
 
 	// Create multiple source files
 	files := []string{"enum1.go", "enum2.go", "enum3.go"}
@@ -1393,48 +1069,32 @@ func TestMultipleFilesWithGlob(t *testing.T) {
 type TestEnum%d int
 `, i, i, i, i)
 
-		err = os.WriteFile(file, []byte(content), 0o644)
-		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(file, []byte(content), 0o644))
 	}
 
-	// Test with glob pattern
-	oldArgs := os.Args
-	defer func() { os.Args = oldArgs }()
-
 	var argv rootT
-	app := createCliApp(&argv)
-	os.Args = []string{"go-enum", "--file", "enum*.go"}
+	app, _, _ := newTestApp(&argv, nil)
+	require.NoError(t, app.Run([]string{"go-enum", "--file", "enum*.go"}))
 
-	err = app.Run(os.Args)
-	// We don't assert no error because enum generation might fail,
-	// but we want to test that the glob pattern works
-	t.Logf("Multi-file processing result: %v", err)
-
-	// Check that glob pattern was processed
-	result, globErr := globFilenames("enum*.go")
-	require.NoError(t, globErr)
-	assert.Len(t, result, 3)
-	assert.ElementsMatch(t, files, result)
+	assert.FileExists(t, filepath.Join(tmpDir, "enum1_enum.go"))
+	assert.FileExists(t, filepath.Join(tmpDir, "enum2_enum.go"))
+	assert.FileExists(t, filepath.Join(tmpDir, "enum3_enum.go"))
 }
 
 func TestMainFunctionLogic(t *testing.T) {
-	// Test the core logic of main by creating a test version of the CLI action
 	tests := []struct {
 		name           string
-		argv           rootT
+		extraFlags     []string
 		sourceContent  string
 		fileName       string
 		templateFiles  []string
-		expectError    bool
 		expectedOutput bool
+		expectedOutMsg string
+		checkGenerated func(t *testing.T, content string)
 	}{
 		{
-			name: "successful enum generation",
-			argv: rootT{
-				NoPrefix: false,
-				Marshal:  true,
-				SQL:      true,
-			},
+			name:       "successful enum generation",
+			extraFlags: []string{"--marshal", "--sql"},
 			sourceContent: `package main
 // Color represents color values
 // ENUM(Red, Blue, Green)
@@ -1442,10 +1102,16 @@ type Color int
 `,
 			fileName:       "color.go",
 			expectedOutput: true,
+			expectedOutMsg: "go-enum finished",
+			checkGenerated: func(t *testing.T, content string) {
+				assert.Contains(t, content, "// Code generated")
+				assert.Contains(t, content, "package main")
+				assert.Contains(t, content, "MarshalText()")
+				assert.Contains(t, content, "Scan(")
+			},
 		},
 		{
 			name: "no enum found",
-			argv: rootT{},
 			sourceContent: `package main
 type NotAnEnum struct {
 	Field string
@@ -1453,12 +1119,11 @@ type NotAnEnum struct {
 `,
 			fileName:       "regular.go",
 			expectedOutput: false,
+			expectedOutMsg: "go-enum ignored",
 		},
 		{
-			name: "enum with templates",
-			argv: rootT{
-				Marshal: true,
-			},
+			name:       "enum with templates",
+			extraFlags: []string{"--marshal", "--template", "custom.tmpl"},
 			sourceContent: `package main
 // Status values
 // ENUM(Active, Inactive)
@@ -1467,159 +1132,73 @@ type Status string
 			fileName:       "status.go",
 			templateFiles:  []string{"custom.tmpl"},
 			expectedOutput: true,
+			expectedOutMsg: "go-enum finished",
+			checkGenerated: func(t *testing.T, content string) {
+				assert.Contains(t, content, "// Custom: Active")
+				assert.Contains(t, content, "// Custom: Inactive")
+			},
+		},
+		{
+			name:       "enum with noparse and no-iota",
+			extraFlags: []string{"--noparse", "--no-iota"},
+			sourceContent: `package main
+// Number values
+// ENUM(One, Two)
+type Number int
+`,
+			fileName:       "number.go",
+			expectedOutput: true,
+			expectedOutMsg: "go-enum finished",
+			checkGenerated: func(t *testing.T, content string) {
+				assert.NotContains(t, content, "iota")
+				assert.Contains(t, content, "NumberOne Number = 0")
+				assert.NotContains(t, content, "ParseNumber")
+				assert.NotContains(t, content, "parseNumber")
+			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tmpDir, err := os.MkdirTemp("", "go-enum-main-test")
-			require.NoError(t, err)
-			defer os.RemoveAll(tmpDir)
+			unsetEnvForTest(t, "GOFILE")
+			tmpDir := t.TempDir()
+			t.Chdir(tmpDir)
 
-			oldDir, _ := os.Getwd()
-			defer os.Chdir(oldDir)
-			os.Chdir(tmpDir)
+			require.NoError(t, os.WriteFile(tt.fileName, []byte(tt.sourceContent), 0o644))
 
-			// Write source file
-			err = os.WriteFile(tt.fileName, []byte(tt.sourceContent), 0o644)
-			require.NoError(t, err)
-
-			// Create template files if needed
 			for _, tmplFile := range tt.templateFiles {
 				tmplContent := `// Custom template content
 {{- range .enum.Values }}
 // Custom: {{ .Name }}
 {{- end }}
 `
-				err = os.WriteFile(tmplFile, []byte(tmplContent), 0o644)
-				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(tmplFile, []byte(tmplContent), 0o644))
 			}
 
-			// Set up file names
-			tt.argv.FileNames = cli.StringSlice{}
-			tt.argv.FileNames.Set(tt.fileName)
-
-			// Set up template names if provided
-			tt.argv.TemplateFileNames = cli.StringSlice{}
-			for _, tmpl := range tt.templateFiles {
-				tt.argv.TemplateFileNames.Set(tmpl)
+			var outBuf bytes.Buffer
+			out := func(format string, args ...any) {
+				_, _ = fmt.Fprintf(&outBuf, format, args...)
 			}
 
-			// Test the main logic by simulating the CLI action
-			aliases, err := generator.ParseAliases(tt.argv.Aliases.Value())
-			if err != nil && !tt.expectError {
-				t.Fatalf("Failed to parse aliases: %v", err)
+			var argv rootT
+			app, _, _ := newTestApp(&argv, out)
+			args := append([]string{"go-enum", "--file", tt.fileName}, tt.extraFlags...)
+			require.NoError(t, app.Run(args))
+
+			if tt.expectedOutMsg != "" {
+				assert.Contains(t, outBuf.String(), tt.expectedOutMsg)
 			}
 
-			for _, fileOption := range tt.argv.FileNames.Value() {
-				// Build configuration structure (mimics main function logic)
-				jsonPkg := tt.argv.JsonPkg
-				if jsonPkg == "" {
-					jsonPkg = "encoding/json"
+			outFilePath := strings.TrimSuffix(tt.fileName, filepath.Ext(tt.fileName)) + "_enum.go"
+			if tt.expectedOutput {
+				assert.FileExists(t, outFilePath)
+				content, readErr := os.ReadFile(outFilePath)
+				require.NoError(t, readErr)
+				if tt.checkGenerated != nil {
+					tt.checkGenerated(t, string(content))
 				}
-
-				var templateFileNames []string
-				if templates := tt.argv.TemplateFileNames.Value(); len(templates) > 0 {
-					for _, tmpl := range templates {
-						if fn, globErr := globFilenames(tmpl); globErr != nil {
-							if !tt.expectError {
-								require.NoError(t, globErr, "Failed to glob template files")
-							}
-						} else {
-							templateFileNames = append(templateFileNames, fn...)
-						}
-					}
-				}
-
-				config := generator.GeneratorConfig{
-					NoPrefix:          tt.argv.NoPrefix,
-					LowercaseLookup:   tt.argv.Lowercase || tt.argv.NoCase,
-					CaseInsensitive:   tt.argv.NoCase,
-					Marshal:           tt.argv.Marshal,
-					SQL:               tt.argv.SQL,
-					SQLInt:            tt.argv.SQLInt,
-					Flag:              tt.argv.Flag,
-					Names:             tt.argv.Names,
-					Values:            tt.argv.Values,
-					LeaveSnakeCase:    tt.argv.LeaveSnakeCase,
-					JSONPkg:           jsonPkg,
-					Prefix:            tt.argv.Prefix,
-					SQLNullInt:        tt.argv.SQLNullInt,
-					SQLNullStr:        tt.argv.SQLNullStr,
-					Ptr:               tt.argv.Ptr,
-					MustParse:         tt.argv.MustParse,
-					ForceLower:        tt.argv.ForceLower,
-					ForceUpper:        tt.argv.ForceUpper,
-					NoComments:        tt.argv.NoComments,
-					BuildTags:         tt.argv.BuildTags.Value(),
-					ReplacementNames:  aliases,
-					TemplateFileNames: templateFileNames,
-				}
-
-				// Create generator with configuration
-				g := generator.NewGeneratorWithConfig(config)
-				g.Version = version
-				g.Revision = commit
-				g.BuildDate = date
-				g.BuiltBy = builtBy
-
-				var filenames []string
-				if fn, globErr := globFilenames(fileOption); globErr != nil {
-					if !tt.expectError {
-						require.NoError(t, globErr, "Failed to glob input files")
-					} else {
-						continue
-					}
-				} else {
-					filenames = fn
-				}
-
-				outputSuffix := `_enum`
-				if tt.argv.OutputSuffix != "" {
-					outputSuffix = tt.argv.OutputSuffix
-				}
-
-				for _, fileName := range filenames {
-					fileName, _ = filepath.Abs(fileName)
-
-					outFilePath := fmt.Sprintf("%s%s.go", strings.TrimSuffix(fileName, filepath.Ext(fileName)), outputSuffix)
-					if strings.HasSuffix(fileName, "_test.go") {
-						outFilePath = strings.Replace(outFilePath, "_test"+outputSuffix+".go", outputSuffix+"_test.go", 1)
-					}
-
-					// Parse the file given in arguments
-					raw, genErr := g.GenerateFromFile(fileName)
-					if genErr != nil && !tt.expectError {
-						t.Logf("Generation error (might be expected): %v", genErr)
-						continue
-					}
-
-					// Nothing was generated, ignore the output and don't create a file.
-					if len(raw) < 1 {
-						if tt.expectedOutput {
-							t.Log("No content generated, but output was expected")
-						}
-						continue
-					}
-
-					mode := int(0o644)
-					writeErr := os.WriteFile(outFilePath, raw, os.FileMode(mode))
-					if writeErr != nil && !tt.expectError {
-						t.Logf("Write error: %v", writeErr)
-						continue
-					}
-
-					if tt.expectedOutput {
-						assert.FileExists(t, outFilePath, "Expected output file to be created")
-
-						// Verify the content
-						if content, readErr := os.ReadFile(outFilePath); readErr == nil {
-							contentStr := string(content)
-							assert.Contains(t, contentStr, "// Code generated", "Should contain generation header")
-							assert.Contains(t, contentStr, "package main", "Should have correct package")
-						}
-					}
-				}
+			} else {
+				assert.NoFileExists(t, outFilePath)
 			}
 		})
 	}
@@ -1654,22 +1233,12 @@ func TestVersionCommitDateBuiltBy(t *testing.T) {
 }
 
 func TestCliVersionFlagCorrect(t *testing.T) {
-	// Test the correct version flag syntax
-	oldArgs := os.Args
-	defer func() { os.Args = oldArgs }()
-
 	var argv rootT
-	app := createCliApp(&argv)
+	app, stdout, _ := newTestApp(&argv, nil)
 
-	// Use the correct version flag format
-	os.Args = []string{"go-enum", "--version"}
-
-	err := app.Run(os.Args)
-	// Version flag should not cause an error (it prints and exits)
-	// The previous test was using -version which is incorrect
-	if err != nil {
-		t.Logf("Version flag result: %v", err)
-	}
+	err := app.Run([]string{"go-enum", "--version"})
+	require.NoError(t, err)
+	assert.Contains(t, stdout.String(), "go-enum version")
 }
 
 func TestTemplateGlobbing(t *testing.T) {
@@ -1759,16 +1328,10 @@ func TestOutputSuffixLogic(t *testing.T) {
 }
 
 func TestIntegrationWithEnumGeneration(t *testing.T) {
-	// Integration test that exercises the main execution path
-	tmpDir, err := os.MkdirTemp("", "go-enum-integration")
-	require.NoError(t, err)
-	defer os.RemoveAll(tmpDir)
+	unsetEnvForTest(t, "GOFILE")
+	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
 
-	oldDir, _ := os.Getwd()
-	defer os.Chdir(oldDir)
-	os.Chdir(tmpDir)
-
-	// Create a simple enum file
 	enumFile := "status.go"
 	enumContent := `package main
 
@@ -1780,142 +1343,33 @@ func TestIntegrationWithEnumGeneration(t *testing.T) {
 // )
 type Status int
 `
-	err = os.WriteFile(enumFile, []byte(enumContent), 0o644)
-	require.NoError(t, err)
-
-	// Set up CLI arguments - this is the key to exercising the main function
-	oldArgs := os.Args
-	defer func() { os.Args = oldArgs }()
-
-	// Test with a simple case that should work
-	var argv rootT
-	app := createCliApp(&argv)
-
-	// Use the actual CLI action from main.go but wrap it to avoid fatal errors
-	app.Action = func(ctx *cli.Context) error {
-		// This mirrors the main function's action logic exactly
-		aliases, err := generator.ParseAliases(argv.Aliases.Value())
-		if err != nil {
-			return err
-		}
-
-		for _, fileOption := range argv.FileNames.Value() {
-			// Build configuration structure
-			jsonPkg := argv.JsonPkg
-			if jsonPkg == "" {
-				jsonPkg = "encoding/json"
-			}
-
-			var templateFileNames []string
-			if templates := []string(argv.TemplateFileNames.Value()); len(templates) > 0 {
-				for _, tmpl := range templates {
-					if fn, err := globFilenames(tmpl); err != nil {
-						return err
-					} else {
-						templateFileNames = append(templateFileNames, fn...)
-					}
-				}
-			}
-
-			config := generator.GeneratorConfig{
-				NoPrefix:          argv.NoPrefix,
-				LowercaseLookup:   argv.Lowercase || argv.NoCase,
-				CaseInsensitive:   argv.NoCase,
-				Marshal:           argv.Marshal,
-				SQL:               argv.SQL,
-				SQLInt:            argv.SQLInt,
-				Flag:              argv.Flag,
-				Names:             argv.Names,
-				Values:            argv.Values,
-				LeaveSnakeCase:    argv.LeaveSnakeCase,
-				JSONPkg:           jsonPkg,
-				Prefix:            argv.Prefix,
-				SQLNullInt:        argv.SQLNullInt,
-				SQLNullStr:        argv.SQLNullStr,
-				Ptr:               argv.Ptr,
-				MustParse:         argv.MustParse,
-				ForceLower:        argv.ForceLower,
-				ForceUpper:        argv.ForceUpper,
-				NoComments:        argv.NoComments,
-				BuildTags:         argv.BuildTags.Value(),
-				ReplacementNames:  aliases,
-				TemplateFileNames: templateFileNames,
-			}
-
-			// Create generator with configuration
-			g := generator.NewGeneratorWithConfig(config)
-			g.Version = version
-			g.Revision = commit
-			g.BuildDate = date
-			g.BuiltBy = builtBy
-
-			var filenames []string
-			if fn, err := globFilenames(fileOption); err != nil {
-				return err
-			} else {
-				filenames = fn
-			}
-
-			outputSuffix := `_enum`
-			if argv.OutputSuffix != "" {
-				outputSuffix = argv.OutputSuffix
-			}
-
-			for _, fileName := range filenames {
-				originalName := fileName
-
-				fileName, _ = filepath.Abs(fileName)
-
-				outFilePath := fmt.Sprintf("%s%s.go", strings.TrimSuffix(fileName, filepath.Ext(fileName)), outputSuffix)
-				if strings.HasSuffix(fileName, "_test.go") {
-					outFilePath = strings.Replace(outFilePath, "_test"+outputSuffix+".go", outputSuffix+"_test.go", 1)
-				}
-
-				// Parse the file given in arguments
-				raw, err := g.GenerateFromFile(fileName)
-				if err != nil {
-					// Don't fail the test, just log and continue
-					t.Logf("Generation failed for %s: %v", fileName, err)
-					continue
-				}
-
-				// Nothing was generated, ignore the output and don't create a file.
-				if len(raw) < 1 {
-					t.Logf("No content generated for %s", originalName)
-					continue
-				}
-
-				mode := int(0o644)
-				err = os.WriteFile(outFilePath, raw, os.FileMode(mode))
-				if err != nil {
-					t.Logf("Failed writing to file %s: %v", outFilePath, err)
-					continue
-				}
-
-				t.Logf("Successfully generated enum file: %s", outFilePath)
-
-				// Verify the file exists
-				assert.FileExists(t, outFilePath)
-			}
-		}
-
-		return nil
-	}
+	require.NoError(t, os.WriteFile(enumFile, []byte(enumContent), 0o644))
+	outFile := filepath.Join(tmpDir, "status_enum.go")
 
 	// Execute with basic args
-	os.Args = []string{"go-enum", "--file", enumFile}
-	err = app.Run(os.Args)
-	assert.NoError(t, err)
+	var argv1 rootT
+	app1, _, _ := newTestApp(&argv1, nil)
+	require.NoError(t, app1.Run([]string{"go-enum", "--file", enumFile}))
+	assert.FileExists(t, outFile)
 
 	// Test with marshal flag
-	os.Args = []string{"go-enum", "--file", enumFile, "--marshal"}
-	err = app.Run(os.Args)
-	assert.NoError(t, err)
+	var argv2 rootT
+	app2, _, _ := newTestApp(&argv2, nil)
+	require.NoError(t, app2.Run([]string{"go-enum", "--file", enumFile, "--marshal"}))
+	content, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "MarshalText()")
 
 	// Test with multiple flags
-	os.Args = []string{"go-enum", "--file", enumFile, "--marshal", "--sql", "--names", "--values"}
-	err = app.Run(os.Args)
-	assert.NoError(t, err)
+	var argv3 rootT
+	app3, _, _ := newTestApp(&argv3, nil)
+	require.NoError(t, app3.Run([]string{"go-enum", "--file", enumFile, "--marshal", "--sql", "--names", "--values"}))
+	content, err = os.ReadFile(outFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "MarshalText()")
+	assert.Contains(t, string(content), "Scan(")
+	assert.Contains(t, string(content), "StatusNames()")
+	assert.Contains(t, string(content), "StatusValues()")
 }
 
 func TestMainLogicComponentsIsolation(t *testing.T) {
@@ -2043,17 +1497,10 @@ func TestMainLogicComponentsIsolation(t *testing.T) {
 }
 
 func TestMainFunctionExecution(t *testing.T) {
-	// Test that actually calls the main function to improve coverage
-	tmpDir, err := os.MkdirTemp("", "go-enum-main-test")
-	require.NoError(t, err)
-	defer os.RemoveAll(tmpDir)
+	unsetEnvForTest(t, "GOFILE")
+	tmpDir := t.TempDir()
 
-	oldDir, _ := os.Getwd()
-	defer os.Chdir(oldDir)
-	os.Chdir(tmpDir)
-
-	// Create a simple Go file with enum definition
-	enumFile := "color.go"
+	enumFile := filepath.Join(tmpDir, "color.go")
 	enumContent := `package main
 
 // Color represents a color
@@ -2064,56 +1511,36 @@ func TestMainFunctionExecution(t *testing.T) {
 // )
 type Color int
 `
-	err = os.WriteFile(enumFile, []byte(enumContent), 0o644)
+	require.NoError(t, os.WriteFile(enumFile, []byte(enumContent), 0o644))
+
+	var outBuf bytes.Buffer
+	out := func(format string, args ...any) {
+		_, _ = fmt.Fprintf(&outBuf, format, args...)
+	}
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, out)
+	require.NoError(t, app.Run([]string{"go-enum", "--file", enumFile}))
+
+	expectedOutput := filepath.Join(tmpDir, "color_enum.go")
+	assert.FileExists(t, expectedOutput)
+
+	generated, err := os.ReadFile(expectedOutput)
 	require.NoError(t, err)
+	generatedStr := string(generated)
+	assert.Contains(t, generatedStr, "// Code generated")
+	assert.Contains(t, generatedStr, "ColorRed")
+	assert.Contains(t, generatedStr, "ColorGreen")
+	assert.Contains(t, generatedStr, "ColorBlue")
+	assert.Contains(t, generatedStr, "ParseColor")
 
-	// Save original args and restore after test
-	oldArgs := os.Args
-	defer func() { os.Args = oldArgs }()
-
-	// Mock args to simulate calling go-enum with our test file
-	os.Args = []string{"go-enum", "--file", enumFile}
-
-	// We need to capture panics and exits since main() might call log.Fatal or os.Exit
-	defer func() {
-		if r := recover(); r != nil {
-			// Log the panic but don't fail the test - we want coverage
-			t.Logf("Main function panicked (expected for testing): %v", r)
-		}
-	}()
-
-	// Call main function directly - this should give us the coverage we need
-	// We wrap it in a goroutine to prevent it from killing our test process
-	done := make(chan bool, 1)
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Logf("Recovered from main execution: %v", r)
-			}
-			done <- true
-		}()
-		main()
-	}()
-
-	// Wait for main to complete or timeout
-	select {
-	case <-done:
-		t.Log("Main function completed")
-	case <-time.After(5 * time.Second):
-		t.Log("Main function timed out (expected for some test cases)")
-	}
-
-	// Verify that the output file was created (if successful)
-	expectedOutput := "color_enum.go"
-	if _, err := os.Stat(expectedOutput); err == nil {
-		t.Log("Successfully generated enum file")
-		assert.FileExists(t, expectedOutput)
-	}
+	assert.Contains(t, outBuf.String(), "go-enum started.")
+	assert.Contains(t, outBuf.String(), "go-enum finished.")
 }
 
 // TestNoParseAndMustParseIncompatible tests that using both --noparse and --mustparse returns an error
 func TestNoParseAndMustParseIncompatible(t *testing.T) {
-	// Create a temporary test file
+	unsetEnvForTest(t, "GOFILE")
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.go")
 	err := os.WriteFile(testFile, []byte(`package test
@@ -2123,61 +1550,36 @@ type Number int
 `), 0o644)
 	require.NoError(t, err)
 
-	// Create the CLI app
-	app := &cli.App{
-		Name:  "go-enum",
-		Flags: createTestFlags(),
-		Action: func(ctx *cli.Context) error {
-			// Get the argv struct
-			argv := &rootT{
-				NoParse:   ctx.Bool("noparse"),
-				MustParse: ctx.Bool("mustparse"),
-			}
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
 
-			// Validate incompatible flag combinations
-			if argv.NoParse && argv.MustParse {
-				return fmt.Errorf("--noparse and --mustparse are incompatible: MustParse requires the Parse method to exist")
-			}
-
-			return nil
-		},
-	}
-
-	// Test with both flags
 	err = app.Run([]string{"go-enum", "--file", testFile, "--noparse", "--mustparse"})
 	require.Error(t, err, "Expected error when using both --noparse and --mustparse")
 	assert.Contains(t, err.Error(), "incompatible")
 	assert.Contains(t, err.Error(), "MustParse requires the Parse method to exist")
+	assert.True(t, argv.NoParse)
+	assert.True(t, argv.MustParse)
+	assert.NoFileExists(t, filepath.Join(tmpDir, "test_enum.go"))
 }
 
 // TestNoParseFlagOnly tests that using only --noparse works correctly
 func TestNoParseFlagOnly(t *testing.T) {
-	// Create a temporary test file
+	unsetEnvForTest(t, "GOFILE")
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.go")
-	err := os.WriteFile(testFile, []byte(`package test
+	require.NoError(t, os.WriteFile(testFile, []byte(`package test
 
 // ENUM(one, two, three)
 type Number int
-`), 0o644)
+`), 0o644))
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
+	require.NoError(t, app.Run([]string{"go-enum", "--file", testFile, "--noparse"}))
+	assert.True(t, argv.NoParse)
+
+	output, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
 	require.NoError(t, err)
-
-	// Change to temp directory
-	oldDir, err := os.Getwd()
-	require.NoError(t, err)
-	defer os.Chdir(oldDir)
-	os.Chdir(tmpDir)
-
-	// Create a generator with NoParse
-	g := generator.NewGeneratorWithConfig(generator.GeneratorConfig{
-		NoParse: true,
-	})
-
-	// Generate the enum
-	output, err := g.GenerateFromFile(testFile)
-	require.NoError(t, err)
-	require.NotNil(t, output)
-
 	outputStr := string(output)
 
 	// Verify that Parse method is NOT present (neither public nor private)
@@ -2191,33 +1593,23 @@ type Number int
 
 // TestNoParseWithMarshal tests that using --noparse with --marshal creates unexported parse
 func TestNoParseWithMarshal(t *testing.T) {
-	// Create a temporary test file
+	unsetEnvForTest(t, "GOFILE")
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.go")
-	err := os.WriteFile(testFile, []byte(`package test
+	require.NoError(t, os.WriteFile(testFile, []byte(`package test
 
 // ENUM(one, two, three)
 type Number int
-`), 0o644)
+`), 0o644))
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
+	require.NoError(t, app.Run([]string{"go-enum", "--file", testFile, "--noparse", "--marshal"}))
+	assert.True(t, argv.NoParse)
+	assert.True(t, argv.Marshal)
+
+	output, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
 	require.NoError(t, err)
-
-	// Change to temp directory
-	oldDir, err := os.Getwd()
-	require.NoError(t, err)
-	defer os.Chdir(oldDir)
-	os.Chdir(tmpDir)
-
-	// Create a generator with NoParse and Marshal
-	g := generator.NewGeneratorWithConfig(generator.GeneratorConfig{
-		NoParse: true,
-		Marshal: true,
-	})
-
-	// Generate the enum
-	output, err := g.GenerateFromFile(testFile)
-	require.NoError(t, err)
-	require.NotNil(t, output)
-
 	outputStr := string(output)
 
 	// Verify that public Parse method is NOT present
@@ -2233,33 +1625,23 @@ type Number int
 
 // TestNoParseWithSQL tests that using --noparse with --sql creates unexported parse
 func TestNoParseWithSQL(t *testing.T) {
-	// Create a temporary test file
+	unsetEnvForTest(t, "GOFILE")
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.go")
-	err := os.WriteFile(testFile, []byte(`package test
+	require.NoError(t, os.WriteFile(testFile, []byte(`package test
 
 // ENUM(one, two, three)
 type Number int
-`), 0o644)
+`), 0o644))
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
+	require.NoError(t, app.Run([]string{"go-enum", "--file", testFile, "--noparse", "--sql"}))
+	assert.True(t, argv.NoParse)
+	assert.True(t, argv.SQL)
+
+	output, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
 	require.NoError(t, err)
-
-	// Change to temp directory
-	oldDir, err := os.Getwd()
-	require.NoError(t, err)
-	defer os.Chdir(oldDir)
-	os.Chdir(tmpDir)
-
-	// Create a generator with NoParse and SQL
-	g := generator.NewGeneratorWithConfig(generator.GeneratorConfig{
-		NoParse: true,
-		SQL:     true,
-	})
-
-	// Generate the enum
-	output, err := g.GenerateFromFile(testFile)
-	require.NoError(t, err)
-	require.NotNil(t, output)
-
 	outputStr := string(output)
 
 	// Verify that public Parse method is NOT present
@@ -2275,33 +1657,23 @@ type Number int
 
 // TestNoParseWithFlag tests that using --noparse with --flag creates unexported parse
 func TestNoParseWithFlag(t *testing.T) {
-	// Create a temporary test file
+	unsetEnvForTest(t, "GOFILE")
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.go")
-	err := os.WriteFile(testFile, []byte(`package test
+	require.NoError(t, os.WriteFile(testFile, []byte(`package test
 
 // ENUM(one, two, three)
 type Number int
-`), 0o644)
+`), 0o644))
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
+	require.NoError(t, app.Run([]string{"go-enum", "--file", testFile, "--noparse", "--flag"}))
+	assert.True(t, argv.NoParse)
+	assert.True(t, argv.Flag)
+
+	output, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
 	require.NoError(t, err)
-
-	// Change to temp directory
-	oldDir, err := os.Getwd()
-	require.NoError(t, err)
-	defer os.Chdir(oldDir)
-	os.Chdir(tmpDir)
-
-	// Create a generator with NoParse and Flag
-	g := generator.NewGeneratorWithConfig(generator.GeneratorConfig{
-		NoParse: true,
-		Flag:    true,
-	})
-
-	// Generate the enum
-	output, err := g.GenerateFromFile(testFile)
-	require.NoError(t, err)
-	require.NotNil(t, output)
-
 	outputStr := string(output)
 
 	// Verify that public Parse method is NOT present
@@ -2317,32 +1689,22 @@ type Number int
 
 // TestNoParseWithStringEnum tests that --noparse works with string enums
 func TestNoParseWithStringEnum(t *testing.T) {
-	// Create a temporary test file
+	unsetEnvForTest(t, "GOFILE")
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.go")
-	err := os.WriteFile(testFile, []byte(`package test
+	require.NoError(t, os.WriteFile(testFile, []byte(`package test
 
 // ENUM(alpha, beta, gamma)
 type Greek string
-`), 0o644)
+`), 0o644))
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
+	require.NoError(t, app.Run([]string{"go-enum", "--file", testFile, "--noparse"}))
+	assert.True(t, argv.NoParse)
+
+	output, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
 	require.NoError(t, err)
-
-	// Change to temp directory
-	oldDir, err := os.Getwd()
-	require.NoError(t, err)
-	defer os.Chdir(oldDir)
-	os.Chdir(tmpDir)
-
-	// Create a generator with NoParse
-	g := generator.NewGeneratorWithConfig(generator.GeneratorConfig{
-		NoParse: true,
-	})
-
-	// Generate the enum
-	output, err := g.GenerateFromFile(testFile)
-	require.NoError(t, err)
-	require.NotNil(t, output)
-
 	outputStr := string(output)
 
 	// Verify that Parse method is NOT present
@@ -2354,17 +1716,29 @@ type Greek string
 	assert.NotContains(t, outputStr, "IsValid() bool {\n\t_, err := parseGreek")
 }
 
-// Helper function to create test flags
-func createTestFlags() []cli.Flag {
-	return []cli.Flag{
-		&cli.StringSliceFlag{
-			Name: "file",
-		},
-		&cli.BoolFlag{
-			Name: "noparse",
-		},
-		&cli.BoolFlag{
-			Name: "mustparse",
-		},
-	}
+// TestNoIotaFlag tests that --no-iota generates explicit enum values instead of iota through the real CLI app
+func TestNoIotaFlag(t *testing.T) {
+	unsetEnvForTest(t, "GOFILE")
+	tmpDir := t.TempDir()
+	testFile := filepath.Join(tmpDir, "test.go")
+	require.NoError(t, os.WriteFile(testFile, []byte(`package test
+
+// ENUM(one = 1, two = 2, five = 5)
+type Number int
+`), 0o644))
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
+	require.NoError(t, app.Run([]string{"go-enum", "--file", testFile, "--no-iota"}))
+	assert.True(t, argv.NoIota)
+
+	output, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
+	require.NoError(t, err)
+	outputStr := string(output)
+
+	assert.NotContains(t, outputStr, "iota")
+	assert.Contains(t, outputStr, "NumberOne Number = 1")
+	assert.Contains(t, outputStr, "NumberTwo Number = 2")
+	assert.Contains(t, outputStr, "NumberFive Number = 5")
+	assert.Contains(t, outputStr, "func ParseNumber(")
 }

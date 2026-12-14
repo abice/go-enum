@@ -87,7 +87,24 @@ func main() {
 		_, _ = fmt.Fprintf(clr.Output(), format, args...)
 	}
 
-	app := &cli.App{
+	app := newApp(&argv, out)
+
+	if err := app.Run(os.Args); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newApp(argv *rootT, out func(string, ...any)) *cli.App {
+	initializeVersion()
+
+	if argv == nil {
+		argv = &rootT{}
+	}
+	if out == nil {
+		out = func(string, ...any) {}
+	}
+
+	return &cli.App{
 		Name:            "go-enum",
 		Usage:           "An enum generator for go",
 		HideHelpCommand: true,
@@ -339,10 +356,6 @@ func main() {
 
 			return nil
 		},
-	}
-
-	if err := app.Run(os.Args); err != nil {
-		log.Fatal(err)
 	}
 }
 
