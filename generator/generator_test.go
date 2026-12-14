@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	testExample       = `example_test.go`
-	testExampleNoIota = `example_no_iota_test.go`
+	testExample         = `example_test.go`
+	testExampleNoIota   = `example_no_iota_test.go`
+	testExampleGenerics = `example_generics_test.go`
 )
 
 // TestNoStructInputFile
@@ -281,6 +282,87 @@ func TestCustomPrefixExampleFile(t *testing.T) {
 	if false {
 		fmt.Println(string(imported))
 	}
+}
+
+func TestGenericsExampleFile(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithSQLDriver(),
+		WithCaseInsensitiveParse(),
+		WithNames(),
+		WithoutSnakeToCamel(),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
+func TestGenericsExampleFileMoreOptions(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithSQLDriver(),
+		WithCaseInsensitiveParse(),
+		WithNames(),
+		WithoutSnakeToCamel(),
+		WithMustParse(),
+		WithForceLower(),
+		WithTemplates(`../example/user_template.tmpl`),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
+func TestGenericsNoPrefixExampleFile(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithLowercaseVariant(),
+		WithNoPrefix(),
+		WithFlag(),
+		WithoutSnakeToCamel(),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
+func TestGenericsNoPrefixExampleFileWithSnakeToCamel(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithLowercaseVariant(),
+		WithNoPrefix(),
+		WithFlag(),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
+func TestGenericsCustomPrefixExampleFile(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithLowercaseVariant(),
+		WithNoPrefix(),
+		WithFlag(),
+		WithoutSnakeToCamel(),
+		WithPtr(),
+		WithSQLNullInt(),
+		WithSQLNullStr(),
+		WithPrefix("Custom_prefix_"),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
 }
 
 func TestAliasParsing(t *testing.T) {

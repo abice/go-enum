@@ -29,6 +29,11 @@ jobs:
       - name: Build
         run: make build
 
+      - name: Vet
+        run: |
+          go vet ./...
+          go vet --tags=example ./example/...
+
       - name: Test
         run: |
           make cover
