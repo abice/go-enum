@@ -1,7 +1,4 @@
-//go:build example
-// +build example
-
-//go:generate ../bin/go-enum -a "+:Plus,#:Sharp" -b example
+//go:generate ../bin/go-enum -a "+:Plus,#:Sharp"
 
 package example
 

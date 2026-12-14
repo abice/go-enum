@@ -4,9 +4,6 @@
 // Build Date: example
 // Built By: example
 
-//go:build example
-// +build example
-
 package globs
 
 import (

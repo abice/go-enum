@@ -35,7 +35,7 @@ MOCKGEN=bin/mockgen
 deps: $(MOCKGEN)
 deps: $(GOIMPORTS)
 
-PACKAGES='./generator' './example'
+PACKAGES='./generator' './example' './example/globs'
 
 .PHONY: all
 all: build fmt test example cover install
@@ -49,8 +49,9 @@ fmt:
 	-$(GO) fmt ./...
 
 test: gen-test generate
-	$(GO) test -v -race -shuffle on -coverprofile=coverage.out ./...
-	$(GO) test -v -race -shuffle on --tags=example ./example
+	$(GO) test -v -race -shuffle on -coverprofile=coverage.out . ./generator
+	$(GO) test -v -race -shuffle on ./example/...
+	$(GO) test -v -race -shuffle on --tags=example ./example/...
 
 cover: gen-test test
 	$(GO) tool cover -html=coverage.out -o coverage.html

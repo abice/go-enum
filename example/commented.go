@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum --marshal --lower -b example
+//go:generate ../bin/go-enum --marshal --lower
 
 package example
 
