@@ -49,7 +49,7 @@ func MatchesValues(vals ...driver.Value) *DriverValueMatcher {
 }
 
 // Matches returns whether x is a match.
-func (d *DriverValueMatcher) Matches(x interface{}) bool {
+func (d *DriverValueMatcher) Matches(x any) bool {
 	switch values := x.(type) {
 	case []driver.Value:
 		if len(values) != len(d.values) {
@@ -506,7 +506,7 @@ func getNullProjectStatus(db *sql.DB) (status NullProjectStatus, err error) {
 	return
 }
 
-func setProjectStatus(db *sql.DB, status interface{}) error {
+func setProjectStatus(db *sql.DB, status any) error {
 	_, err := db.Exec(`UPDATE project SET status = ? WHERE id = ?`, status, hardcodedProjectID)
 	return err
 }
