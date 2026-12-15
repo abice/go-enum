@@ -1328,7 +1328,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 		jsonPkg = "encoding/json"
 	}
 
-	expectedConfig := map[string]interface{}{
+	expectedConfig := map[string]any{
 		"NoPrefix":        argv.NoPrefix,
 		"LowercaseLookup": argv.Lowercase || argv.NoCase,
 		"CaseInsensitive": argv.NoCase,

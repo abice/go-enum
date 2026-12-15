@@ -1,0 +1,50 @@
+version: "2"
+
+run:
+  build-tags:
+    - example
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - durationcheck
+    - errcheck
+    - errchkjson
+    - errorlint
+    - fatcontext
+    - forcetypeassert
+    - gosec
+    - govet
+    - ineffassign
+    - makezero
+    - misspell
+    - modernize
+    - nilerr
+    - noctx
+    - predeclared
+    - reassign
+    - recvcheck
+    - rowserrcheck
+    - sqlclosecheck
+    - staticcheck
+    - unconvert
+    - unused
+    - wastedassign
+  settings:
+    recvcheck:
+      exclusions:
+        - "*.Scan"
+        - "*.Set"
+        - "*.Get"
+        - "*.Type"
+  exclusions:
+    generated: disable
+    rules:
+      - path: _test\.go$
+        linters:
+          - errcheck
+          - forcetypeassert
+          - gosec
