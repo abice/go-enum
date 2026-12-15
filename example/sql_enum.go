@@ -264,7 +264,7 @@ type NullProjectStatusStr struct {
 	NullProjectStatus
 }
 
-func NewNullProjectStatusStr(val interface{}) NullProjectStatusStr {
+func NewNullProjectStatusStr(val any) NullProjectStatusStr {
 	return NullProjectStatusStr{NullProjectStatus: NewNullProjectStatus(val)}
 }
 

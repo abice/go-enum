@@ -1381,7 +1381,7 @@ type Status string
 		strDecls, _ := collectParityDecls(t, strOut)
 		for _, expected := range []string{
 			"type NullStatusStr struct{NullStatus}",
-			"func NewNullStatusStr(interface{}) NullStatusStr",
+			"func NewNullStatusStr(any) NullStatusStr",
 			"func (NullStatusStr) Value() (driver.Value, error)",
 			"func (NullStatus) MarshalJSON() ([]byte, error)",
 			"func (*NullStatus) UnmarshalJSON([]byte) error",
@@ -1580,7 +1580,7 @@ func TestNullScanSetParity(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "parity_test.go"), []byte(runtimeTest), 0600))
 
-	cmd := exec.Command("go", "test", "-count=1", "./...")
+	cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "GOWORK=off")
 	result, err := cmd.CombinedOutput()

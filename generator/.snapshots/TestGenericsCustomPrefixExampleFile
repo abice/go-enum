@@ -283,7 +283,7 @@
   (string) (len=15) "\tNullChangeType",
   (string) (len=1) "}",
   (string) "",
-  (string) (len=62) "func NewNullChangeTypeStr(val interface{}) NullChangeTypeStr {",
+  (string) (len=54) "func NewNullChangeTypeStr(val any) NullChangeTypeStr {",
   (string) (len=65) "\treturn NullChangeTypeStr{NullChangeType: NewNullChangeType(val)}",
   (string) (len=1) "}",
   (string) "",
