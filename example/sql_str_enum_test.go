@@ -315,7 +315,7 @@ func getNullJobState(db *sql.DB) (state NullJobState, err error) {
 	return
 }
 
-func setJobState(db *sql.DB, state interface{}) error {
+func setJobState(db *sql.DB, state any) error {
 	_, err := db.Exec(`Update job SET status = ? WHERE id = ?`, state, hardcodedProjectID)
 	return err
 }
@@ -339,7 +339,7 @@ func TestSQLStrExtras(t *testing.T) {
 	)
 
 	tests := map[string]struct {
-		input  interface{}
+		input  any
 		result NullJobState
 	}{
 		"nil": {},
