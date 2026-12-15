@@ -12,7 +12,7 @@ This document defines review expectations for human reviewers and automated revi
 
 ## Generated Artifacts & Snapshots
 
-- `example/*_enum.go`, `example/**/*.gen.go`, and `generator/.snapshots/*` are generated artifacts checked into git (CI enforces `make assert-no-changes`).
+- `example/**/*_enum.go`, `example/**/*.gen.go`, `example/**/*.gen_test.go`, `example/go_enum_enum_test.go`, `example/**/*_mock_test.go`, and `generator/.snapshots/*` are generated artifacts checked into git (excluded from CodeRabbit reviews via `.coderabbit.yaml`; CI enforces `make assert-no-changes` and `golangci-lint`).
 - Never ask contributors to hand-edit generated files. Always trace defects or linter findings in generated examples back to `generator/*.tmpl`, `generator/generator.go`, or `generator/template_funcs.go`.
 - `make build` stamps canonical `-ldflags` (`version=example`, `commit=example`, `date=example`, `builtBy=example`) into `bin/go-enum` so regenerated example headers remain deterministic.
 
