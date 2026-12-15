@@ -1,4 +1,4 @@
-{{- define "errInvalid"}}
+{{- define "_go_enum_errInvalid"}}
 {{- if .generateError }}
 {{if .names -}}
 var ErrInvalid{{.enum.Name}} = fmt.Errorf("not a valid {{.enum.Name}}, try [%s]", strings.Join(_{{.enum.Name}}Names, ", "))
@@ -8,7 +8,7 @@ var ErrInvalid{{.enum.Name}} = errors.New("not a valid {{.enum.Name}}")
 {{- end }}
 {{- end}}
 
-{{- define "names"}}
+{{- define "_go_enum_names"}}
 {{ if .names }}var _{{.enum.Name}}Names = {{namify .enum}}
 
 // {{.enum.Name}}Names returns a list of possible string values of {{.enum.Name}}.
@@ -20,7 +20,7 @@ func {{.enum.Name}}Names() []string {
 {{ end -}}
 {{- end}}
 
-{{- define "values"}}
+{{- define "_go_enum_values"}}
 {{ if .values }}
 
 // {{.enum.Name}}Values returns a list of the values for {{.enum.Name}}
@@ -33,7 +33,7 @@ func {{.enum.Name}}Values() []{{.enum.Name}} {
 {{ end -}}
 {{- end}}
 
-{{- define "mustparse"}}
+{{- define "_go_enum_mustparse"}}
 {{ if .mustparse }}
 // MustParse{{.enum.Name}} converts a string to a {{.enum.Name}}, and panics if is not valid.
 func MustParse{{.enum.Name}}(name string) {{.enum.Name}} {
@@ -46,7 +46,7 @@ func MustParse{{.enum.Name}}(name string) {{.enum.Name}} {
 {{end}}
 {{- end}}
 
-{{- define "ptr"}}
+{{- define "_go_enum_ptr"}}
 {{ if .ptr }}
 func (x {{.enum.Name}}) Ptr() *{{.enum.Name}} {
 	return &x
@@ -54,7 +54,7 @@ func (x {{.enum.Name}}) Ptr() *{{.enum.Name}} {
 {{end}}
 {{- end}}
 
-{{- define "appendText"}}
+{{- define "_go_enum_appendText"}}
 // AppendText appends the textual representation of itself to the end of b
 // (allocating a larger slice if necessary) and returns the updated slice.
 //
@@ -64,11 +64,11 @@ func (x {{.enum.Name}}) AppendText(b []byte) ([]byte, error) {
 }
 {{- end}}
 
-{{- define "errNilPtr"}}
+{{- define "_go_enum_errNilPtr"}}
 var err{{.enum.Name}}NilPtr = errors.New("value pointer is nil") // one per type for package clashes
 {{- end}}
 
-{{- define "flag"}}
+{{- define "_go_enum_flag"}}
 {{ if .flag }}
 // Set implements the Golang flag.Value interface func.
 func (x *{{.enum.Name}}) Set(val string) error {
@@ -89,7 +89,7 @@ func (x *{{.enum.Name}}) Type() string {
 {{end}}
 {{- end}}
 
-{{- define "nullStruct"}}
+{{- define "_go_enum_nullStruct"}}
 type Null{{.enum.Name}} struct{
 	{{.enum.Name}}	{{.enum.Name}}
 	Valid 					bool{{/* Add some info as to whether this value was set during unmarshalling or not */}}{{if .marshal }}
@@ -97,7 +97,7 @@ type Null{{.enum.Name}} struct{
 }
 {{- end}}
 
-{{- define "nullScan"}}
+{{- define "_go_enum_nullScan"}}
 // Scan implements the Scanner interface.
 func (x *Null{{.enum.Name}}) Scan(value interface{}) (err error) {
 	{{- if .marshal }}x.Set = true{{ end }}
@@ -112,7 +112,7 @@ func (x *Null{{.enum.Name}}) Scan(value interface{}) (err error) {
 }
 {{- end}}
 
-{{- define "nullStrValue"}}
+{{- define "_go_enum_nullStrValue"}}
 // Value implements the driver Valuer interface.
 func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 	if !x.Valid{
@@ -122,7 +122,7 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 }
 {{- end}}
 
-{{- define "nullJSON"}}
+{{- define "_go_enum_nullJSON"}}
 {{ if .marshal }}
 // MarshalJSON correctly serializes a Null{{.enum.Name}} to JSON.
 func (n Null{{.enum.Name}}) MarshalJSON() ([]byte, error) {
@@ -147,7 +147,7 @@ func (n *Null{{.enum.Name}}) UnmarshalJSON(b []byte) error {
 {{ end }}
 {{- end}}
 
-{{- define "nullStr"}}
+{{- define "_go_enum_nullStr"}}
 {{ if and .sqlnullint .sqlnullstr }}
 type Null{{.enum.Name}}Str struct {
 	Null{{.enum.Name}}

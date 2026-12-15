@@ -1606,3 +1606,35 @@ type Status int
 	require.NoError(t, err)
 	assert.Contains(t, string(output), "func StatusSharedHelper() string")
 }
+
+func TestUserTemplateNoSharedBlockCollision(t *testing.T) {
+	dir := t.TempDir()
+	tmplPath := filepath.Join(dir, "collision.tmpl")
+	tmplSrc := `{{- define "names"}}func {{.enum.Name}}CustomNames() string { return "custom-names" }
+{{end -}}
+{{- define "values"}}func {{.enum.Name}}CustomValues() string { return "custom-values" }
+{{end -}}
+{{- define "flag"}}func {{.enum.Name}}CustomFlag() string { return "custom-flag" }
+{{end -}}`
+	require.NoError(t, os.WriteFile(tmplPath, []byte(tmplSrc), 0o600))
+
+	input := `package test
+
+// ENUM(pending, completed)
+type Status int
+`
+	g := NewGenerator(WithNames(), WithValues(), WithFlag(), WithTemplates(tmplPath))
+	f, err := parser.ParseFile(g.fileSet, "status.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	outStr := string(output)
+
+	assert.Contains(t, outStr, "func StatusNames() []string")
+	assert.Contains(t, outStr, "func StatusValues() []Status")
+	assert.Contains(t, outStr, "func (x *Status) Set(val string) error")
+	assert.Contains(t, outStr, "func StatusCustomNames() string")
+	assert.Contains(t, outStr, "func StatusCustomValues() string")
+	assert.Contains(t, outStr, "func StatusCustomFlag() string")
+}

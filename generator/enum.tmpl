@@ -36,7 +36,7 @@ const (
 		{{- end}}
 {{- end}}
 )
-{{ template "errInvalid" . }}
+{{ template "_go_enum_errInvalid" . }}
 
 {{ template "stringer" . }}
 
@@ -88,9 +88,9 @@ func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
 }
 {{- end }}
 
-{{ template "mustparse" . }}
+{{ template "_go_enum_mustparse" . }}
 
-{{ template "ptr" . }}
+{{ template "_go_enum_ptr" . }}
 
 {{ if .marshal }}
 // MarshalText implements the text marshaller method.
@@ -109,11 +109,11 @@ func (x *{{.enum.Name}}) UnmarshalText(text []byte) error {
 	return nil
 }
 
-{{ template "appendText" . }}
+{{ template "_go_enum_appendText" . }}
 {{end}}
 
 {{ if or .sql .sqlnullint .sqlnullstr}}
-{{ template "errNilPtr" . }}
+{{ template "_go_enum_errNilPtr" . }}
 
 // Scan implements the Scanner interface.
 func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
@@ -380,17 +380,17 @@ func (x {{.enum.Name}}) Value() (driver.Value, error) {
 {{end}}
 
 
-{{ template "flag" . }}
+{{ template "_go_enum_flag" . }}
 
 {{ if or .sqlnullint .sqlnullstr }}
-{{ template "nullStruct" . }}
+{{ template "_go_enum_nullStruct" . }}
 
 func NewNull{{.enum.Name}}(val interface{}) (x Null{{.enum.Name}}) {
 	x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
 	return
 }
 
-{{ template "nullScan" . }}
+{{ template "_go_enum_nullScan" . }}
 
 {{ if .sqlnullint }}
 // Value implements the driver Valuer interface.
@@ -402,14 +402,14 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 {{- template "sqlIntValue" (dict "type" .enum.Type "expr" (printf "x.%s" .enum.Name)) }}
 }
 {{ else }}
-{{ template "nullStrValue" . }}
+{{ template "_go_enum_nullStrValue" . }}
 {{ end }}
 
-{{ template "nullJSON" . }}
+{{ template "_go_enum_nullJSON" . }}
 
 {{ end }}
 
-{{ template "nullStr" . }}
+{{ template "_go_enum_nullStr" . }}
 
 {{end}}
 
@@ -417,9 +417,9 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 {{- define "stringer"}}
 	const _{{.enum.Name}}Name = "{{ stringify .enum .forcelower .forceupper }}"
 
-{{ template "names" . }}
+{{ template "_go_enum_names" . }}
 
-{{ template "values" . }}
+{{ template "_go_enum_values" . }}
 
 {{end}}
 
