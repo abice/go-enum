@@ -1586,3 +1586,23 @@ func TestNullScanSetParity(t *testing.T) {
 	result, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", result)
 }
+
+func TestUserTemplateNamedSharedTmpl(t *testing.T) {
+	dir := t.TempDir()
+	sharedPath := filepath.Join(dir, "shared.tmpl")
+	tmplSrc := "func {{.enum.Name}}SharedHelper() string { return \"ok\" }\n"
+	require.NoError(t, os.WriteFile(sharedPath, []byte(tmplSrc), 0o600))
+
+	input := `package test
+
+// ENUM(pending, completed)
+type Status int
+`
+	g := NewGenerator(WithTemplates(sharedPath))
+	f, err := parser.ParseFile(g.fileSet, "status.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	assert.Contains(t, string(output), "func StatusSharedHelper() string")
+}
