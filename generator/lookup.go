@@ -257,7 +257,7 @@ func numericLookupSpec(e Enum, forceLower, forceUpper bool) numericLookup {
 
 		minIsZero = minVal == 0
 		checkMin = minVal > 0
-		checkMax = !(spec.FixedWidth && maxVal == spec.MaxUnsigned)
+		checkMax = !spec.FixedWidth || maxVal != spec.MaxUnsigned
 		diff = maxVal - minVal
 
 		contiguous = true
@@ -298,8 +298,8 @@ func numericLookupSpec(e Enum, forceLower, forceUpper bool) numericLookup {
 		}
 
 		minIsZero = minVal == 0
-		checkMin = !(spec.FixedWidth && minVal == spec.MinSigned)
-		checkMax = !(spec.FixedWidth && maxVal == spec.MaxSigned)
+		checkMin = !spec.FixedWidth || minVal != spec.MinSigned
+		checkMax = !spec.FixedWidth || maxVal != spec.MaxSigned
 		diff = signedDiff(minVal, maxVal)
 
 		contiguous = true

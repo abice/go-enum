@@ -704,13 +704,13 @@ type LargeMixedNoParse string
 		require.NoError(t, os.WriteFile(filepath.Join(dir, rel), []byte(contents), 0600))
 	}
 
-	vetCmd := exec.Command("go", "vet", "./...")
+	vetCmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
 	vetCmd.Dir = dir
 	vetCmd.Env = append(vetCmd.Environ(), "GOWORK=off")
 	vetOut, err := vetCmd.CombinedOutput()
 	require.NoError(t, err, "go vet failed:\n%s", string(vetOut))
 
-	testCmd := exec.Command("go", "test", "-count=1", "./...")
+	testCmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
 	testCmd.Dir = dir
 	testCmd.Env = append(testCmd.Environ(), "GOWORK=off")
 	testOut, err := testCmd.CombinedOutput()
