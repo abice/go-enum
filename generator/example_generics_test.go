@@ -1,6 +1,3 @@
-//go:build go1.18
-// +build go1.18
-
 package generator
 
 // SumIntsOrFloats sums the values of map m. It supports both int64 and float64

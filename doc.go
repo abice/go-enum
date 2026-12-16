@@ -8,14 +8,21 @@
 // can be on one line, or separate lines; they can include `_` in order
 // to skip a value in the enum that won't be an allowed value.
 //
-// Installation
+// # Installation
 //
-//	go get github.com/abice/go-enum
+// Install go-enum as a project tool in go.mod (recommended; requires Go 1.26.0+):
 //
-// Usage:
-// Sample File
+//	go get -tool github.com/abice/go-enum@latest
 //
-//	//go:generate go-enum -f=myenum.go --marshal --
+// Or install the binary globally (requires Go 1.26.0+):
+//
+//	go install github.com/abice/go-enum@latest
+//
+// # Usage
+//
+// Sample File (using go tool):
+//
+//	//go:generate go tool go-enum -f=myenum.go --marshal
 //
 //	package mypackage
 //
@@ -25,7 +32,11 @@
 //	// Value4)
 //	type MyEnum int
 //
+// Or with a globally installed binary:
+//
+//	//go:generate go-enum -f=myenum.go --marshal
+//
 // Command to generate your enum
 //
-//	go generate ./
+//	go generate ./...
 package main

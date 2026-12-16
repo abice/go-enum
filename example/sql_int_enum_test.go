@@ -363,7 +363,7 @@ func getNullImageType(db *sql.DB) (state NullImageType, err error) {
 	return
 }
 
-func setImageType(db *sql.DB, state interface{}) error {
+func setImageType(db *sql.DB, state any) error {
 	_, err := db.Exec(imageTypeUpdate, state, hardcodedProjectID)
 	return err
 }
@@ -387,7 +387,7 @@ func TestSQLIntExtras(t *testing.T) {
 	)
 
 	tests := map[string]struct {
-		input  interface{}
+		input  any
 		result NullImageType
 	}{
 		"nil": {},
