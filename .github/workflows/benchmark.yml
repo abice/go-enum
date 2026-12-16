@@ -1,0 +1,101 @@
+name: benchmark
+
+# Informational benchmarks. Shared GitHub-hosted runners are too noisy to gate
+# merges on ns/op, so this workflow never fails on a slowdown. It does fail if
+# a benchmark stops compiling or panics. Allocation regressions are gated by
+# the regular unit tests (testing.AllocsPerRun).
+#
+# Pull requests: base and head are benchmarked on the same runner, interleaved
+# run by run to cancel out drift, and compared with benchstat in the job summary.
+# Pushes to master: head results are recorded in the job summary and uploaded as
+# an artifact so trends can be compared over time.
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BENCH_RUNS: 6
+  BENCH_TIME: 100ms
+
+jobs:
+  benchmark:
+    name: benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: install go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          check-latest: true
+
+      - name: install benchstat
+        run: make bin/benchstat
+
+      - name: prepare base checkout
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+
+      - name: run benchmarks
+        env:
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          mkdir -p bench
+          : > bench/head.txt
+          if [ "$IS_PR" = "true" ]; then : > bench/base.txt; fi
+          for i in $(seq 1 "$BENCH_RUNS"); do
+            echo "::group::run $i of $BENCH_RUNS"
+            if [ "$IS_PR" = "true" ]; then
+              # Use this branch's Makefile so the bench recipe is identical for both sides.
+              # --no-print-directory: benchstat would parse "make: Entering directory" as a config line.
+              make --no-print-directory -C "$RUNNER_TEMP/base" -f "$GITHUB_WORKSPACE/Makefile" bench BENCH_COUNT=1 BENCH_TIME="$BENCH_TIME" | tee -a bench/base.txt
+            fi
+            make bench BENCH_COUNT=1 BENCH_TIME="$BENCH_TIME" | tee -a bench/head.txt
+            echo "::endgroup::"
+          done
+
+      - name: summarize
+        env:
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Benchmarks (go $(go env GOVERSION), $BENCH_RUNS runs x $BENCH_TIME)"
+            echo
+            if [ "$IS_PR" = "true" ]; then
+              echo "Base vs head on the same runner. Treat small deltas as noise."
+              echo
+              echo '```'
+              bin/benchstat base=bench/base.txt head=bench/head.txt
+              echo '```'
+            else
+              echo '```'
+              bin/benchstat bench/head.txt
+              echo '```'
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: upload results
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmarks-${{ github.event_name }}-${{ github.sha }}
+          path: bench/
+          retention-days: 90
