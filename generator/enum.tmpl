@@ -46,6 +46,133 @@ var ErrInvalid{{.enum.Name}} = errors.New("not a valid {{.enum.Name}}")
 
 {{ template "stringer" . }}
 
+{{- $lookup := numericLookup .enum .forcelower .forceupper }}
+{{- if eq $lookup.Strategy "contiguous" }}
+{{- if eq $lookup.Count 1 }}
+
+// String implements the Stringer interface.
+func (x {{.enum.Name}}) String() string {
+	if x == {{$lookup.MinConst}} {
+		return _{{.enum.Name}}Name
+	}
+{{- template "formatInvalid" . }}
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x {{.enum.Name}}) IsValid() bool {
+	return x == {{$lookup.MinConst}}
+}
+{{- else }}
+var _{{.enum.Name}}Index = [...]{{$lookup.IndexType}}{ {{ joinInts $lookup.Offsets }} }
+
+// String implements the Stringer interface.
+func (x {{.enum.Name}}) String() string {
+{{- if and $lookup.CheckMin $lookup.CheckMax }}
+	if x < {{$lookup.MinConst}} || x > {{$lookup.MaxConst}} {
+{{- template "formatInvalid" . }}
+	}
+{{- else if $lookup.CheckMin }}
+	if x < {{$lookup.MinConst}} {
+{{- template "formatInvalid" . }}
+	}
+{{- else if $lookup.CheckMax }}
+	if x > {{$lookup.MaxConst}} {
+{{- template "formatInvalid" . }}
+	}
+{{- end }}
+{{- if $lookup.NeedsWiden }}
+{{- if $lookup.MinIsZero }}
+	idx := int(x)
+{{- else }}
+	idx := int(x) - int({{$lookup.MinConst}})
+{{- end }}
+	return _{{.enum.Name}}Name[_{{.enum.Name}}Index[idx]:_{{.enum.Name}}Index[idx+1]]
+{{- else }}
+{{- if not $lookup.MinIsZero }}
+	x -= {{$lookup.MinConst}}
+{{- end }}
+	return _{{.enum.Name}}Name[_{{.enum.Name}}Index[x]:_{{.enum.Name}}Index[x+1]]
+{{- end }}
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x {{.enum.Name}}) IsValid() bool {
+{{- if $lookup.InRangeExpr }}
+	return {{$lookup.InRangeExpr}}
+{{- else }}
+	return true
+{{- end }}
+}
+{{- end }}
+{{- else if eq $lookup.Strategy "dense_slots" }}
+var _{{.enum.Name}}Index = [...]{{$lookup.IndexType}}{ {{ joinInts $lookup.Offsets }} }
+
+var _{{.enum.Name}}Slots = [{{$lookup.Span}}]{{$lookup.SlotType}}{
+{{- range $lookup.Entries }}
+	{{.SlotKey}}: {{.SlotValue}},
+{{- end }}
+}
+
+// String implements the Stringer interface.
+func (x {{.enum.Name}}) String() string {
+{{- if $lookup.InRangeExpr }}
+	if {{$lookup.InRangeExpr}} {
+		if s := _{{.enum.Name}}Slots[{{$lookup.SlotIndexExpr}}]; s != 0 {
+			return _{{.enum.Name}}Name[_{{.enum.Name}}Index[s-1]:_{{.enum.Name}}Index[s]]
+		}
+	}
+{{- else }}
+	if s := _{{.enum.Name}}Slots[{{$lookup.SlotIndexExpr}}]; s != 0 {
+		return _{{.enum.Name}}Name[_{{.enum.Name}}Index[s-1]:_{{.enum.Name}}Index[s]]
+	}
+{{- end }}
+{{- template "formatInvalid" . }}
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x {{.enum.Name}}) IsValid() bool {
+{{- if not $lookup.HasHoles }}
+	return {{if $lookup.InRangeExpr}}{{$lookup.InRangeExpr}}{{else}}true{{end}}
+{{- else if $lookup.InRangeExpr }}
+	return {{$lookup.InRangeExpr}} && _{{.enum.Name}}Slots[{{$lookup.SlotIndexExpr}}] != 0
+{{- else }}
+	return _{{.enum.Name}}Slots[{{$lookup.SlotIndexExpr}}] != 0
+{{- end }}
+}
+{{- else if eq $lookup.Strategy "small_array" }}
+var _{{.enum.Name}}Entries = [...]struct {
+	key  {{.enum.Name}}
+	name string
+}{
+{{- range $lookup.Entries }}
+	{ {{.ConstName}}, _{{$.enum.Name}}Name[{{.Start}}:{{.End}}] },
+{{- end }}
+}
+
+// String implements the Stringer interface.
+func (x {{.enum.Name}}) String() string {
+	for i := range _{{.enum.Name}}Entries {
+		if _{{.enum.Name}}Entries[i].key == x {
+			return _{{.enum.Name}}Entries[i].name
+		}
+	}
+{{- template "formatInvalid" . }}
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x {{.enum.Name}}) IsValid() bool {
+	for i := range _{{.enum.Name}}Entries {
+		if _{{.enum.Name}}Entries[i].key == x {
+			return true
+		}
+	}
+	return false
+}
+{{- else }}
 var _{{.enum.Name}}Map = {{ mapify .enum }}
 
 // String implements the Stringer interface.
@@ -53,22 +180,7 @@ func (x {{.enum.Name}}) String() string {
 	if str, ok := _{{.enum.Name}}Map[x]; ok {
 		return str
 	}
-{{- if (intSpec .enum.Type).Known }}
-	return fmt.Sprintf("{{.enum.Name}}(%d)", x)
-{{- else if or (eq .enum.Type "float32") (eq .enum.Type "float64") }}
-	return fmt.Sprintf("{{.enum.Name}}(%g)", x)
-{{- else }}
-	switch rv := reflect.ValueOf(x); rv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return fmt.Sprintf("{{.enum.Name}}(%d)", rv.Int())
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return fmt.Sprintf("{{.enum.Name}}(%d)", rv.Uint())
-	case reflect.Float32, reflect.Float64:
-		return fmt.Sprintf("{{.enum.Name}}(%g)", rv.Float())
-	default:
-		return fmt.Sprintf("{{.enum.Name}}(%#v)", x)
-	}
-{{- end }}
+{{- template "formatInvalid" . }}
 }
 
 // IsValid provides a quick way to determine if the typed value is
@@ -77,8 +189,40 @@ func (x {{.enum.Name}}) IsValid() bool {
 	_, ok := _{{.enum.Name}}Map[x]
 	return ok
 }
+{{- end }}
 
 {{- if .generateParse }}
+{{- $parseLookup := parseLookup .enum .lowercase .forcelower .forceupper }}
+{{- if $parseLookup.UseArray }}
+var _{{.enum.Name}}Value = [...]struct {
+	name  string
+	value {{.enum.Name}}
+}{
+{{- range $parseLookup.Entries }}
+	{ {{.KeyExpr}}, {{.ValueExpr}} },
+{{- end }}
+}
+
+// {{.parseName}}{{.enum.Name}} attempts to convert a string to a {{.enum.Name}}.
+func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i].name == name {
+			return _{{.enum.Name}}Value[i].value, nil
+		}
+	}
+{{- if .nocase }}
+	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _{{.enum.Name}}Value {
+			if _{{.enum.Name}}Value[i].name == lowerName {
+				return _{{.enum.Name}}Value[i].value, nil
+			}
+		}
+	}
+{{- end }}
+	return {{.enum.Name}}(0), fmt.Errorf("%s is %w", name, ErrInvalid{{.enum.Name}})
+}
+{{- else }}
 var _{{.enum.Name}}Value = {{ unmapify .enum .lowercase }}
 
 // {{.parseName}}{{.enum.Name}} attempts to convert a string to a {{.enum.Name}}.
@@ -92,6 +236,7 @@ func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
 	}{{- end}}
 	return {{.enum.Name}}(0), fmt.Errorf("%s is %w", name, ErrInvalid{{.enum.Name}})
 }
+{{- end }}
 {{- end }}
 
 {{ if .mustparse }}
@@ -593,3 +738,23 @@ func {{.enum.Name}}Values() []{{.enum.Name}} {
 	}
 {{- end }}
 {{- end}}
+
+{{- define "formatInvalid"}}
+{{- if (intSpec .enum.Type).Known }}
+	return fmt.Sprintf("{{.enum.Name}}(%d)", x)
+{{- else if or (eq .enum.Type "float32") (eq .enum.Type "float64") }}
+	return fmt.Sprintf("{{.enum.Name}}(%g)", x)
+{{- else }}
+	switch rv := reflect.ValueOf(x); rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return fmt.Sprintf("{{.enum.Name}}(%d)", rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return fmt.Sprintf("{{.enum.Name}}(%d)", rv.Uint())
+	case reflect.Float32, reflect.Float64:
+		return fmt.Sprintf("{{.enum.Name}}(%g)", rv.Float())
+	default:
+		return fmt.Sprintf("{{.enum.Name}}(%#v)", x)
+	}
+{{- end }}
+{{- end}}
+

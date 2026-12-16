@@ -46,20 +46,26 @@ func (x Shop) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Shop) IsValid() bool {
-	_, err := ParseShop(string(x))
-	return err == nil
+	for i := range _ShopValue {
+		if _ShopValue[i] == x {
+			return true
+		}
+	}
+	return false
 }
 
-var _ShopValue = map[string]Shop{
-	"SOME_PLACE_AWESOME": AcmeInc_SOME_PLACE_AWESOME,
-	"SomewhereElse":      AcmeInc_SomewhereElse,
-	"LocationUnknown":    AcmeInc_LocationUnknown,
+var _ShopValue = [...]Shop{
+	AcmeInc_SOME_PLACE_AWESOME,
+	AcmeInc_SomewhereElse,
+	AcmeInc_LocationUnknown,
 }
 
 // ParseShop attempts to convert a string to a Shop.
 func ParseShop(name string) (Shop, error) {
-	if x, ok := _ShopValue[name]; ok {
-		return x, nil
+	for i := range _ShopValue {
+		if string(_ShopValue[i]) == name {
+			return _ShopValue[i], nil
+		}
 	}
 	return Shop(""), fmt.Errorf("%s is %w", name, ErrInvalidShop)
 }

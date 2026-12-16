@@ -45,24 +45,28 @@ var ErrInvalidColor = errors.New("not a valid Color")
 
 const _ColorName = "BlackWhiteRedGreenBluegreyyellowblue-greenred-orangeyellow_greenred-orange-blue"
 
-var _ColorMap = map[Color]string{
-	ColorBlack:         _ColorName[0:5],
-	ColorWhite:         _ColorName[5:10],
-	ColorRed:           _ColorName[10:13],
-	ColorGreen:         _ColorName[13:18],
-	ColorBlue:          _ColorName[18:22],
-	ColorGrey:          _ColorName[22:26],
-	ColorYellow:        _ColorName[26:32],
-	ColorBlueGreen:     _ColorName[32:42],
-	ColorRedOrange:     _ColorName[42:52],
-	ColorYellowGreen:   _ColorName[52:64],
-	ColorRedOrangeBlue: _ColorName[64:79],
+var _ColorIndex = [...]uint8{0, 5, 10, 13, 18, 22, 26, 32, 42, 52, 64, 79}
+
+var _ColorSlots = [41]uint8{
+	ColorBlack:         1,
+	ColorWhite:         2,
+	ColorRed:           3,
+	ColorGreen:         4,
+	ColorBlue:          5,
+	ColorGrey:          6,
+	ColorYellow:        7,
+	ColorBlueGreen:     8,
+	ColorRedOrange:     9,
+	ColorYellowGreen:   10,
+	ColorRedOrangeBlue: 11,
 }
 
 // String implements the Stringer interface.
 func (x Color) String() string {
-	if str, ok := _ColorMap[x]; ok {
-		return str
+	if x >= ColorBlack && x <= ColorRedOrangeBlue {
+		if s := _ColorSlots[x]; s != 0 {
+			return _ColorName[_ColorIndex[s-1]:_ColorIndex[s]]
+		}
 	}
 	return fmt.Sprintf("Color(%d)", x)
 }
@@ -70,8 +74,7 @@ func (x Color) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Color) IsValid() bool {
-	_, ok := _ColorMap[x]
-	return ok
+	return x >= ColorBlack && x <= ColorRedOrangeBlue && _ColorSlots[x] != 0
 }
 
 var _ColorValue = map[string]Color{

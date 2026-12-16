@@ -54,21 +54,27 @@ func (x GreekGod) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x GreekGod) IsValid() bool {
-	_, err := ParseGreekGod(string(x))
-	return err == nil
+	for i := range _GreekGodValue {
+		if _GreekGodValue[i] == x {
+			return true
+		}
+	}
+	return false
 }
 
-var _GreekGodValue = map[string]GreekGod{
-	"zeus":   GreekGodZeus,
-	"apollo": GreekGodApollo,
-	"athena": GreekGodAthena,
-	"ares":   GreekGodAres,
+var _GreekGodValue = [...]GreekGod{
+	GreekGodZeus,
+	GreekGodApollo,
+	GreekGodAthena,
+	GreekGodAres,
 }
 
 // ParseGreekGod attempts to convert a string to a GreekGod.
 func ParseGreekGod(name string) (GreekGod, error) {
-	if x, ok := _GreekGodValue[name]; ok {
-		return x, nil
+	for i := range _GreekGodValue {
+		if string(_GreekGodValue[i]) == name {
+			return _GreekGodValue[i], nil
+		}
 	}
 	return GreekGod(""), fmt.Errorf("%s is %w", name, ErrInvalidGreekGod)
 }
@@ -250,21 +256,27 @@ func (x GreekGodCustom) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x GreekGodCustom) IsValid() bool {
-	_, err := ParseGreekGodCustom(string(x))
-	return err == nil
+	for i := range _GreekGodCustomValue {
+		if _GreekGodCustomValue[i] == x {
+			return true
+		}
+	}
+	return false
 }
 
-var _GreekGodCustomValue = map[string]GreekGodCustom{
-	"zeus":   GreekGodCustomZeus,
-	"apollo": GreekGodCustomApollo,
-	"20":     GreekGodCustomAthena,
-	"ares":   GreekGodCustomAres,
+var _GreekGodCustomValue = [...]GreekGodCustom{
+	GreekGodCustomZeus,
+	GreekGodCustomApollo,
+	GreekGodCustomAthena,
+	GreekGodCustomAres,
 }
 
 // ParseGreekGodCustom attempts to convert a string to a GreekGodCustom.
 func ParseGreekGodCustom(name string) (GreekGodCustom, error) {
-	if x, ok := _GreekGodCustomValue[name]; ok {
-		return x, nil
+	for i := range _GreekGodCustomValue {
+		if string(_GreekGodCustomValue[i]) == name {
+			return _GreekGodCustomValue[i], nil
+		}
 	}
 	return GreekGodCustom(""), fmt.Errorf("%s is %w", name, ErrInvalidGreekGodCustom)
 }

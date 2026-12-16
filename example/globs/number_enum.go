@@ -41,32 +41,20 @@ var ErrInvalidNumber = errors.New("not a valid Number")
 
 const _NumberName = "0123456789"
 
-var _NumberMap = map[Number]string{
-	Number0: _NumberName[0:1],
-	Number1: _NumberName[1:2],
-	Number2: _NumberName[2:3],
-	Number3: _NumberName[3:4],
-	Number4: _NumberName[4:5],
-	Number5: _NumberName[5:6],
-	Number6: _NumberName[6:7],
-	Number7: _NumberName[7:8],
-	Number8: _NumberName[8:9],
-	Number9: _NumberName[9:10],
-}
+var _NumberIndex = [...]uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 
 // String implements the Stringer interface.
 func (x Number) String() string {
-	if str, ok := _NumberMap[x]; ok {
-		return str
+	if x < Number0 || x > Number9 {
+		return fmt.Sprintf("Number(%d)", x)
 	}
-	return fmt.Sprintf("Number(%d)", x)
+	return _NumberName[_NumberIndex[x]:_NumberIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Number) IsValid() bool {
-	_, ok := _NumberMap[x]
-	return ok
+	return x >= Number0 && x <= Number9
 }
 
 var _NumberValue = map[string]Number{

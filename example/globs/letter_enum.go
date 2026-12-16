@@ -73,48 +73,20 @@ var ErrInvalidLetter = errors.New("not a valid Letter")
 
 const _LetterName = "abcdefghijklmnopqrstuvwxyz"
 
-var _LetterMap = map[Letter]string{
-	LetterA: _LetterName[0:1],
-	LetterB: _LetterName[1:2],
-	LetterC: _LetterName[2:3],
-	LetterD: _LetterName[3:4],
-	LetterE: _LetterName[4:5],
-	LetterF: _LetterName[5:6],
-	LetterG: _LetterName[6:7],
-	LetterH: _LetterName[7:8],
-	LetterI: _LetterName[8:9],
-	LetterJ: _LetterName[9:10],
-	LetterK: _LetterName[10:11],
-	LetterL: _LetterName[11:12],
-	LetterM: _LetterName[12:13],
-	LetterN: _LetterName[13:14],
-	LetterO: _LetterName[14:15],
-	LetterP: _LetterName[15:16],
-	LetterQ: _LetterName[16:17],
-	LetterR: _LetterName[17:18],
-	LetterS: _LetterName[18:19],
-	LetterT: _LetterName[19:20],
-	LetterU: _LetterName[20:21],
-	LetterV: _LetterName[21:22],
-	LetterW: _LetterName[22:23],
-	LetterX: _LetterName[23:24],
-	LetterY: _LetterName[24:25],
-	LetterZ: _LetterName[25:26],
-}
+var _LetterIndex = [...]uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}
 
 // String implements the Stringer interface.
 func (x Letter) String() string {
-	if str, ok := _LetterMap[x]; ok {
-		return str
+	if x < LetterA || x > LetterZ {
+		return fmt.Sprintf("Letter(%d)", x)
 	}
-	return fmt.Sprintf("Letter(%d)", x)
+	return _LetterName[_LetterIndex[x]:_LetterIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Letter) IsValid() bool {
-	_, ok := _LetterMap[x]
-	return ok
+	return x >= LetterA && x <= LetterZ
 }
 
 var _LetterValue = map[string]Letter{
