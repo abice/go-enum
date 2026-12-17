@@ -41,8 +41,11 @@ GOLANGCI_LINT=bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
 BENCHSTAT_VERSION ?= v0.0.0-20261209194708-331cfee220ce
 BENCHSTAT=bin/benchstat
 
-# Benchmark settings; override on the command line, e.g. `make bench BENCH_COUNT=10`.
+# Benchmark settings; override on the command line, e.g. `make bench BENCH_COUNT=10 BENCH_TIME=1s`.
+# Defaults are tuned for a quick local run; CI uses longer settings (see .github/workflows/benchmark.yml).
 BENCH ?= .
+BENCH_SKIP ?=
+BENCH_PKGS ?= generator example
 BENCH_COUNT ?= 6
 BENCH_TIME ?= 100ms
 
@@ -130,11 +133,15 @@ LINT_FLAGS ?= --new-from-merge-base=origin/master
 lint: $(GOLANGCI_LINT)
 	$(GOLANGCI_LINT) run $(LINT_FLAGS) ./...
 
-# Runs all benchmarks in ./generator and ./example. Output is benchstat compatible.
+# Runs benchmarks in $(BENCH_PKGS) (generator and/or example). Output is benchstat compatible.
 .PHONY: bench
 bench:
-	$(GO) test -run='^$$' -bench='$(BENCH)' -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME) ./generator
-	$(GO) test --tags=example -run='^$$' -bench='$(BENCH)' -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME) ./example
+ifneq (,$(filter generator,$(BENCH_PKGS)))
+	$(GO) test -run='^$$' -bench='$(BENCH)' -skip='$(BENCH_SKIP)' -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME) ./generator
+endif
+ifneq (,$(filter example,$(BENCH_PKGS)))
+	$(GO) test --tags=example -run='^$$' -bench='$(BENCH)' -skip='$(BENCH_SKIP)' -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME) ./example
+endif
 
 # snapshots: snapshots_1.17
 snapshots: snapshots_1.27
