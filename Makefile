@@ -88,7 +88,10 @@ example: build
 update-snapshots:
 	UPDATE_SNAPSHOTS=true $(GO) test ./generator
 
-verify: build vet test assert-no-changes
+verify:
+	$(MAKE) test
+	$(MAKE) vet
+	$(MAKE) assert-no-changes
 
 bin/mockgen: go.sum
 	$(call goinstall,github.com/golang/mock/mockgen)
