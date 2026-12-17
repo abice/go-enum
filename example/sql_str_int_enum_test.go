@@ -316,7 +316,7 @@ func getNullGreekGod(db *sql.DB) (state NullGreekGod, err error) {
 	return
 }
 
-func setGreekGod(db *sql.DB, state interface{}) error {
+func setGreekGod(db *sql.DB, state any) error {
 	_, err := db.Exec(`Update job SET god = ? WHERE id = ?`, state, hardcodedProjectID)
 	return err
 }
@@ -344,7 +344,7 @@ func TestSQLStrIntExtras(t *testing.T) {
 	)
 
 	tests := map[string]struct {
-		input  interface{}
+		input  any
 		result NullGreekGod
 	}{
 		"nil": {},
@@ -414,7 +414,7 @@ func TestSQLStrIntExtras(t *testing.T) {
 	}
 
 	customTests := map[string]struct {
-		input  interface{}
+		input  any
 		result NullGreekGodCustom
 	}{
 		"nil": {},

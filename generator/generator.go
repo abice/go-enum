@@ -130,8 +130,8 @@ func ParseAliases(aliases []string) (map[string]string, error) {
 	aliasMap := map[string]string{}
 
 	for _, str := range aliases {
-		kvps := strings.Split(str, ",")
-		for _, kvp := range kvps {
+		kvps := strings.SplitSeq(str, ",")
+		for kvp := range kvps {
 			parts := strings.Split(kvp, ":")
 			if len(parts) != 2 {
 				return nil, fmt.Errorf("invalid formatted alias entry %q, must be in the format \"key:value\"", kvp)
@@ -319,12 +319,10 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 		var comment string
 
 		// Trim and store comments
-		if strings.Contains(value, parseCommentPrefix) {
-			commentStartIndex := strings.Index(value, parseCommentPrefix)
-			comment = value[commentStartIndex+len(parseCommentPrefix):]
-			comment = strings.TrimSpace(unescapeComment(comment))
+		if before, after, ok := strings.Cut(value, parseCommentPrefix); ok {
+			comment = strings.TrimSpace(unescapeComment(after))
 			// value without comment
-			value = value[:commentStartIndex]
+			value = before
 		}
 
 		// Make sure to leave out any empty parts
@@ -333,13 +331,12 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 			valueStr := value
 
 			isQuoted := false
-			if strings.Contains(value, `=`) {
+			if before, after, ok := strings.Cut(value, `=`); ok {
 				// Get the value specified and set the data to that value.
-				equalIndex := strings.Index(value, `=`)
-				dataVal := strings.TrimSpace(value[equalIndex+1:])
+				dataVal := strings.TrimSpace(after)
 				if dataVal != "" {
 					valueStr = dataVal
-					rawName = value[:equalIndex]
+					rawName = before
 					if enum.Type == "string" {
 						if parsed, err := strconv.ParseInt(dataVal, 0, 64); err == nil {
 							data = parsed
@@ -555,9 +552,9 @@ func getEnumDeclFromComments(comments []*ast.Comment) string {
 func parseLinePart(line string) (paramLevel int, trimmed string) {
 	trimmed = line
 	comment := ""
-	if idx := strings.Index(line, parseCommentPrefix); idx >= 0 {
-		trimmed = line[:idx]
-		comment = "//" + url.QueryEscape(strings.TrimSpace(line[idx+2:]))
+	if before, after, ok := strings.Cut(line, parseCommentPrefix); ok {
+		trimmed = before
+		comment = "//" + url.QueryEscape(strings.TrimSpace(after))
 	}
 	trimmed = trimAllTheThings(trimmed)
 	trimmed += comment
