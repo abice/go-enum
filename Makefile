@@ -70,7 +70,7 @@ clean:
 	$(GO) clean
 
 assert-no-changes:
-	@status="$$(git status --porcelain)"; \
+	@status="$$(git status --porcelain)" || exit $$?; \
 	if [ -n "$$status" ]; then \
 		echo "git changes found: $$status"; \
 		exit 1; \
