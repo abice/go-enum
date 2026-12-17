@@ -827,7 +827,7 @@ type Greek string
 	// Should not contain Parse method
 	assert.NotContains(t, outputStr, "func ParseGreek")
 	assert.NotContains(t, outputStr, "func parseGreek")
-	// String enum IsValid still needs its lookup map.
+	// String enum IsValid still needs its lookup table.
 	assert.Contains(t, outputStr, "var _GreekValue")
 
 	// Should still contain other methods

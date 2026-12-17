@@ -48,16 +48,146 @@ func (x {{.enum.Name}}) String() string {
 	return string(x)
 }
 
+{{- $parseLookup := parseLookup .enum .lowercase .forcelower .forceupper }}
+{{- if and $parseLookup.UseArray $parseLookup.StringDirect }}
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x {{.enum.Name}}) IsValid() bool {
-	{{- if .generateParse }}
-	_, err := {{.parseName}}{{.enum.Name}}(string(x))
-	return err == nil
-	{{- else }}
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i] == x {
+			return true
+		}
+	}
+{{- if .nocase }}
+	if lowerName := strings.ToLower(string(x)); lowerName != string(x) {
+		for i := range _{{.enum.Name}}Value {
+			if string(_{{.enum.Name}}Value[i]) == lowerName {
+				return true
+			}
+		}
+	}
+{{- end }}
+	return false
+}
+
+var _{{.enum.Name}}Value = [...]{{.enum.Name}}{
+{{- range $parseLookup.Entries }}
+	{{.ValueExpr}},
+{{- end }}
+}
+
+{{- if .generateParse }}
+// {{.parseName}}{{.enum.Name}} attempts to convert a string to a {{.enum.Name}}.
+func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
+	for i := range _{{.enum.Name}}Value {
+		if string(_{{.enum.Name}}Value[i]) == name {
+			return _{{.enum.Name}}Value[i], nil
+		}
+	}
+{{- if .nocase }}
+	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _{{.enum.Name}}Value {
+			if string(_{{.enum.Name}}Value[i]) == lowerName {
+				return _{{.enum.Name}}Value[i], nil
+			}
+		}
+	}
+{{- end }}
+	return {{.enum.Name}}(""), fmt.Errorf("%s is %w", name, ErrInvalid{{.enum.Name}})
+}
+{{- end }}
+{{- else if $parseLookup.UseArray }}
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x {{.enum.Name}}) IsValid() bool {
+{{- if .generateParse }}
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i].name == string(x) {
+			return true
+		}
+	}
+{{- if .nocase }}
+	if lowerName := strings.ToLower(string(x)); lowerName != string(x) {
+		for i := range _{{.enum.Name}}Value {
+			if _{{.enum.Name}}Value[i].name == lowerName {
+				return true
+			}
+		}
+	}
+{{- end }}
+{{- else }}
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i] == string(x) {
+			return true
+		}
+	}
+{{- if .nocase }}
+	if lowerName := strings.ToLower(string(x)); lowerName != string(x) {
+		for i := range _{{.enum.Name}}Value {
+			if _{{.enum.Name}}Value[i] == lowerName {
+				return true
+			}
+		}
+	}
+{{- end }}
+{{- end }}
+	return false
+}
+
+{{- if .generateParse }}
+var _{{.enum.Name}}Value = [...]struct {
+	name  string
+	value {{.enum.Name}}
+}{
+{{- range $parseLookup.Entries }}
+	{ {{.KeyExpr}}, {{.ValueExpr}} },
+{{- end }}
+}
+
+// {{.parseName}}{{.enum.Name}} attempts to convert a string to a {{.enum.Name}}.
+func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i].name == name {
+			return _{{.enum.Name}}Value[i].value, nil
+		}
+	}
+{{- if .nocase }}
+	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _{{.enum.Name}}Value {
+			if _{{.enum.Name}}Value[i].name == lowerName {
+				return _{{.enum.Name}}Value[i].value, nil
+			}
+		}
+	}
+{{- end }}
+	return {{.enum.Name}}(""), fmt.Errorf("%s is %w", name, ErrInvalid{{.enum.Name}})
+}
+{{- else }}
+var _{{.enum.Name}}Value = [...]string{
+{{- range $parseLookup.Entries }}
+	{{.KeyExpr}},
+{{- end }}
+}
+{{- end }}
+{{- else }}
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x {{.enum.Name}}) IsValid() bool {
+{{- if .nocase }}
+	if _, ok := _{{.enum.Name}}Value[string(x)]; ok {
+		return true
+	}
+	if lowerName := strings.ToLower(string(x)); lowerName != string(x) {
+		_, ok := _{{.enum.Name}}Value[lowerName]
+		return ok
+	}
+	return false
+{{- else }}
 	_, ok := _{{.enum.Name}}Value[string(x)]
 	return ok
-	{{- end }}
+{{- end }}
 }
 
 var _{{.enum.Name}}Value = {{ unmapify .enum .lowercase }}
@@ -74,6 +204,7 @@ func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
 	}{{- end}}
 	return {{.enum.Name}}(""), fmt.Errorf("%s is %w", name, ErrInvalid{{.enum.Name}})
 }
+{{- end }}
 {{- end }}
 
 {{ if .mustparse }}

@@ -101,24 +101,28 @@ func MakeValues() []Make {
 	}
 }
 
-var _MakeMap = map[Make]string{
-	MakeToyota:       _MakeName[0:6],
-	MakeChevy:        _MakeName[6:11],
-	MakeFord:         _MakeName[11:15],
-	MakeTesla:        _MakeName[15:20],
-	MakeHyundai:      _MakeName[20:27],
-	MakeNissan:       _MakeName[27:33],
-	MakeJaguar:       _MakeName[33:39],
-	MakeAudi:         _MakeName[39:43],
-	MakeBMW:          _MakeName[43:46],
-	MakeMercedesBenz: _MakeName[46:59],
-	MakeVolkswagon:   _MakeName[59:69],
+var _MakeIndex = [...]uint8{0, 6, 11, 15, 20, 27, 33, 39, 43, 46, 59, 69}
+
+var _MakeSlots = [21]uint8{
+	MakeToyota:       1,
+	MakeChevy:        2,
+	MakeFord:         3,
+	MakeTesla:        4,
+	MakeHyundai:      5,
+	MakeNissan:       6,
+	MakeJaguar:       7,
+	MakeAudi:         8,
+	MakeBMW:          9,
+	MakeMercedesBenz: 10,
+	MakeVolkswagon:   11,
 }
 
 // String implements the Stringer interface.
 func (x Make) String() string {
-	if str, ok := _MakeMap[x]; ok {
-		return str
+	if x >= MakeToyota && x <= MakeVolkswagon {
+		if s := _MakeSlots[x]; s != 0 {
+			return _MakeName[_MakeIndex[s-1]:_MakeIndex[s]]
+		}
 	}
 	return fmt.Sprintf("Make(%d)", x)
 }
@@ -126,8 +130,7 @@ func (x Make) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Make) IsValid() bool {
-	_, ok := _MakeMap[x]
-	return ok
+	return x >= MakeToyota && x <= MakeVolkswagon && _MakeSlots[x] != 0
 }
 
 var _MakeValue = map[string]Make{
@@ -255,53 +258,49 @@ func NoZerosValues() []NoZeros {
 	}
 }
 
-var _NoZerosMap = map[NoZeros]string{
-	NoZerosStart:  _NoZerosName[0:5],
-	NoZerosMiddle: _NoZerosName[5:11],
-	NoZerosEnd:    _NoZerosName[11:14],
-	NoZerosPs:     _NoZerosName[14:16],
-	NoZerosPps:    _NoZerosName[16:19],
-	NoZerosPpps:   _NoZerosName[19:23],
-}
+var _NoZerosIndex = [...]uint8{0, 5, 11, 14, 16, 19, 23}
 
 // String implements the Stringer interface.
 func (x NoZeros) String() string {
-	if str, ok := _NoZerosMap[x]; ok {
-		return str
+	if x < NoZerosStart || x > NoZerosPpps {
+		return fmt.Sprintf("NoZeros(%d)", x)
 	}
-	return fmt.Sprintf("NoZeros(%d)", x)
+	x -= NoZerosStart
+	return _NoZerosName[_NoZerosIndex[x]:_NoZerosIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x NoZeros) IsValid() bool {
-	_, ok := _NoZerosMap[x]
-	return ok
+	return x >= NoZerosStart && x <= NoZerosPpps
 }
 
-var _NoZerosValue = map[string]NoZeros{
-	_NoZerosName[0:5]:                    NoZerosStart,
-	strings.ToLower(_NoZerosName[0:5]):   NoZerosStart,
-	_NoZerosName[5:11]:                   NoZerosMiddle,
-	strings.ToLower(_NoZerosName[5:11]):  NoZerosMiddle,
-	_NoZerosName[11:14]:                  NoZerosEnd,
-	strings.ToLower(_NoZerosName[11:14]): NoZerosEnd,
-	_NoZerosName[14:16]:                  NoZerosPs,
-	strings.ToLower(_NoZerosName[14:16]): NoZerosPs,
-	_NoZerosName[16:19]:                  NoZerosPps,
-	strings.ToLower(_NoZerosName[16:19]): NoZerosPps,
-	_NoZerosName[19:23]:                  NoZerosPpps,
-	strings.ToLower(_NoZerosName[19:23]): NoZerosPpps,
+var _NoZerosValue = [...]struct {
+	name  string
+	value NoZeros
+}{
+	{_NoZerosName[0:5], NoZerosStart},
+	{_NoZerosName[5:11], NoZerosMiddle},
+	{_NoZerosName[11:14], NoZerosEnd},
+	{_NoZerosName[14:16], NoZerosPs},
+	{_NoZerosName[16:19], NoZerosPps},
+	{_NoZerosName[19:23], NoZerosPpps},
 }
 
 // ParseNoZeros attempts to convert a string to a NoZeros.
 func ParseNoZeros(name string) (NoZeros, error) {
-	if x, ok := _NoZerosValue[name]; ok {
-		return x, nil
+	for i := range _NoZerosValue {
+		if _NoZerosValue[i].name == name {
+			return _NoZerosValue[i].value, nil
+		}
 	}
 	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
-	if x, ok := _NoZerosValue[strings.ToLower(name)]; ok {
-		return x, nil
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _NoZerosValue {
+			if _NoZerosValue[i].name == lowerName {
+				return _NoZerosValue[i].value, nil
+			}
+		}
 	}
 	return NoZeros(0), fmt.Errorf("%s is %w", name, ErrInvalidNoZeros)
 }

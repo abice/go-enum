@@ -39,22 +39,26 @@ var ErrInvalidDiffBase = errors.New("not a valid DiffBase")
 
 const _DiffBaseName = "b3b4b5b6b7b8b9b10b11"
 
-var _DiffBaseMap = map[DiffBase]string{
-	DiffBaseB3:  _DiffBaseName[0:2],
-	DiffBaseB4:  _DiffBaseName[2:4],
-	DiffBaseB5:  _DiffBaseName[4:6],
-	DiffBaseB6:  _DiffBaseName[6:8],
-	DiffBaseB7:  _DiffBaseName[8:10],
-	DiffBaseB8:  _DiffBaseName[10:12],
-	DiffBaseB9:  _DiffBaseName[12:14],
-	DiffBaseB10: _DiffBaseName[14:17],
-	DiffBaseB11: _DiffBaseName[17:20],
+var _DiffBaseIndex = [...]uint8{0, 2, 4, 6, 8, 10, 12, 14, 17, 20}
+
+var _DiffBaseSlots = [41]uint8{
+	0:  1,
+	1:  2,
+	2:  3,
+	3:  4,
+	4:  5,
+	5:  6,
+	6:  7,
+	8:  8,
+	40: 9,
 }
 
 // String implements the Stringer interface.
 func (x DiffBase) String() string {
-	if str, ok := _DiffBaseMap[x]; ok {
-		return str
+	if x >= DiffBaseB3 && x <= DiffBaseB11 {
+		if s := _DiffBaseSlots[x-DiffBaseB3]; s != 0 {
+			return _DiffBaseName[_DiffBaseIndex[s-1]:_DiffBaseIndex[s]]
+		}
 	}
 	return fmt.Sprintf("DiffBase(%d)", x)
 }
@@ -62,8 +66,7 @@ func (x DiffBase) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x DiffBase) IsValid() bool {
-	_, ok := _DiffBaseMap[x]
-	return ok
+	return x >= DiffBaseB3 && x <= DiffBaseB11 && _DiffBaseSlots[x-DiffBaseB3] != 0
 }
 
 var _DiffBaseValue = map[string]DiffBase{

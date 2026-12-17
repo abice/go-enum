@@ -84,5 +84,6 @@ jobs:
       - name: run golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
+          # Keep in sync with GOLANGCI_LINT_VERSION in the Makefile (used by `make lint`).
           version: v2.16
           only-new-issues: true

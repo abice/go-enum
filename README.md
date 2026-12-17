@@ -547,3 +547,16 @@ func (x *Color) UnmarshalText(text []byte) error {
  return nil
 }
 ```
+
+## Development
+
+```shell
+make tools  # install pinned dev tools (golangci-lint, benchstat, ...) into ./bin
+make test   # build, regenerate examples, and run all tests
+make lint   # run golangci-lint (CI version) on changes since master; LINT_FLAGS= lints everything
+make bench  # run benchmarks (override with BENCH=<regex> BENCH_COUNT=<n> BENCH_TIME=<d>)
+```
+
+To compare performance between two revisions, save `make bench` output from each and compare with
+`bin/benchstat old.txt new.txt`. CI does this automatically for pull requests and posts the results
+in the `benchmark` workflow's job summary.

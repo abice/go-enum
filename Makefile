@@ -35,6 +35,20 @@ MOCKGEN=bin/mockgen
 deps: $(MOCKGEN)
 deps: $(GOIMPORTS)
 
+# Keep in sync with the golangci-lint version in .github/workflows/build_and_test.yml
+GOLANGCI_LINT_VERSION ?= v2.16.0
+GOLANGCI_LINT=bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
+BENCHSTAT_VERSION ?= v0.0.0-20261209194708-331cfee220ce
+BENCHSTAT=bin/benchstat
+
+# Benchmark settings; override on the command line, e.g. `make bench BENCH_COUNT=10 BENCH_TIME=1s`.
+# Defaults are tuned for a quick local run; CI uses longer settings (see .github/workflows/benchmark.yml).
+BENCH ?= .
+BENCH_SKIP ?=
+BENCH_PKGS ?= generator example
+BENCH_COUNT ?= 6
+BENCH_TIME ?= 100ms
+
 PACKAGES='./generator' './example'
 
 .PHONY: all
@@ -97,6 +111,37 @@ bin/mockgen: go.sum
 
 bin/goveralls: go.sum
 	$(call goinstall,github.com/mattn/goveralls)
+
+$(GOLANGCI_LINT):
+	mkdir -p bin/.golangci-lint-tmp
+	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/$(GOLANGCI_LINT_VERSION)/install.sh | sh -s -- -b bin/.golangci-lint-tmp $(GOLANGCI_LINT_VERSION)
+	mv bin/.golangci-lint-tmp/golangci-lint $@
+	rm -rf bin/.golangci-lint-tmp
+	ln -sf $(notdir $@) bin/golangci-lint
+
+$(BENCHSTAT):
+	$(call goinstall,golang.org/x/perf/cmd/benchstat@$(BENCHSTAT_VERSION))
+
+.PHONY: tools
+tools: deps $(GOLANGCI_LINT) $(BENCHSTAT)
+
+# Like CI (only-new-issues), report only issues introduced since master.
+# Run `make lint LINT_FLAGS=` to lint the whole repository.
+LINT_FLAGS ?= --new-from-merge-base=origin/master
+
+.PHONY: lint
+lint: $(GOLANGCI_LINT)
+	$(GOLANGCI_LINT) run $(LINT_FLAGS) ./...
+
+# Runs benchmarks in $(BENCH_PKGS) (generator and/or example). Output is benchstat compatible.
+.PHONY: bench
+bench:
+ifneq (,$(filter generator,$(BENCH_PKGS)))
+	$(GO) test -run='^$$' -bench='$(BENCH)' -skip='$(BENCH_SKIP)' -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME) ./generator
+endif
+ifneq (,$(filter example,$(BENCH_PKGS)))
+	$(GO) test --tags=example -run='^$$' -bench='$(BENCH)' -skip='$(BENCH_SKIP)' -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME) ./example
+endif
 
 # snapshots: snapshots_1.17
 snapshots: snapshots_1.27

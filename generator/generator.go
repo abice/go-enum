@@ -95,6 +95,9 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 	funcs["quote"] = strconv.Quote
 	funcs["directVal"] = DirectValue
 	funcs["intSpec"] = intSpec
+	funcs["numericLookup"] = numericLookupSpec
+	funcs["parseLookup"] = parseLookupSpec
+	funcs["joinInts"] = joinInts
 
 	g.t.Funcs(funcs)
 
