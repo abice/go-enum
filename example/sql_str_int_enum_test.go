@@ -329,17 +329,17 @@ func TestSQLStrIntExtras(t *testing.T) {
 	assert.True(t, errors.Is(err, ErrInvalidGreekGod))
 
 	var (
-		intVal          int      = 20
-		strVal          string   = "athena"
-		enumVal         GreekGod = GreekGodAthena
+		intVal          = 20
+		strVal          = "athena"
+		enumVal         = GreekGodAthena
 		nullInt         *int
 		nullInt64       *int64
 		nullUint        *uint
 		nullUint64      *uint64
 		nullString      *string
 		nullGreekGod    *GreekGod
-		customStrVal    string         = "20"
-		customEnumVal   GreekGodCustom = GreekGodCustomAthena
+		customStrVal    = "20"
+		customEnumVal   = GreekGodCustomAthena
 		nullCustomGreek *GreekGodCustom
 	)
 
