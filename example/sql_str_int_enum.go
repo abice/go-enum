@@ -207,8 +207,7 @@ func (x NullGreekGod) Value() (driver.Value, error) {
 	if !x.Valid {
 		return nil, nil
 	}
-	// driver.Value accepts int64 for int values.
-	return string(x.GreekGod), nil
+	return x.GreekGod.Value()
 }
 
 const (
@@ -403,6 +402,5 @@ func (x NullGreekGodCustom) Value() (driver.Value, error) {
 	if !x.Valid {
 		return nil, nil
 	}
-	// driver.Value accepts int64 for int values.
-	return string(x.GreekGodCustom), nil
+	return x.GreekGodCustom.Value()
 }
