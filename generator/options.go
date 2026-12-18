@@ -75,7 +75,7 @@ func WithMarshal() Option {
 	}
 }
 
-// WithSQLDriver is used to add marshalling to the enum
+// WithSQLDriver is used to add the sql.Scanner and driver.Valuer methods to the enum
 func WithSQLDriver() Option {
 	return func(g *GeneratorConfig) {
 		g.SQL = true

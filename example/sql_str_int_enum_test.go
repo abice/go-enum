@@ -329,73 +329,58 @@ func TestSQLStrIntExtras(t *testing.T) {
 	assert.True(t, errors.Is(err, ErrInvalidGreekGod))
 
 	var (
-		intVal       int      = 3
-		strVal       string   = "completed"
-		enumVal      JobState = JobStateCompleted
-		nullInt      *int
-		nullInt64    *int64
-		nullUint     *uint
-		nullUint64   *uint64
-		nullString   *string
-		nullJobState *JobState
+		intVal          = 20
+		strVal          = "athena"
+		enumVal         = GreekGodAthena
+		nullInt         *int
+		nullInt64       *int64
+		nullUint        *uint
+		nullUint64      *uint64
+		nullString      *string
+		nullGreekGod    *GreekGod
+		customStrVal    = "20"
+		customEnumVal   = GreekGodCustomAthena
+		nullCustomGreek *GreekGodCustom
 	)
 
 	tests := map[string]struct {
 		input  any
-		result NullJobState
+		result NullGreekGod
 	}{
 		"nil": {},
 		"val": {
-			input: JobStateFailed,
-			result: NullJobState{
-				JobState: JobStateFailed,
-				Valid:    true,
-			},
+			input:  GreekGodApollo,
+			result: NullGreekGod{GreekGod: GreekGodApollo, Valid: true},
 		},
 		"ptr": {
-			input: &enumVal,
-			result: NullJobState{
-				JobState: JobStateCompleted,
-				Valid:    true,
-			},
+			input:  &enumVal,
+			result: NullGreekGod{GreekGod: GreekGodAthena, Valid: true},
 		},
 		"string": {
-			input: strVal,
-			result: NullJobState{
-				JobState: JobStateCompleted,
-				Valid:    true,
-			},
+			input:  strVal,
+			result: NullGreekGod{GreekGod: GreekGodAthena, Valid: true},
 		},
 		"*string": {
-			input: &strVal,
-			result: NullJobState{
-				JobState: JobStateCompleted,
-				Valid:    true,
-			},
+			input:  &strVal,
+			result: NullGreekGod{GreekGod: GreekGodAthena, Valid: true},
 		},
 		"invalid string": {
 			input: "random value",
 		},
 		"[]byte": {
-			input: []byte(JobStateProcessing.String()),
-			result: NullJobState{
-				JobState: JobStateProcessing,
-				Valid:    true,
-			},
+			input:  []byte(GreekGodApollo.String()),
+			result: NullGreekGod{GreekGod: GreekGodApollo, Valid: true},
 		},
 		"int": {
-			input: intVal,
-			result: NullJobState{
-				JobState: JobStateFailed,
-				Valid:    true,
-			},
+			input:  intVal,
+			result: NullGreekGod{GreekGod: GreekGodAthena, Valid: true},
 		},
 		"*int": {
-			input: &intVal,
-			result: NullJobState{
-				JobState: JobStateFailed,
-				Valid:    true,
-			},
+			input:  &intVal,
+			result: NullGreekGod{GreekGod: GreekGodAthena, Valid: true},
+		},
+		"invalid int": {
+			input: 3,
 		},
 		"nullInt": {
 			input: nullInt,
@@ -412,18 +397,55 @@ func TestSQLStrIntExtras(t *testing.T) {
 		"nullString": {
 			input: nullString,
 		},
-		"nullImageType": {
-			input: nullJobState,
+		"nullGreekGod": {
+			input: nullGreekGod,
 		},
-		"int as []byte": { // must have --sqlnullint flag to get this feature.
-			input: []byte("3"),
+		"int as []byte": { // --sqlnullint reads a numeric []byte as the int value.
+			input:  []byte("20"),
+			result: NullGreekGod{GreekGod: GreekGodAthena, Valid: true},
 		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			god := NewNullJobState(tc.input)
-			assert.Equal(t, god, tc.result)
+			god := NewNullGreekGod(tc.input)
+			assert.Equal(t, tc.result, god)
+		})
+	}
+
+	customTests := map[string]struct {
+		input  any
+		result NullGreekGodCustom
+	}{
+		"nil": {},
+		"ptr": {
+			input:  &customEnumVal,
+			result: NullGreekGodCustom{GreekGodCustom: GreekGodCustomAthena, Valid: true},
+		},
+		"string": {
+			input:  customStrVal,
+			result: NullGreekGodCustom{GreekGodCustom: GreekGodCustomAthena, Valid: true},
+		},
+		"int": {
+			input:  intVal,
+			result: NullGreekGodCustom{GreekGodCustom: GreekGodCustomAthena, Valid: true},
+		},
+		"[]byte": {
+			input:  []byte(GreekGodCustomApollo.String()),
+			result: NullGreekGodCustom{GreekGodCustom: GreekGodCustomApollo, Valid: true},
+		},
+		"invalid string": {
+			input: "athena",
+		},
+		"nullGreekGodCustom": {
+			input: nullCustomGreek,
+		},
+	}
+
+	for name, tc := range customTests {
+		t.Run("custom "+name, func(t *testing.T) {
+			god := NewNullGreekGodCustom(tc.input)
+			assert.Equal(t, tc.result, god)
 		})
 	}
 }
