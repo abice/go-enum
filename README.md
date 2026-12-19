@@ -151,7 +151,12 @@ This might be helpful for things like swagger docs where you want the same type 
 sql layer, and not have swagger assume that your enumerations are integers, but are in fact strings!
 
 For string enums stored as integers, `Scan` tries the enum name first for strings and byte slices, then a decimal integer.
-It rejects fractional values, non-finite values and numbers outside the `int64` range.
+It rejects non-finite values and numbers outside the `int64` range. It also rejects fractional floats so that
+truncation cannot silently select a different name. For example, after regenerating a string enum with `--sqlint`,
+scanning `1.5` returns `strconv.ErrRange` even if `1` is a valid ID.
+
+Integer-backed numeric enums keep their existing behavior for compatibility. They truncate floats toward zero
+before checking the range, so `-0.75` can still scan as `0`.
 Both string and numeric enums return an error for unsupported input types, so nullable enums stay invalid.
 
 ```go
