@@ -150,6 +150,10 @@ like always, and specify the `--sqlint` flag.  Those values will be then used to
 This might be helpful for things like swagger docs where you want the same type being used on the api layer, as you do in the
 sql layer, and not have swagger assume that your enumerations are integers, but are in fact strings!
 
+For string enums stored as integers, `Scan` tries the enum name first for strings and byte slices, then a decimal integer.
+It rejects fractional values, non-finite values and numbers outside the `int64` range.
+Both string and numeric enums return an error for unsupported input types, so nullable enums stay invalid.
+
 ```go
 // swagger:enum StrState
 // ENUM(pending, running, completed, failed)

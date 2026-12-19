@@ -175,6 +175,8 @@ func (x *ImageType) Scan(value interface{}) (err error) {
 			return errImageTypeNilPtr
 		}
 		return scanStringImageType(*v)
+	default:
+		return errors.New("invalid type for ImageType")
 	}
 
 	return

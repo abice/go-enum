@@ -179,7 +179,7 @@ var sqlInt{{.enum.Name}}Value = map[{{.enum.Name}}]int64{ {{ range $rIndex, $val
 func lookupSqlInt{{.enum.Name}}(val int64) ({{.enum.Name}}, error){
 	x, ok := sqlInt{{.enum.Name}}Map[val]
 	if !ok{
-		return x, fmt.Errorf("%v is not %w", val, ErrInvalid{{.enum.Name}})
+		return x, fmt.Errorf("%v is %w", val, ErrInvalid{{.enum.Name}})
 	}
 	return x, nil
 }
@@ -198,13 +198,15 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 		*x, err = lookupSqlInt{{.enum.Name}}(v)
 	case string:
 		*x, err = {{.parseName}}{{.enum.Name}}(v)
-	case []byte:
-		if val, verr := strconv.ParseInt(string(v), 10, 64); verr == nil {
-			*x, err = lookupSqlInt{{.enum.Name}}(val)
-		} else {
-			// try parsing the value as a string
-		*x, err = {{.parseName}}{{.enum.Name}}(string(v))
+		if err != nil {
+			if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
+				*x, err = lookupSqlInt{{.enum.Name}}(val)
+			} else if errors.Is(parseErr, strconv.ErrRange) {
+				return parseErr
+			}
 		}
+	case []byte:
+		return x.Scan(string(v))
 	case {{.enum.Name}}:
 		*x = v
 	case int:
@@ -215,8 +217,11 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 		}
 		*x = *v
 	case uint:
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
+		return x.Scan(uint64(v))
 	case uint64:
+		if v > math.MaxInt64 {
+			return strconv.ErrRange
+		}
 		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
 	case *int:
 		if v == nil{
@@ -229,27 +234,30 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 		}
 		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
 	case float64: // json marshals everything as a float64 if it's a number
+		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
+			return strconv.ErrRange
+		}
 		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
+		return x.Scan(*v)
 	case *uint:
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
+		return x.Scan(*v)
 	case *uint64:
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
+		return x.Scan(*v)
 	case *string:
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = {{.parseName}}{{.enum.Name}}(*v)
+		return x.Scan(*v)
 	default:
 		return errors.New("invalid type for {{.enum.Name}}")
 	}
@@ -263,7 +271,7 @@ func (x {{.enum.Name}}) Value() (driver.Value, error) {
 	if !ok{
 		return nil, ErrInvalid{{.enum.Name}}
 	}
-	return int64(val), nil
+	return val, nil
 }
 
 {{end}}

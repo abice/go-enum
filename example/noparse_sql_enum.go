@@ -243,6 +243,8 @@ func (x *UnparsedSqlValues) Scan(value interface{}) (err error) {
 			return errUnparsedSqlValuesNilPtr
 		}
 		*x, err = parseUnparsedSqlValues(*v)
+	default:
+		return errors.New("invalid type for UnparsedSqlValues")
 	}
 
 	return
