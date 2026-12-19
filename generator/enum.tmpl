@@ -360,6 +360,8 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 			return err{{.enum.Name}}NilPtr
 		}
 {{if .sqlnullint }}		return scanString{{.enum.Name}}(*v){{else}}		*x, err = {{.parseName}}{{.enum.Name}}(*v){{end}}
+	default:
+		return errors.New("invalid type for {{.enum.Name}}")
 	}
 	
 	return 
