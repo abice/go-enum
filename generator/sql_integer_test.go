@@ -12,6 +12,102 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSQLStringIntegerScan(t *testing.T) {
+	const input = `package scan
+
+// ENUM(negative=-1, zero, one, alias="1", min=-9223372036854775808, max=9223372036854775807)
+type State string
+`
+	const checks = `package scan
+
+import (
+	"errors"
+	"math"
+	"strconv"
+	"testing"
+)
+
+func TestScan(t *testing.T) {
+	var state State
+	text, alias := "-1", "1"
+	for _, v := range []any{text, &text, []byte(text), float64(-1), "negative"} {
+		if err := state.Scan(v); err != nil || state != StateNegative {
+			t.Errorf("Scan(%T %v) = %q, %v, want negative", v, v, state, err)
+		}
+	}
+	for _, v := range []any{alias, &alias, []byte(alias)} {
+		if err := state.Scan(v); err != nil || state != StateAlias {
+			t.Errorf("Scan(%T %v) = %q, %v, want alias", v, v, state, err)
+		}
+	}
+	if val, err := state.Value(); err != nil || val != int64(2) {
+		t.Errorf("alias.Value() = %v, %v, want int64(2)", val, err)
+	}
+	if err := state.Scan(float64(math.MinInt64)); err != nil || state != StateMin {
+		t.Errorf("Scan(MinInt64) = %q, %v", state, err)
+	}
+	if err := state.Scan(uint64(math.MaxInt64)); err != nil || state != StateMax {
+		t.Errorf("Scan(MaxInt64) = %q, %v", state, err)
+	}
+	overflow := uint64(math.MaxUint64)
+	bad := []any{overflow, &overflow, "9223372036854775808"}
+	if strconv.IntSize == 64 {
+		u := ^uint(0)
+		bad = append(bad, u, &u)
+	}
+	for _, f := range []float64{1.5, -1.5, math.NaN(), math.Inf(1), math.Inf(-1), 0x1p63, -0x1p64} {
+		bad = append(bad, f, &f)
+	}
+	for _, v := range bad {
+		if err := state.Scan(v); !errors.Is(err, strconv.ErrRange) {
+			t.Errorf("Scan(%T %v) error = %v, want range error", v, v, err)
+		}
+	}
+	if err := state.Scan(int64(99)); !errors.Is(err, ErrInvalidState) || err.Error() != "99 is not a valid State" {
+		t.Errorf("unexpected lookup error: %v", err)
+	}
+	if err := state.Scan((*float64)(nil)); !errors.Is(err, errStateNilPtr) {
+		t.Errorf("typed nil error = %v", err)
+	}
+}
+`
+	for _, tc := range []struct {
+		name, extra, test string
+		options           []Option
+	}{
+		{"sqlint", "", "", []Option{WithSQLInt()}},
+		{"sqlnullint", "\n// ENUM(zero, one)\ntype Count int\n", `
+func TestUnsupportedInput(t *testing.T) {
+	if NewNullState(true).Valid || NewNullCount(true).Valid {
+		t.Fatal("unsupported input marked valid")
+	}
+}
+`, []Option{WithSQLNullInt(), WithNoParse(), WithMarshal()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.options...)
+			f, err := parser.ParseFile(g.fileSet, "scan.go", input+tc.extra, parser.ParseComments)
+			require.NoError(t, err)
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			dir := t.TempDir()
+			for name, contents := range map[string]string{
+				"go.mod":       "module scan\n\ngo 1.26.0\n",
+				"scan.go":      input + tc.extra,
+				"scan_enum.go": string(output),
+				"scan_test.go": checks + tc.test,
+			} {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600))
+			}
+			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
+			cmd.Dir = dir
+			cmd.Env = append(cmd.Environ(), "GOWORK=off")
+			result, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", result)
+		})
+	}
+}
+
 // Exercise the generated Scanner, including conversions that wrap to a named value,
 // float-based enums, closure-name collisions, and typed-nil inputs on named types.
 func TestSQLIntegerOverflow(t *testing.T) {

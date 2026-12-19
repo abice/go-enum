@@ -13,6 +13,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -92,7 +93,7 @@ var sqlIntGreekGodValue = map[GreekGod]int64{
 func lookupSqlIntGreekGod(val int64) (GreekGod, error) {
 	x, ok := sqlIntGreekGodMap[val]
 	if !ok {
-		return x, fmt.Errorf("%v is not %w", val, ErrInvalidGreekGod)
+		return x, fmt.Errorf("%v is %w", val, ErrInvalidGreekGod)
 	}
 	return x, nil
 }
@@ -111,13 +112,15 @@ func (x *GreekGod) Scan(value interface{}) (err error) {
 		*x, err = lookupSqlIntGreekGod(v)
 	case string:
 		*x, err = ParseGreekGod(v)
-	case []byte:
-		if val, verr := strconv.ParseInt(string(v), 10, 64); verr == nil {
-			*x, err = lookupSqlIntGreekGod(val)
-		} else {
-			// try parsing the value as a string
-			*x, err = ParseGreekGod(string(v))
+		if err != nil {
+			if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
+				*x, err = lookupSqlIntGreekGod(val)
+			} else if errors.Is(parseErr, strconv.ErrRange) {
+				return parseErr
+			}
 		}
+	case []byte:
+		return x.Scan(string(v))
 	case GreekGod:
 		*x = v
 	case int:
@@ -128,8 +131,11 @@ func (x *GreekGod) Scan(value interface{}) (err error) {
 		}
 		*x = *v
 	case uint:
-		*x, err = lookupSqlIntGreekGod(int64(v))
+		return x.Scan(uint64(v))
 	case uint64:
+		if v > math.MaxInt64 {
+			return strconv.ErrRange
+		}
 		*x, err = lookupSqlIntGreekGod(int64(v))
 	case *int:
 		if v == nil {
@@ -142,27 +148,30 @@ func (x *GreekGod) Scan(value interface{}) (err error) {
 		}
 		*x, err = lookupSqlIntGreekGod(int64(*v))
 	case float64: // json marshals everything as a float64 if it's a number
+		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
+			return strconv.ErrRange
+		}
 		*x, err = lookupSqlIntGreekGod(int64(v))
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errGreekGodNilPtr
 		}
-		*x, err = lookupSqlIntGreekGod(int64(*v))
+		return x.Scan(*v)
 	case *uint:
 		if v == nil {
 			return errGreekGodNilPtr
 		}
-		*x, err = lookupSqlIntGreekGod(int64(*v))
+		return x.Scan(*v)
 	case *uint64:
 		if v == nil {
 			return errGreekGodNilPtr
 		}
-		*x, err = lookupSqlIntGreekGod(int64(*v))
+		return x.Scan(*v)
 	case *string:
 		if v == nil {
 			return errGreekGodNilPtr
 		}
-		*x, err = ParseGreekGod(*v)
+		return x.Scan(*v)
 	default:
 		return errors.New("invalid type for GreekGod")
 	}
@@ -176,7 +185,7 @@ func (x GreekGod) Value() (driver.Value, error) {
 	if !ok {
 		return nil, ErrInvalidGreekGod
 	}
-	return int64(val), nil
+	return val, nil
 }
 
 type NullGreekGod struct {
@@ -288,7 +297,7 @@ var sqlIntGreekGodCustomValue = map[GreekGodCustom]int64{
 func lookupSqlIntGreekGodCustom(val int64) (GreekGodCustom, error) {
 	x, ok := sqlIntGreekGodCustomMap[val]
 	if !ok {
-		return x, fmt.Errorf("%v is not %w", val, ErrInvalidGreekGodCustom)
+		return x, fmt.Errorf("%v is %w", val, ErrInvalidGreekGodCustom)
 	}
 	return x, nil
 }
@@ -307,13 +316,15 @@ func (x *GreekGodCustom) Scan(value interface{}) (err error) {
 		*x, err = lookupSqlIntGreekGodCustom(v)
 	case string:
 		*x, err = ParseGreekGodCustom(v)
-	case []byte:
-		if val, verr := strconv.ParseInt(string(v), 10, 64); verr == nil {
-			*x, err = lookupSqlIntGreekGodCustom(val)
-		} else {
-			// try parsing the value as a string
-			*x, err = ParseGreekGodCustom(string(v))
+		if err != nil {
+			if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
+				*x, err = lookupSqlIntGreekGodCustom(val)
+			} else if errors.Is(parseErr, strconv.ErrRange) {
+				return parseErr
+			}
 		}
+	case []byte:
+		return x.Scan(string(v))
 	case GreekGodCustom:
 		*x = v
 	case int:
@@ -324,8 +335,11 @@ func (x *GreekGodCustom) Scan(value interface{}) (err error) {
 		}
 		*x = *v
 	case uint:
-		*x, err = lookupSqlIntGreekGodCustom(int64(v))
+		return x.Scan(uint64(v))
 	case uint64:
+		if v > math.MaxInt64 {
+			return strconv.ErrRange
+		}
 		*x, err = lookupSqlIntGreekGodCustom(int64(v))
 	case *int:
 		if v == nil {
@@ -338,27 +352,30 @@ func (x *GreekGodCustom) Scan(value interface{}) (err error) {
 		}
 		*x, err = lookupSqlIntGreekGodCustom(int64(*v))
 	case float64: // json marshals everything as a float64 if it's a number
+		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
+			return strconv.ErrRange
+		}
 		*x, err = lookupSqlIntGreekGodCustom(int64(v))
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errGreekGodCustomNilPtr
 		}
-		*x, err = lookupSqlIntGreekGodCustom(int64(*v))
+		return x.Scan(*v)
 	case *uint:
 		if v == nil {
 			return errGreekGodCustomNilPtr
 		}
-		*x, err = lookupSqlIntGreekGodCustom(int64(*v))
+		return x.Scan(*v)
 	case *uint64:
 		if v == nil {
 			return errGreekGodCustomNilPtr
 		}
-		*x, err = lookupSqlIntGreekGodCustom(int64(*v))
+		return x.Scan(*v)
 	case *string:
 		if v == nil {
 			return errGreekGodCustomNilPtr
 		}
-		*x, err = ParseGreekGodCustom(*v)
+		return x.Scan(*v)
 	default:
 		return errors.New("invalid type for GreekGodCustom")
 	}
@@ -372,7 +389,7 @@ func (x GreekGodCustom) Value() (driver.Value, error) {
 	if !ok {
 		return nil, ErrInvalidGreekGodCustom
 	}
-	return int64(val), nil
+	return val, nil
 }
 
 type NullGreekGodCustom struct {

@@ -196,6 +196,8 @@ func (x *ProjectStatus) Scan(value interface{}) (err error) {
 			return errProjectStatusNilPtr
 		}
 		return scanStringProjectStatus(*v)
+	default:
+		return errors.New("invalid type for ProjectStatus")
 	}
 
 	return
