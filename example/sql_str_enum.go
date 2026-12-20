@@ -157,6 +157,8 @@ func (x *JobState) Scan(value interface{}) (err error) {
 			return errJobStateNilPtr
 		}
 		*x, err = ParseJobState(*v)
+	default:
+		return errors.New("invalid type for JobState")
 	}
 
 	return
