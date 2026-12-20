@@ -190,6 +190,11 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		// Parse the enum doc statement
 		enum, pErr := g.parseEnum(ts)
 		if pErr != nil {
+			// Duplicate values cannot be skipped like the other parse errors:
+			// the enum would silently go missing from the output.
+			if errors.Is(pErr, errDuplicateEnumValue) {
+				return nil, pErr
+			}
 			continue
 		}
 
@@ -391,7 +396,65 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 
 	// fmt.Printf("###\nENUM: %+v\n###\n", enum)
 
+	if err := g.validateUniqueValues(enum); err != nil {
+		return nil, err
+	}
+
 	return enum, nil
+}
+
+// errDuplicateEnumValue marks the parseEnum errors raised when two or more
+// non-skipped enumerators share the same value. Generate treats it as fatal
+// instead of skipping the enum.
+var errDuplicateEnumValue = errors.New("duplicate enum value")
+
+// validateUniqueValues rejects enums in which two or more non-skipped
+// enumerators share the same value. The generated lookup maps are keyed by
+// that value, so duplicates would produce map literals with duplicate
+// constant keys, which the Go compiler rejects.
+func (g *Generator) validateUniqueValues(enum *Enum) error {
+	if enum.Type == "string" {
+		// _<Enum>Value is keyed by the string value of every enumerator.
+		err := checkDuplicateEnumValues(enum, "value", func(ev EnumValue) any { return ev.ValueStr })
+		if err != nil {
+			return err
+		}
+		if g.SQLInt || g.SQLNullInt {
+			// sqlInt<Enum>Map is keyed by the integer mapping of every enumerator.
+			return checkDuplicateEnumValues(enum, "SQL integer value", func(ev EnumValue) any { return ev.ValueInt })
+		}
+		return nil
+	}
+
+	// _<Enum>Map is keyed by the numeric value of every enumerator.
+	return checkDuplicateEnumValues(enum, "value", func(ev EnumValue) any { return ev.ValueInt })
+}
+
+// checkDuplicateEnumValues returns an errDuplicateEnumValue error for the
+// first pair of non-skipped enumerators whose key is identical.
+func checkDuplicateEnumValues(enum *Enum, kind string, key func(EnumValue) any) error {
+	seen := make(map[any]string, len(enum.Values))
+	for _, ev := range enum.Values {
+		if ev.Name == skipHolder {
+			// Skipped enumerators are left out of every generated lookup map.
+			continue
+		}
+
+		k := key(ev)
+		if prev, ok := seen[k]; ok {
+			return fmt.Errorf("%w: enum %s: enumerators %s and %s share %s %s",
+				errDuplicateEnumValue, enum.Name, prev, ev.PrefixedName, kind, formatEnumValue(k))
+		}
+		seen[k] = ev.PrefixedName
+	}
+	return nil
+}
+
+func formatEnumValue(v any) string {
+	if s, ok := v.(string); ok {
+		return strconv.Quote(s)
+	}
+	return fmt.Sprint(v)
 }
 
 func identifyQuoted(s string) string {

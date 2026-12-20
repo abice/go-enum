@@ -801,6 +801,28 @@ type Color int
 	assert.Contains(t, string(content), "ParseColor")
 }
 
+func TestDuplicateEnumValuesRejected(t *testing.T) {
+	unsetEnvForTest(t, "GOFILE")
+	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
+
+	testFile := filepath.Join(tmpDir, "test_enum.go")
+	require.NoError(t, os.WriteFile(testFile, []byte(`package main
+// Color is an enumeration of colors
+// ENUM(Red=1, Blue=1)
+type Color int
+`), 0o644))
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
+
+	err := app.Run([]string{"go-enum", "--file", "test_enum.go"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "duplicate enum value")
+	assert.Contains(t, err.Error(), "enumerators ColorRed and ColorBlue share value 1")
+	assert.NoFileExists(t, filepath.Join(tmpDir, "test_enum_enum.go"))
+}
+
 func TestErrorHandlingInMainLogic(t *testing.T) {
 	tests := []struct {
 		name      string

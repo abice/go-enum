@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -485,6 +486,185 @@ func TestIntInvalidParsing(t *testing.T) {
 	if false { // Debugging statement
 		fmt.Println(string(output))
 	}
+}
+
+// typeCheckGenerated type-checks the input together with the generated output.
+// This is what reports the duplicate constant keys in the generated map literals.
+func typeCheckGenerated(t *testing.T, input string, output []byte) error {
+	t.Helper()
+
+	fset := token.NewFileSet()
+	src, err := parser.ParseFile(fset, "input.go", input, 0)
+	require.NoError(t, err)
+	gen, err := parser.ParseFile(fset, "generated.go", output, 0)
+	require.NoError(t, err)
+
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	_, err = conf.Check("test", fset, []*ast.File{src, gen}, nil)
+	return err
+}
+
+// TestDuplicateEnumValues verifies that enums whose non-skipped enumerators
+// share a value are rejected. Their lookup maps would otherwise be emitted
+// with duplicate constant keys, which do not compile.
+func TestDuplicateEnumValues(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		options []Option
+		err     string
+	}{
+		{
+			name:  "numeric explicit duplicates",
+			input: `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			err:   `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+		},
+		{
+			name:  "numeric implicit collides with explicit",
+			input: `package test` + "\n// ENUM(A=1, B, C=2)\ntype Animal int\n",
+			err:   `enum Animal: enumerators AnimalB and AnimalC share value 2`,
+		},
+		{
+			name:  "numeric same value spelled differently",
+			input: `package test` + "\n// ENUM(A=1, B=0x1)\ntype Animal int\n",
+			err:   `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+		},
+		{
+			name:  "numeric negative duplicates",
+			input: `package test` + "\n// ENUM(A=-1, B=-1)\ntype Animal int\n",
+			err:   `enum Animal: enumerators AnimalA and AnimalB share value -1`,
+		},
+		{
+			name:  "unsigned duplicates",
+			input: `package test` + "\n// ENUM(A=5, B=5)\ntype Animal uint8\n",
+			err:   `enum Animal: enumerators AnimalA and AnimalB share value 5`,
+		},
+		{
+			name:    "numeric duplicates without iota",
+			input:   `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			options: []Option{WithNoIota()},
+			err:     `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+		},
+		{
+			name:  "string duplicates",
+			input: `package test` + "\n// ENUM(A=\"active\", B=\"active\")\ntype Status string\n",
+			err:   `enum Status: enumerators StatusA and StatusB share value "active"`,
+		},
+		{
+			name:  "string quoted and unquoted duplicates",
+			input: `package test` + "\n// ENUM(A=\"active\", B=active)\ntype Status string\n",
+			err:   `enum Status: enumerators StatusA and StatusB share value "active"`,
+		},
+		{
+			name:  "string single and double quoted duplicates",
+			input: `package test` + "\n// ENUM(A='active', B=\"active\")\ntype Status string\n",
+			err:   `enum Status: enumerators StatusA and StatusB share value "active"`,
+		},
+		{
+			name:  "string empty duplicates",
+			input: `package test` + "\n// ENUM(A=\"\", B=\"\")\ntype Status string\n",
+			err:   `enum Status: enumerators StatusA and StatusB share value ""`,
+		},
+		{
+			name:    "string sqlint implicit collides with explicit",
+			input:   `package test` + "\n// ENUM(A=1, B, C=2)\ntype Status string\n",
+			options: []Option{WithSQLInt()},
+			err:     `enum Status: enumerators StatusB and StatusC share SQL integer value 2`,
+		},
+		{
+			name:    "string sqlnullint explicit duplicates",
+			input:   `package test` + "\n// ENUM(A=3, B=3)\ntype Status string\n",
+			options: []Option{WithSQLNullInt()},
+			err:     `enum Status: enumerators StatusA and StatusB share SQL integer value 3`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestDuplicateEnumValues", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumValue)
+			require.ErrorContains(t, err, tt.err)
+			assert.Nil(t, output, "no source should be generated for an enum with duplicate values")
+		})
+	}
+}
+
+// TestUniqueEnumValues verifies that the duplicate check does not reject enums
+// whose generated lookup maps have unique keys.
+func TestUniqueEnumValues(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		options []Option
+	}{
+		{
+			name:  "numeric explicit values",
+			input: `package test` + "\n// ENUM(A=1, B=2)\ntype Animal int\n",
+		},
+		{
+			name:  "numeric implicit values",
+			input: `package test` + "\n// ENUM(A=1, B, C=3)\ntype Animal int\n",
+		},
+		{
+			name:  "numeric duplicate with skipped enumerator",
+			input: `package test` + "\n// ENUM(A=1, _=1, B)\ntype Animal int\n",
+		},
+		{
+			name:  "numeric duplicate of skipped enumerator",
+			input: `package test` + "\n// ENUM(_, A=0)\ntype Animal int\n",
+		},
+		{
+			name:  "string values",
+			input: `package test` + "\n// ENUM(A=\"active\", B=\"inactive\")\ntype Status string\n",
+		},
+		{
+			name:    "string sqlint unique integers",
+			input:   `package test` + "\n// ENUM(A=1, B, C=3)\ntype Status string\n",
+			options: []Option{WithSQLInt(), WithSQLNullInt()},
+		},
+		{
+			name:  "string duplicate integers without sqlint",
+			input: `package test` + "\n// ENUM(A=1, B, C=2)\ntype Status string\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestUniqueEnumValues", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotEmpty(t, output)
+			require.NoError(t, typeCheckGenerated(t, tt.input, output))
+		})
+	}
+}
+
+// TestDuplicateEnumValuesFailsGeneration verifies that a duplicate value in one
+// enum fails the whole file rather than silently dropping that enum.
+func TestDuplicateEnumValuesFailsGeneration(t *testing.T) {
+	input := `package test
+
+// ENUM(A, B)
+type Color int
+
+// ENUM(A="active", B="active")
+type Status string
+`
+	g := NewGenerator()
+	f, err := parser.ParseFile(g.fileSet, "TestDuplicateEnumValuesFailsGeneration", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.ErrorIs(t, err, errDuplicateEnumValue)
+	require.ErrorContains(t, err, `enum Status: enumerators StatusA and StatusB share value "active"`)
+	assert.Nil(t, output)
 }
 
 // TestAliasing
