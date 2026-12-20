@@ -264,9 +264,8 @@ type NullProjectStatusStr struct {
 	NullProjectStatus
 }
 
-func NewNullProjectStatusStr(val interface{}) (x NullProjectStatusStr) {
-	x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
-	return
+func NewNullProjectStatusStr(val any) NullProjectStatusStr {
+	return NullProjectStatusStr{NullProjectStatus: NewNullProjectStatus(val)}
 }
 
 // Value implements the driver Valuer interface.
