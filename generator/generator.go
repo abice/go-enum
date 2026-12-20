@@ -407,13 +407,23 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 			// largest value of its type, so this enumerator has no value of
 			// its own to take. Wrapping around would silently give it the
 			// smallest value.
-			if !hasValue && overflowed && g.usesIntegerValues(enum.Type) {
+			exhausted := overflowed && !hasValue && g.usesIntegerValues(enum.Type)
+
+			// A skipped enumerator of a string enum emits only a string
+			// constant and is left out of the SQL integer maps, so it needs
+			// no integer value of its own. It consumes none either, which
+			// leaves the sequence exhausted until an explicit integer resets
+			// it.
+			skippedString := enum.Type == "string" && name == skipHolder
+			if exhausted && !skippedString {
 				return nil, enumValueOverflowError(enum, prefixedName, unsigned)
 			}
 
 			ev := EnumValue{Name: name, RawName: rawName, PrefixedName: prefixedName, ValueStr: valueStr, ValueInt: data, Comment: comment}
 			enum.Values = append(enum.Values, ev)
-			data, overflowed = increment(data)
+			if !exhausted {
+				data, overflowed = increment(data)
+			}
 		}
 	}
 

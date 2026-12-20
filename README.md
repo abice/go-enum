@@ -127,7 +127,7 @@ If you find that the options given are not adequate for your use case, there is 
 
 Enums whose enumerators share a value are rejected, because the generated lookup maps cannot hold duplicate keys. If your template redefines the built-in `enum` or `enum_string` template, that check is skipped for the enum types your template renders, since your template decides which lookups are generated.
 
-An enumerator without an explicit value is rejected as well when no larger value can follow the previous one, instead of wrapping around to the smallest value.
+An enumerator without an explicit value is rejected as well when no larger value can follow the previous one, instead of wrapping around to the smallest value. A skipped enumerator (`_`) of a string enum is exempt, because it is left out of the SQL integer maps and needs no integer value; the values stay exhausted until an explicit integer resets them.
 
 ## Now with string typed enums
 

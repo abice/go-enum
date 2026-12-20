@@ -525,6 +525,46 @@ func generatedConstants(t *testing.T, input string, output []byte) map[string]co
 	return constants
 }
 
+// generatedSQLIntValues type-checks the input together with the generated
+// output and returns the entries of sqlInt<Enum>Value, the map from every
+// non-skipped enumerator to its SQL integer value, by enumerator name.
+func generatedSQLIntValues(t *testing.T, input string, output []byte, enum string) map[string]int64 {
+	t.Helper()
+
+	info := &types.Info{Types: make(map[ast.Expr]types.TypeAndValue)}
+	gen, err := checkGenerated(input, output, info)
+	require.NoError(t, err)
+
+	values := make(map[string]int64)
+	for _, decl := range gen.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "sqlInt"+enum+"Value" {
+				continue
+			}
+			require.Len(t, vs.Values, 1)
+			lit, ok := vs.Values[0].(*ast.CompositeLit)
+			require.True(t, ok, "sqlInt%sValue is not a map literal", enum)
+			for _, elt := range lit.Elts {
+				entry, ok := elt.(*ast.KeyValueExpr)
+				require.True(t, ok, "sqlInt%sValue has an entry without a key", enum)
+				name, ok := entry.Key.(*ast.Ident)
+				require.True(t, ok, "sqlInt%sValue is not keyed by enumerator", enum)
+				tv, ok := info.Types[entry.Value]
+				require.True(t, ok && tv.Value != nil, "SQL integer value of %s is not a constant", name.Name)
+				v, exact := constant.Int64Val(tv.Value)
+				require.True(t, exact, "SQL integer value of %s does not fit in an int64", name.Name)
+				values[name.Name] = v
+			}
+		}
+	}
+	return values
+}
+
 // checkGenerated type-checks the input together with the generated output and
 // returns the parsed generated file.
 func checkGenerated(input string, output []byte, info *types.Info) (*ast.File, error) {
@@ -928,6 +968,13 @@ func TestImplicitEnumValueOverflow(t *testing.T) {
 			err:   `enum Level: enumerator _ has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
 		},
 		{
+			// The skipped enumerator of a numeric enum emits a constant of
+			// the enum type, which would take the wrapped value.
+			name:  "implicit skip before an explicit value",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, _, B=5)\ntype Level int64\n",
+			err:   `enum Level: enumerator _ has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
 			name:    "string enum with sqlint",
 			input:   `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Status string\n",
 			options: []Option{WithSQLInt()},
@@ -937,6 +984,25 @@ func TestImplicitEnumValueOverflow(t *testing.T) {
 			name:    "string enum with sqlnullint and an explicit string value",
 			input:   `package test` + "\n// ENUM(A=9223372036854775807, B=\"b\")\ntype Status string\n",
 			options: []Option{WithSQLNullInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			// The skipped enumerator leaves the SQL integer values exhausted.
+			name:    "string enum with sqlint implicit value after a skipped enumerator",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, _, B)\ntype Status string\n",
+			options: []Option{WithSQLInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "string enum with sqlnullint implicit value after several skipped enumerators",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, _, _, B)\ntype Status string\n",
+			options: []Option{WithSQLNullInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "string enum with sqlint explicit string value after a skipped enumerator with an explicit string value",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, _=\"x\", B=\"b\")\ntype Status string\n",
+			options: []Option{WithSQLInt()},
 			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
 		},
 	}
@@ -1023,6 +1089,87 @@ func TestImplicitEnumValueAtLimit(t *testing.T) {
 			if tt.constant != "" {
 				assertEnumConstant(t, generatedConstants(t, tt.input, output), tt.constant, tt.want)
 			}
+		})
+	}
+}
+
+// TestSkippedStringEnumValueAtLimit verifies that a skipped enumerator of a
+// string enum is accepted when the SQL integer values ran out. It emits only
+// a string constant and is left out of the SQL integer maps, so it needs no
+// integer value of its own. It consumes none either: the SQL integer values
+// stay exhausted until an explicit integer resets them.
+func TestSkippedStringEnumValueAtLimit(t *testing.T) {
+	tests := []struct {
+		name    string
+		decl    string
+		options []Option
+		ints    map[string]int64 // entries of sqlIntStatusValue
+	}{
+		{
+			name:    "skipped enumerator before an explicit integer",
+			decl:    `ENUM(A=9223372036854775807, _, B=5)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 5},
+		},
+		{
+			name:    "skipped enumerator before an explicit integer with sqlnullint",
+			decl:    `ENUM(A=9223372036854775807, _, B=5)`,
+			options: []Option{WithSQLNullInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 5},
+		},
+		{
+			name:    "trailing skipped enumerator",
+			decl:    `ENUM(A=9223372036854775807, _)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64},
+		},
+		{
+			name:    "several skipped enumerators",
+			decl:    `ENUM(A=9223372036854775807, _, _, B=5)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 5},
+		},
+		{
+			name:    "skipped enumerator with an explicit string value",
+			decl:    `ENUM(A=9223372036854775807, _="x", B=5)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 5},
+		},
+		{
+			name:    "skipped enumerator with an explicit integer resets the sequence",
+			decl:    `ENUM(A=9223372036854775807, _=5, B)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 6},
+		},
+		{
+			name:    "skipped enumerator takes the largest value",
+			decl:    `ENUM(A=9223372036854775806, _, B=5)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64 - 1, "StatusB": 5},
+		},
+		{
+			// A skipped enumerator keeps consuming values while there are
+			// some left.
+			name:    "skipped enumerator before an implicit integer",
+			decl:    `ENUM(A=1, _, B)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": 1, "StatusB": 3},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := "package test\n// " + tt.decl + "\ntype Status string\n"
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestSkippedStringEnumValueAtLimit", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotEmpty(t, output)
+			require.NoError(t, typeCheckGenerated(t, input, output))
+
+			assert.Equal(t, tt.ints, generatedSQLIntValues(t, input, output, "Status"))
 		})
 	}
 }
