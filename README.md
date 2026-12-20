@@ -150,6 +150,11 @@ like always, and specify the `--sqlint` flag.  Those values will be then used to
 This might be helpful for things like swagger docs where you want the same type being used on the api layer, as you do in the
 sql layer, and not have swagger assume that your enumerations are integers, but are in fact strings!
 
+For a string enum, `--sqlint` or `--sqlnullint` selects integer storage even when
+combined with `--sql` or `--sqlnullstr`. The `--sqlnullstr` wrapper still writes
+text (use `Null<Enum>Str` when both nullable flags are set). `--sqlint` alone
+does not add SQL methods to numeric enums.
+
 For string enums stored as integers, `Scan` tries the enum name first for strings and byte slices, then a decimal integer.
 It rejects non-finite values and numbers outside the `int64` range. It also rejects fractional floats so that
 truncation cannot silently select a different name. For example, after regenerating a string enum with `--sqlint`,

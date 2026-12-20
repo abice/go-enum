@@ -152,7 +152,7 @@ func (n *{{.typeName}}) UnmarshalJSON(b []byte) error {
 {{- end}}
 
 {{- define "_go_enum_nullStr"}}
-{{ if and .sqlnullint .sqlnullstr }}
+{{ if .sqlNullStrEnabled }}
 type Null{{.enum.Name}}Str struct {
 	Null{{.enum.Name}}
 }

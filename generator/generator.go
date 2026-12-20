@@ -121,10 +121,6 @@ func (g *Generator) processUserTemplates() {
 	}
 }
 
-func (g *Generator) anySQLEnabled() bool {
-	return g.SQL || g.SQLNullStr || g.SQLInt || g.SQLNullInt
-}
-
 // ParseAliases is used to add aliases to replace during name sanitization.
 func ParseAliases(aliases []string) (map[string]string, error) {
 	aliasMap := map[string]string{}
@@ -195,17 +191,23 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 
 		created++
 
-		// Determine parse method generation logic
-		parseNeeded := g.MustParse || g.Marshal || g.anySQLEnabled() || g.Flag
+		// SQLInt selects a mapping for string enums only. A nullable
+		// integer wrapper also needs the enum to scan integer IDs.
+		isString := enum.Type == "string"
+		sqlNullEnabled := g.SQLNullInt || g.SQLNullStr
+		sqlEnabled := g.SQL || sqlNullEnabled || (isString && g.SQLInt)
+		sqlScanInt := g.SQLNullInt || (isString && g.SQLInt)
+		// Preserve numeric enums' text Value when explicitly requested.
+		// String enums need the integer mapping for Null<Enum>.Value.
+		sqlValueAsInt := sqlScanInt && (isString || (!g.SQL && !g.SQLNullStr))
+
+		parseNeeded := g.MustParse || g.Marshal || sqlEnabled || g.Flag
 		generateParse := !g.NoParse || parseNeeded
 		parseIsPublic := !g.NoParse
 		parseName := "Parse"
 		if !parseIsPublic && generateParse {
 			parseName = "parse"
 		}
-
-		// Determine if error variable is needed
-		generateError := generateParse || (enum.Type == "string" && g.SQLInt)
 
 		data := map[string]any{
 			"enum":          enum,
@@ -221,7 +223,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"names":         g.Names,
 			"ptr":           g.Ptr,
 			"values":        g.Values,
-			"anySQLEnabled": g.anySQLEnabled(),
+			"anySQLEnabled": sqlEnabled,
 			"sqlnullint":    g.SQLNullInt,
 			"sqlnullstr":    g.SQLNullStr,
 			"mustparse":     g.MustParse,
@@ -229,14 +231,20 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"forceupper":    g.ForceUpper,
 			"noparse":       g.NoParse,
 			// Computed values for cleaner templates
-			"generateParse": generateParse,
-			"parseIsPublic": parseIsPublic,
-			"parseName":     parseName,
-			"generateError": generateError,
+			"generateParse":     generateParse,
+			"parseIsPublic":     parseIsPublic,
+			"parseName":         parseName,
+			"generateError":     generateParse,
+			"sqlEnabled":        sqlEnabled,
+			"sqlScanInt":        sqlScanInt,
+			"sqlValueAsInt":     sqlValueAsInt,
+			"sqlNullEnabled":    sqlNullEnabled,
+			"sqlNullValueAsInt": g.SQLNullInt,
+			"sqlNullStrEnabled": g.SQLNullInt && g.SQLNullStr,
 		}
 
 		templateName := "enum"
-		if enum.Type == "string" {
+		if isString {
 			templateName = "enum_string"
 		}
 
