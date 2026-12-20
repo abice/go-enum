@@ -1385,16 +1385,11 @@ type Status string
 			"func (NullStatusStr) Value() (driver.Value, error)",
 			"func (NullStatus) MarshalJSON() ([]byte, error)",
 			"func (*NullStatus) UnmarshalJSON([]byte) error",
-		} {
-			assert.Contains(t, numDecls, expected)
-			assert.Contains(t, strDecls, expected)
-		}
-		for _, redundant := range []string{
 			"func (NullStatusStr) MarshalJSON() ([]byte, error)",
 			"func (*NullStatusStr) UnmarshalJSON([]byte) error",
 		} {
-			assert.NotContains(t, numDecls, redundant)
-			assert.NotContains(t, strDecls, redundant)
+			assert.Contains(t, numDecls, expected)
+			assert.Contains(t, strDecls, expected)
 		}
 		assert.True(t, nullScanSetsSetField(t, numOut, "NullStatus"))
 		assert.True(t, nullScanSetsSetField(t, strOut, "NullStatus"))

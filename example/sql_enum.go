@@ -275,3 +275,24 @@ func (x NullProjectStatusStr) Value() (driver.Value, error) {
 	}
 	return x.ProjectStatus.String(), nil
 }
+
+// MarshalJSON correctly serializes a NullProjectStatus to JSON.
+func (n NullProjectStatusStr) MarshalJSON() ([]byte, error) {
+	const nullStr = "null"
+	if n.Valid {
+		return json.Marshal(n.ProjectStatus)
+	}
+	return []byte(nullStr), nil
+}
+
+// UnmarshalJSON correctly deserializes a NullProjectStatus from JSON.
+func (n *NullProjectStatusStr) UnmarshalJSON(b []byte) error {
+	n.Set = true
+	var x interface{}
+	err := json.Unmarshal(b, &x)
+	if err != nil {
+		return err
+	}
+	err = n.Scan(x)
+	return err
+}

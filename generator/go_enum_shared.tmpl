@@ -122,19 +122,18 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 }
 {{- end}}
 
-{{- define "_go_enum_nullJSON"}}
-{{ if .marshal }}
-// MarshalJSON correctly serializes a Null{{.enum.Name}} to JSON.
-func (n Null{{.enum.Name}}) MarshalJSON() ([]byte, error) {
+{{- define "_go_enum_nullJSONMethods"}}
+// MarshalJSON correctly serializes a Null{{.enumName}} to JSON.
+func (n {{.typeName}}) MarshalJSON() ([]byte, error) {
 	const nullStr = "null"
 	if n.Valid {
-		return json.Marshal(n.{{.enum.Name}})
+		return json.Marshal(n.{{.enumName}})
 	}
 	return []byte(nullStr), nil
 }
 
-// UnmarshalJSON correctly deserializes a Null{{.enum.Name}} from JSON.
-func (n *Null{{.enum.Name}}) UnmarshalJSON(b []byte) error {
+// UnmarshalJSON correctly deserializes a Null{{.enumName}} from JSON.
+func (n *{{.typeName}}) UnmarshalJSON(b []byte) error {
 	n.Set = true
 	var x interface{}
 	err := json.Unmarshal(b, &x)
@@ -144,6 +143,11 @@ func (n *Null{{.enum.Name}}) UnmarshalJSON(b []byte) error {
 	err = n.Scan(x)
 	return err
 }
+{{- end}}
+
+{{- define "_go_enum_nullJSON"}}
+{{ if .marshal }}
+{{ template "_go_enum_nullJSONMethods" (dict "enumName" .enum.Name "typeName" (printf "Null%s" .enum.Name)) }}
 {{ end }}
 {{- end}}
 
@@ -164,5 +168,8 @@ func (x Null{{.enum.Name}}Str) Value() (driver.Value, error) {
 	}
 	return x.{{.enum.Name}}.String(), nil
 }
+{{ if .marshal }}
+{{ template "_go_enum_nullJSONMethods" (dict "enumName" .enum.Name "typeName" (printf "Null%sStr" .enum.Name)) }}
+{{ end }}
 {{ end }}
 {{- end}}
