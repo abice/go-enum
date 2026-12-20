@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"math"
 	"math/big"
 	"net/url"
 	"sort"
@@ -199,9 +200,10 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		// Parse the enum doc statement
 		enum, pErr := g.parseEnum(ts)
 		if pErr != nil {
-			// Duplicate values cannot be skipped like the other parse errors:
-			// the enum would silently go missing from the output.
-			if errors.Is(pErr, errDuplicateEnumValue) {
+			// Duplicate values and overflowing implicit values cannot be
+			// skipped like the other parse errors: the enum would silently go
+			// missing from the output.
+			if errors.Is(pErr, errDuplicateEnumValue) || errors.Is(pErr, errEnumValueOverflow) {
 				return nil, pErr
 			}
 			continue
@@ -317,6 +319,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 	var (
 		data     any
 		unsigned bool
+		// overflowed records that the value following the previous enumerator
+		// ran past the largest value of the type data is stored in.
+		overflowed bool
 	)
 	if strings.HasPrefix(enum.Type, "u") {
 		data = uint64(0)
@@ -340,6 +345,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 			valueStr := value
 
 			isQuoted := false
+			// hasValue is set when the enumerator sets data itself. Otherwise
+			// it takes the value that follows the previous enumerator.
+			hasValue := false
 			if before, after, ok := strings.Cut(value, `=`); ok {
 				// Get the value specified and set the data to that value.
 				dataVal := strings.TrimSpace(after)
@@ -349,6 +357,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 					if enum.Type == "string" {
 						if parsed, err := strconv.ParseInt(dataVal, 0, 64); err == nil {
 							data = parsed
+							hasValue = true
 							valueStr = rawName
 						}
 						if q := identifyQuoted(dataVal); q != "" {
@@ -363,6 +372,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 							return nil, err
 						}
 						data = newData
+						hasValue = true
 					} else {
 						newData, err := strconv.ParseInt(dataVal, 0, 64)
 						if err != nil {
@@ -371,6 +381,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 							return nil, err
 						}
 						data = newData
+						hasValue = true
 					}
 				} else {
 					rawName = strings.TrimSuffix(rawName, `=`)
@@ -392,9 +403,17 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 				}
 			}
 
+			// The value that follows the previous enumerator ran past the
+			// largest value of its type, so this enumerator has no value of
+			// its own to take. Wrapping around would silently give it the
+			// smallest value.
+			if !hasValue && overflowed && g.usesIntegerValues(enum.Type) {
+				return nil, enumValueOverflowError(enum, prefixedName, unsigned)
+			}
+
 			ev := EnumValue{Name: name, RawName: rawName, PrefixedName: prefixedName, ValueStr: valueStr, ValueInt: data, Comment: comment}
 			enum.Values = append(enum.Values, ev)
-			data = increment(data)
+			data, overflowed = increment(data)
 		}
 	}
 
@@ -411,6 +430,34 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 // non-skipped enumerators share the same value. Generate treats it as fatal
 // instead of skipping the enum.
 var errDuplicateEnumValue = errors.New("duplicate enum value")
+
+// errEnumValueOverflow marks the parseEnum errors raised when an enumerator
+// without an explicit value would take a value that ran past the largest value
+// of the type the enum values are stored in. Generate treats it as fatal
+// instead of skipping the enum.
+var errEnumValueOverflow = errors.New("enum value overflow")
+
+// usesIntegerValues reports whether the generated code of an enum of the given
+// type uses the integer value of its enumerators: the constants of a numeric
+// enum, or the SQL integer mapping of a string enum.
+func (g *Generator) usesIntegerValues(enumType string) bool {
+	return enumType != "string" || g.SQLInt || g.SQLNullInt
+}
+
+// enumValueOverflowError returns an errEnumValueOverflow error for the
+// enumerator that has no value left to take.
+func enumValueOverflowError(enum *Enum, name string, unsigned bool) error {
+	largest, storage := "9223372036854775807", "int64"
+	if unsigned {
+		largest, storage = "18446744073709551615", "uint64"
+	}
+	kind := "value"
+	if enum.Type == "string" {
+		kind = "SQL integer value"
+	}
+	return fmt.Errorf("%w: enum %s: enumerator %s has no explicit %s and cannot follow %s, the largest value of %s",
+		errEnumValueOverflow, enum.Name, name, kind, largest, storage)
+}
 
 // enumTemplateName returns the name of the template that renders enums of the
 // given type.
@@ -571,14 +618,16 @@ func trimQuotes(q, s string) string {
 	return strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(s), q), q)
 }
 
-func increment(d any) any {
+// increment returns the value that follows d, and reports whether that value
+// ran past the largest value of the type d is stored in.
+func increment(d any) (any, bool) {
 	switch v := d.(type) {
 	case uint64:
-		return v + 1
+		return v + 1, v == math.MaxUint64
 	case int64:
-		return v + 1
+		return v + 1, v == math.MaxInt64
 	}
-	return d
+	return d, false
 }
 
 func unescapeComment(comment string) string {

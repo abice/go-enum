@@ -829,7 +829,7 @@ func TestBoundaryEnumConstants(t *testing.T) {
 }
 
 // assertEnumConstant asserts that the generated constant has the wanted
-// value: an int64 for an integer enum, a float64 for a float enum.
+// value: an int64 or uint64 for an integer enum, a float64 for a float enum.
 func assertEnumConstant(t *testing.T, constants map[string]constant.Value, name string, want any) {
 	t.Helper()
 
@@ -840,6 +840,11 @@ func assertEnumConstant(t *testing.T, constants map[string]constant.Value, name 
 		require.Equal(t, constant.Int, got.Kind(), "%s = %s is not an integer constant", name, got)
 		v, exact := constant.Int64Val(got)
 		require.True(t, exact, "%s = %s does not fit in an int64", name, got)
+		assert.Equal(t, want, v)
+	case uint64:
+		require.Equal(t, constant.Int, got.Kind(), "%s = %s is not an integer constant", name, got)
+		v, exact := constant.Uint64Val(got)
+		require.True(t, exact, "%s = %s does not fit in a uint64", name, got)
 		assert.Equal(t, want, v)
 	case float64:
 		require.Equal(t, constant.Float, got.Kind(), "%s = %s is not a float constant", name, got)
@@ -871,6 +876,200 @@ func TestOffset(t *testing.T) {
 			assert.Equal(t, tt.want, Offset(tt.index, tt.enumType, EnumValue{ValueInt: tt.value}))
 		})
 	}
+}
+
+// TestImplicitEnumValueOverflow verifies that an enumerator without an
+// explicit value is rejected when the value that follows the previous
+// enumerator ran past the largest value of the type the enum values are
+// stored in. The parser wraps around there, which used to make the generated
+// constants overflow at compile time, and with the exact offset makes them
+// silently take the wrapped value instead.
+func TestImplicitEnumValueOverflow(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		options []Option
+		err     string
+	}{
+		{
+			name:  "signed implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Level int64\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:  "unsigned implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=18446744073709551615, B)\ntype Level uint64\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 18446744073709551615, the largest value of uint64`,
+		},
+		{
+			name:  "unsigned platform sized type",
+			input: `package test` + "\n// ENUM(A=18446744073709551615, B)\ntype Level uint\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 18446744073709551615, the largest value of uint64`,
+		},
+		{
+			name:  "float enum",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Level float64\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "without iota",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Level int64\n",
+			options: []Option{WithNoIota()},
+			err:     `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:  "first of several implicit values",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, B, C)\ntype Level int64\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:  "implicit skip after the largest value",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, _)\ntype Level int64\n",
+			err:   `enum Level: enumerator _ has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "string enum with sqlint",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Status string\n",
+			options: []Option{WithSQLInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "string enum with sqlnullint and an explicit string value",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B=\"b\")\ntype Status string\n",
+			options: []Option{WithSQLNullInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestImplicitEnumValueOverflow", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errEnumValueOverflow)
+			// The wrapped value is unique, so this is not a duplicate.
+			require.NotErrorIs(t, err, errDuplicateEnumValue)
+			require.ErrorContains(t, err, tt.err)
+			assert.Nil(t, output, "no source should be generated for an enum with an overflowing implicit value")
+		})
+	}
+}
+
+// TestImplicitEnumValueAtLimit verifies that the overflow check does not
+// reject enums whose enumerators all have a value.
+func TestImplicitEnumValueAtLimit(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		options  []Option
+		constant string
+		want     any // int64 or uint64, when constant is set
+	}{
+		{
+			name:     "largest signed value is the last enumerator",
+			input:    `package test` + "\n// ENUM(A=0, B=9223372036854775807)\ntype Level int64\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt64),
+		},
+		{
+			name:     "implicit signed value reaches the largest value",
+			input:    `package test` + "\n// ENUM(A=9223372036854775806, B)\ntype Level int64\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt64),
+		},
+		{
+			name:     "implicit unsigned value reaches the largest value",
+			input:    `package test` + "\n// ENUM(A=18446744073709551614, B)\ntype Level uint64\n",
+			constant: "LevelB",
+			want:     uint64(math.MaxUint64),
+		},
+		{
+			name:     "explicit value after the largest value",
+			input:    `package test` + "\n// ENUM(A=9223372036854775807, B=5)\ntype Level int64\n",
+			constant: "LevelB",
+			want:     int64(5),
+		},
+		{
+			name:     "explicit skip after the largest value",
+			input:    `package test` + "\n// ENUM(A=9223372036854775807, _=5, B)\ntype Level int64\n",
+			constant: "LevelB",
+			want:     int64(6),
+		},
+		{
+			name:    "string enum without an SQL integer mapping",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Status string\n",
+			options: []Option{WithSQLDriver()},
+		},
+		{
+			name:    "string enum with an explicit SQL integer after the largest value",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B=5)\ntype Status string\n",
+			options: []Option{WithSQLInt()},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestImplicitEnumValueAtLimit", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotEmpty(t, output)
+			require.NoError(t, typeCheckGenerated(t, tt.input, output))
+
+			if tt.constant != "" {
+				assertEnumConstant(t, generatedConstants(t, tt.input, output), tt.constant, tt.want)
+			}
+		})
+	}
+}
+
+// TestImplicitEnumValueOverflowFailsGeneration verifies that an overflowing
+// implicit value in one enum fails the whole file rather than silently
+// dropping that enum.
+func TestImplicitEnumValueOverflowFailsGeneration(t *testing.T) {
+	input := `package test
+
+// ENUM(A, B)
+type Color int
+
+// ENUM(A=9223372036854775807, B)
+type Level int64
+`
+	g := NewGenerator()
+	f, err := parser.ParseFile(g.fileSet, "TestImplicitEnumValueOverflowFailsGeneration", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.ErrorIs(t, err, errEnumValueOverflow)
+	require.ErrorContains(t, err, `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`)
+	assert.Nil(t, output)
+}
+
+// TestImplicitEnumValueOverflowWithCustomTemplate verifies that the overflow
+// check does not depend on the built-in templates: an enumerator that has no
+// value left to take is rejected whatever template renders the enum.
+func TestImplicitEnumValueOverflowWithCustomTemplate(t *testing.T) {
+	enumPath := filepath.Join(t.TempDir(), "enum.tmpl")
+	require.NoError(t, os.WriteFile(enumPath, []byte(`{{define "enum"}}const (
+{{- range .enum.Values}}
+	{{.PrefixedName}} {{$.enum.Name}} = {{directVal $.enum.Type .}}
+{{- end}}
+)
+{{end}}`), 0o600))
+
+	input := `package test` + "\n// ENUM(A=18446744073709551615, B)\ntype Level uint64\n"
+	g := NewGenerator(WithTemplates(enumPath))
+	f, err := parser.ParseFile(g.fileSet, "TestImplicitEnumValueOverflowWithCustomTemplate", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.ErrorIs(t, err, errEnumValueOverflow)
+	require.ErrorContains(t, err, `enum Level: enumerator LevelB has no explicit value and cannot follow 18446744073709551615, the largest value of uint64`)
+	assert.Nil(t, output)
 }
 
 // TestDuplicateEnumValuesFailsGeneration verifies that a duplicate value in one

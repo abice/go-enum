@@ -823,6 +823,28 @@ type Color int
 	assert.NoFileExists(t, filepath.Join(tmpDir, "test_enum_enum.go"))
 }
 
+func TestImplicitEnumValueOverflowRejected(t *testing.T) {
+	unsetEnvForTest(t, "GOFILE")
+	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
+
+	testFile := filepath.Join(tmpDir, "test_enum.go")
+	require.NoError(t, os.WriteFile(testFile, []byte(`package main
+// Color is an enumeration of colors
+// ENUM(Red=9223372036854775807, Blue)
+type Color int64
+`), 0o644))
+
+	var argv rootT
+	app, _, _ := newTestApp(&argv, nil)
+
+	err := app.Run([]string{"go-enum", "--file", "test_enum.go"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "enum value overflow")
+	assert.Contains(t, err.Error(), "enumerator ColorBlue has no explicit value and cannot follow 9223372036854775807")
+	assert.NoFileExists(t, filepath.Join(tmpDir, "test_enum_enum.go"))
+}
+
 func TestErrorHandlingInMainLogic(t *testing.T) {
 	tests := []struct {
 		name      string
