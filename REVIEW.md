@@ -18,7 +18,7 @@ This document defines review expectations for human reviewers and automated revi
 
 ## Code-Generator Invariants
 
-- **Template parity:** Keep numeric (`generator/enum.tmpl`), string (`generator/enum_string.tmpl`), and any shared template (`generator/shared.tmpl`) behaviorally aligned across shared features (`Null<Enum>.Scan`/`Value`, `Set`/`Valid` fields, overflow/`NaN`/`Inf` checks, `AppendText` value receiver, and error wrapping).
+- **Template parity:** Keep numeric (`generator/enum.tmpl`), string (`generator/enum_string.tmpl`), and any shared template (`generator/go_enum_shared.tmpl`) behaviorally aligned across shared features (`Null<Enum>.Scan`/`Value`, `Set`/`Valid` fields, overflow/`NaN`/`Inf` checks, `AppendText` value receiver, and error wrapping).
 - **Flag interactions:** Verify combinations of `--sql`, `--sqlint`, `--sqlnullstr`, `--sqlnullint`, `--noparse`, `--mustparse`, `--marshal`, `--flag`, `--names`, `--values`, `--no-iota`, `--noprefix`, `--nocase`, `--forcelower`, and `--forceupper` cannot emit duplicate methods, unused variables/helpers/imports, or dead guard branches.
 - **Custom `--template` contract:** Treat the per-enum template `data` map in `generator/generator.go` (`enum`, `name`, `anySQLEnabled`, `generateParse`, `parseIsPublic`, `parseName`, `generateError`, etc.), the `header` template context (`package`, `version`, `revision`, `buildDate`, `builtBy`, `buildTags`, `jsonpkg`), and exported `Enum`/`EnumValue` fields as a public API for custom user templates. Per-enum computed booleans must agree with what is actually generated for that enum type.
 - **Generated identifier hygiene:** Local variable and helper names inside generated methods must not shadow user enum type names.

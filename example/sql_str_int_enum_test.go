@@ -14,6 +14,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestNullGreekGodValue(t *testing.T) {
+	// The custom string "20" must reach the driver as the mapped int64.
+	value, err := NewNullGreekGodCustom(GreekGodCustomAthena).Value()
+	require.NoError(t, err)
+	assert.Equal(t, int64(20), value)
+
+	unknown := NullGreekGod{GreekGod: "unknown", Valid: true}
+	value, err = unknown.Value()
+	assert.ErrorIs(t, err, ErrInvalidGreekGod)
+	assert.Nil(t, value)
+}
+
 func TestExampleSQLStrIntOnly(t *testing.T) {
 	tests := map[string]struct {
 		setupMock func(t testing.TB, mocks *MockSQL)
@@ -245,13 +257,13 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 				require.NoError(t, err, "failed updating project god")
 			},
 		},
-		"nullable string update": {
+		"nullable update": {
 			setupMock: func(t testing.TB, mocks *MockSQL) {
 				gomock.InOrder(
 					// Update value
 					mocks.Conn.EXPECT().Prepare("Update job SET god = ? WHERE id = ?").Return(mocks.Stmt, nil),
 					mocks.Stmt.EXPECT().NumInput().Return(2),
-					mocks.Stmt.EXPECT().Exec(MatchesValues(GreekGodAres.String(), hardcodedProjectID)).Return(mocks.Result, nil),
+					mocks.Stmt.EXPECT().Exec(MatchesValues(int64(21), hardcodedProjectID)).Return(mocks.Result, nil),
 					mocks.Stmt.EXPECT().Close().Return(nil),
 				)
 			},
@@ -261,7 +273,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 				require.NoError(t, err, "failed updating project god")
 			},
 		},
-		"nullable invalid string update": {
+		"nullable invalid update": {
 			setupMock: func(t testing.TB, mocks *MockSQL) {
 				gomock.InOrder(
 					// Update value

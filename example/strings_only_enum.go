@@ -188,6 +188,7 @@ func NewNullStrState(val interface{}) (x NullStrState) {
 
 // Scan implements the Scanner interface.
 func (x *NullStrState) Scan(value interface{}) (err error) {
+	x.Set = true
 	if value == nil {
 		x.StrState, x.Valid = StrState(""), false
 		return

@@ -7,5 +7,4 @@ import (
 	_ "github.com/golang/mock/mockgen/model"
 	_ "github.com/mattn/goveralls"
 	_ "golang.org/x/tools/cmd/cover"
-	_ "golang.org/x/tools/cmd/goimports"
 )
