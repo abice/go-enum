@@ -7,7 +7,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"math"
 	"math/big"
 	"net/url"
 	"sort"
@@ -320,7 +319,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 		data     any
 		unsigned bool
 		// overflowed records that the value following the previous enumerator
-		// ran past the largest value of the type data is stored in.
+		// ran past the largest value an enumerator of the enum type can hold.
 		overflowed bool
 	)
 	if strings.HasPrefix(enum.Type, "u") {
@@ -329,6 +328,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 	} else {
 		data = int64(0)
 	}
+	// largest is the largest value an enumerator of the enum type can hold,
+	// and largestType the name of the type whose largest value that is.
+	largest, largestType := maxEnumValue(enum.Type, unsigned)
 	for _, value := range values {
 		var comment string
 
@@ -404,9 +406,10 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 			}
 
 			// The value that follows the previous enumerator ran past the
-			// largest value of its type, so this enumerator has no value of
-			// its own to take. Wrapping around would silently give it the
-			// smallest value.
+			// largest value an enumerator of the enum type can hold, so this
+			// enumerator has no value of its own to take. The parser would
+			// either wrap around to the smallest value or emit a constant
+			// that overflows the enum type.
 			exhausted := overflowed && !hasValue && g.usesIntegerValues(enum.Type)
 
 			// A skipped enumerator of a string enum emits only a string
@@ -416,13 +419,13 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 			// it.
 			skippedString := enum.Type == "string" && name == skipHolder
 			if exhausted && !skippedString {
-				return nil, enumValueOverflowError(enum, prefixedName, unsigned)
+				return nil, enumValueOverflowError(enum, prefixedName, largest, largestType)
 			}
 
 			ev := EnumValue{Name: name, RawName: rawName, PrefixedName: prefixedName, ValueStr: valueStr, ValueInt: data, Comment: comment}
 			enum.Values = append(enum.Values, ev)
 			if !exhausted {
-				data, overflowed = increment(data)
+				data, overflowed = increment(data, largest)
 			}
 		}
 	}
@@ -443,8 +446,8 @@ var errDuplicateEnumValue = errors.New("duplicate enum value")
 
 // errEnumValueOverflow marks the parseEnum errors raised when an enumerator
 // without an explicit value would take a value that ran past the largest value
-// of the type the enum values are stored in. Generate treats it as fatal
-// instead of skipping the enum.
+// an enumerator of the enum type can hold. Generate treats it as fatal instead
+// of skipping the enum.
 var errEnumValueOverflow = errors.New("enum value overflow")
 
 // usesIntegerValues reports whether the generated code of an enum of the given
@@ -455,18 +458,16 @@ func (g *Generator) usesIntegerValues(enumType string) bool {
 }
 
 // enumValueOverflowError returns an errEnumValueOverflow error for the
-// enumerator that has no value left to take.
-func enumValueOverflowError(enum *Enum, name string, unsigned bool) error {
-	largest, storage := "9223372036854775807", "int64"
-	if unsigned {
-		largest, storage = "18446744073709551615", "uint64"
-	}
+// enumerator that has no value left to take. largest is the largest value an
+// enumerator of the enum type can hold, and largestType the name of the type
+// whose largest value that is.
+func enumValueOverflowError(enum *Enum, name string, largest uint64, largestType string) error {
 	kind := "value"
 	if enum.Type == "string" {
 		kind = "SQL integer value"
 	}
-	return fmt.Errorf("%w: enum %s: enumerator %s has no explicit %s and cannot follow %s, the largest value of %s",
-		errEnumValueOverflow, enum.Name, name, kind, largest, storage)
+	return fmt.Errorf("%w: enum %s: enumerator %s has no explicit %s and cannot follow %d, the largest value of %s",
+		errEnumValueOverflow, enum.Name, name, kind, largest, largestType)
 }
 
 // enumTemplateName returns the name of the template that renders enums of the
@@ -629,13 +630,16 @@ func trimQuotes(q, s string) string {
 }
 
 // increment returns the value that follows d, and reports whether that value
-// ran past the largest value of the type d is stored in.
-func increment(d any) (any, bool) {
+// ran past largest. It does when d is already at least largest, which spares
+// computing a sum that does not have to be representable.
+func increment(d any, largest uint64) (any, bool) {
 	switch v := d.(type) {
 	case uint64:
-		return v + 1, v == math.MaxUint64
+		return v + 1, v >= largest
 	case int64:
-		return v + 1, v == math.MaxInt64
+		// A negative value is never at least largest, but converting it to
+		// an uint64 would make it look like it is.
+		return v + 1, v >= 0 && uint64(v) >= largest
 	}
 	return d, false
 }

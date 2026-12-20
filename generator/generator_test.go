@@ -920,10 +920,11 @@ func TestOffset(t *testing.T) {
 
 // TestImplicitEnumValueOverflow verifies that an enumerator without an
 // explicit value is rejected when the value that follows the previous
-// enumerator ran past the largest value of the type the enum values are
-// stored in. The parser wraps around there, which used to make the generated
-// constants overflow at compile time, and with the exact offset makes them
-// silently take the wrapped value instead.
+// enumerator ran past the largest value an enumerator of the enum type can
+// hold: the declared width of a predeclared integer type, or the int64 or
+// uint64 the parsed values are stored in for any other type. The parser used
+// to wrap around there or to emit a constant that overflows the enum type,
+// which does not compile.
 func TestImplicitEnumValueOverflow(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -940,6 +941,74 @@ func TestImplicitEnumValueOverflow(t *testing.T) {
 			name:  "unsigned implicit value after the largest value",
 			input: `package test` + "\n// ENUM(A=18446744073709551615, B)\ntype Level uint64\n",
 			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 18446744073709551615, the largest value of uint64`,
+		},
+		{
+			name:  "int8 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=127, B)\ntype Level int8\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:  "uint8 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=255, B)\ntype Level uint8\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 255, the largest value of uint8`,
+		},
+		{
+			name:  "byte implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=255, B)\ntype Level byte\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 255, the largest value of byte`,
+		},
+		{
+			name:  "int16 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=32767, B)\ntype Level int16\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 32767, the largest value of int16`,
+		},
+		{
+			name:  "uint16 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=65535, B)\ntype Level uint16\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 65535, the largest value of uint16`,
+		},
+		{
+			name:  "int32 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=2147483647, B)\ntype Level int32\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 2147483647, the largest value of int32`,
+		},
+		{
+			name:  "rune implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=2147483647, B)\ntype Level rune\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 2147483647, the largest value of rune`,
+		},
+		{
+			name:  "uint32 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=4294967295, B)\ntype Level uint32\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 4294967295, the largest value of uint32`,
+		},
+		{
+			name:  "int8 implicit value after an explicit value past the largest value",
+			input: `package test` + "\n// ENUM(A=200, B)\ntype Level int8\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:  "int8 first of several implicit values",
+			input: `package test` + "\n// ENUM(A=127, B, C)\ntype Level int8\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:  "int8 implicit skip after the largest value",
+			input: `package test` + "\n// ENUM(A=127, _)\ntype Level int8\n",
+			err:   `enum Level: enumerator _ has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			// The skipped enumerator of a numeric enum emits a constant of
+			// the enum type, which would overflow it.
+			name:  "int8 implicit skip before an explicit value",
+			input: `package test` + "\n// ENUM(A=127, _, B=5)\ntype Level int8\n",
+			err:   `enum Level: enumerator _ has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:    "int8 without iota",
+			input:   `package test` + "\n// ENUM(A=127, B)\ntype Level int8\n",
+			options: []Option{WithNoIota()},
+			err:     `enum Level: enumerator LevelB has no explicit value and cannot follow 127, the largest value of int8`,
 		},
 		{
 			name:  "unsigned platform sized type",
@@ -1050,6 +1119,79 @@ func TestImplicitEnumValueAtLimit(t *testing.T) {
 			input:    `package test` + "\n// ENUM(A=18446744073709551614, B)\ntype Level uint64\n",
 			constant: "LevelB",
 			want:     uint64(math.MaxUint64),
+		},
+		{
+			name:     "implicit value reaches the largest int8 value",
+			input:    `package test` + "\n// ENUM(A=126, B)\ntype Level int8\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt8),
+		},
+		{
+			name:     "implicit value reaches the largest uint8 value",
+			input:    `package test` + "\n// ENUM(A=254, B)\ntype Level uint8\n",
+			constant: "LevelB",
+			want:     uint64(math.MaxUint8),
+		},
+		{
+			name:     "implicit value reaches the largest byte value",
+			input:    `package test` + "\n// ENUM(A=254, B)\ntype Level byte\n",
+			constant: "LevelB",
+			want:     int64(math.MaxUint8),
+		},
+		{
+			name:     "implicit value reaches the largest int16 value",
+			input:    `package test` + "\n// ENUM(A=32766, B)\ntype Level int16\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt16),
+		},
+		{
+			name:     "implicit value reaches the largest uint16 value",
+			input:    `package test` + "\n// ENUM(A=65534, B)\ntype Level uint16\n",
+			constant: "LevelB",
+			want:     uint64(math.MaxUint16),
+		},
+		{
+			name:     "implicit value reaches the largest int32 value",
+			input:    `package test` + "\n// ENUM(A=2147483646, B)\ntype Level int32\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt32),
+		},
+		{
+			name:     "implicit value reaches the largest rune value",
+			input:    `package test` + "\n// ENUM(A=2147483646, B)\ntype Level rune\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt32),
+		},
+		{
+			name:     "implicit value reaches the largest uint32 value",
+			input:    `package test` + "\n// ENUM(A=4294967294, B)\ntype Level uint32\n",
+			constant: "LevelB",
+			want:     uint64(math.MaxUint32),
+		},
+		{
+			name:     "largest int8 value is the last enumerator",
+			input:    `package test` + "\n// ENUM(A=0, B=127)\ntype Level int8\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt8),
+		},
+		{
+			name:     "explicit value after the largest int8 value",
+			input:    `package test` + "\n// ENUM(A=127, B=5)\ntype Level int8\n",
+			constant: "LevelB",
+			want:     int64(5),
+		},
+		{
+			name:     "explicit skip after the largest int8 value",
+			input:    `package test` + "\n// ENUM(A=127, _=5, B)\ntype Level int8\n",
+			constant: "LevelB",
+			want:     int64(6),
+		},
+		{
+			name:     "implicit value reaches the largest uint8 value without iota",
+			input:    `package test` + "\n// ENUM(A=254, B)\ntype Level uint8\n",
+			options:  []Option{WithNoIota()},
+			constant: "LevelB",
+			want:     uint64(math.MaxUint8),
 		},
 		{
 			name:     "explicit value after the largest value",

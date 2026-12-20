@@ -2,6 +2,7 @@ package generator
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -186,4 +187,32 @@ var knownIntSpecs = map[string]intTypeSpec{
 
 func intSpec(enumType string) intTypeSpec {
 	return knownIntSpecs[enumType]
+}
+
+// maxEnumValue returns the largest value an enumerator of the given enum type
+// can hold, and the name of the type whose largest value that is.
+//
+// For the predeclared integer types of a fixed width, that is the largest
+// value of the declared type. For any other enum type, it is the largest
+// value of the type the parsed values are stored in, int64 or, when unsigned
+// is set, uint64: the SQL integer values of a string enum, the values of a
+// float or named type, and the values of int, uint and uintptr, whose width
+// depends on the platform the generated code is compiled for.
+func maxEnumValue(enumType string, unsigned bool) (uint64, string) {
+	if spec := intSpec(enumType); spec.Known {
+		// Bits is the width of the type in bits, spelled the way the
+		// generated code passes it to strconv: a literal for the types of a
+		// fixed width, strconv.IntSize for int, uint and uintptr.
+		if bits, err := strconv.Atoi(spec.Bits); err == nil && bits > 0 && bits <= 64 {
+			if spec.Unsigned {
+				return math.MaxUint64 >> (64 - bits), enumType
+			}
+			return uint64(math.MaxInt64) >> (64 - bits), enumType
+		}
+	}
+
+	if unsigned {
+		return math.MaxUint64, "uint64"
+	}
+	return math.MaxInt64, "int64"
 }
