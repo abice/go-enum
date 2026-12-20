@@ -2,6 +2,7 @@ package generator
 
 import (
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -118,13 +119,25 @@ func namifyStringEnum(e Enum) (ret string, err error) {
 	return
 }
 
+// Offset returns what has to be added to iota so that the enumerator at index
+// gets its parsed value: that value minus index.
+//
+// The subtraction is exact. When the result does not fit in the type of the
+// parsed value, the true decimal number is returned instead of one that
+// wrapped around. The Go compiler evaluates constant expressions with
+// arbitrary precision, so `iota + <offset>` still yields the parsed value,
+// and only that result has to fit the enum type.
 func Offset(index int, enumType string, val EnumValue) (strResult string) {
-	if strings.HasPrefix(enumType, "u") {
+	i := big.NewInt(int64(index))
+	switch v := val.ValueInt.(type) {
+	case uint64:
 		// Unsigned
-		return strconv.FormatUint(val.ValueInt.(uint64)-uint64(index), 10)
-	} else {
+		return new(big.Int).Sub(new(big.Int).SetUint64(v), i).String()
+	case int64:
 		// Signed
-		return strconv.FormatInt(val.ValueInt.(int64)-int64(index), 10)
+		return new(big.Int).Sub(new(big.Int).SetInt64(v), i).String()
+	default:
+		panic(fmt.Sprintf("offset: enum value of type %s has unsupported value type %T", enumType, val.ValueInt))
 	}
 }
 

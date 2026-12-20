@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -493,15 +495,52 @@ func TestIntInvalidParsing(t *testing.T) {
 func typeCheckGenerated(t *testing.T, input string, output []byte) error {
 	t.Helper()
 
-	fset := token.NewFileSet()
-	src, err := parser.ParseFile(fset, "input.go", input, 0)
-	require.NoError(t, err)
-	gen, err := parser.ParseFile(fset, "generated.go", output, 0)
+	_, err := checkGenerated(input, output, nil)
+	return err
+}
+
+// generatedConstants type-checks the input together with the generated output
+// and returns the value of every constant the generated code declares, by name.
+func generatedConstants(t *testing.T, input string, output []byte) map[string]constant.Value {
+	t.Helper()
+
+	info := &types.Info{Defs: make(map[*ast.Ident]types.Object)}
+	gen, err := checkGenerated(input, output, info)
 	require.NoError(t, err)
 
+	constants := make(map[string]constant.Value)
+	for _, decl := range gen.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			for _, name := range spec.(*ast.ValueSpec).Names {
+				if c, ok := info.Defs[name].(*types.Const); ok {
+					constants[name.Name] = c.Val()
+				}
+			}
+		}
+	}
+	return constants
+}
+
+// checkGenerated type-checks the input together with the generated output and
+// returns the parsed generated file.
+func checkGenerated(input string, output []byte, info *types.Info) (*ast.File, error) {
+	fset := token.NewFileSet()
+	src, err := parser.ParseFile(fset, "input.go", input, 0)
+	if err != nil {
+		return nil, err
+	}
+	gen, err := parser.ParseFile(fset, "generated.go", output, 0)
+	if err != nil {
+		return nil, err
+	}
+
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	_, err = conf.Check("test", fset, []*ast.File{src, gen}, nil)
-	return err
+	_, err = conf.Check("test", fset, []*ast.File{src, gen}, info)
+	return gen, err
 }
 
 // TestDuplicateEnumValues verifies that enums whose non-skipped enumerators
@@ -548,6 +587,16 @@ func TestDuplicateEnumValues(t *testing.T) {
 			name:  "float64 values round to the same key",
 			input: `package test` + "\n// ENUM(A=9007199254740992, B=9007199254740993)\ntype Level float64\n",
 			err:   `enum Level: enumerators LevelA and LevelB share float64 value 9.007199254740992e+15`,
+		},
+		{
+			name:  "float32 values round to the same key at the int64 boundary",
+			input: `package test` + "\n// ENUM(A=9223372036854775806, B=9223372036854775807)\ntype Level float32\n",
+			err:   `enum Level: enumerators LevelA and LevelB share float32 value 9.223372e+18`,
+		},
+		{
+			name:  "float64 values round to the same key at the int64 boundary",
+			input: `package test` + "\n// ENUM(A=9223372036854775806, B=9223372036854775807)\ntype Level float64\n",
+			err:   `enum Level: enumerators LevelA and LevelB share float64 value 9.223372036854776e+18`,
 		},
 		{
 			name:    "numeric duplicates without iota",
@@ -654,6 +703,18 @@ func TestUniqueEnumValues(t *testing.T) {
 			input: `package test` + "\n// ENUM(A=9007199254740992, B=9007199254740994)\ntype Level float64\n",
 		},
 		{
+			// 2^24+1 is halfway between 2^24 and 2^24+2, and rounds to the
+			// even neighbour 2^24, not to 2^24+2.
+			name:  "float32 values that a tie rounds apart",
+			input: `package test` + "\n// ENUM(A=16777217, B=16777218)\ntype Level float32\n",
+		},
+		{
+			// 2^53+1 is halfway between 2^53 and 2^53+2, and rounds to the
+			// even neighbour 2^53, not to 2^53+2.
+			name:  "float64 values that a tie rounds apart",
+			input: `package test` + "\n// ENUM(A=9007199254740993, B=9007199254740994)\ntype Level float64\n",
+		},
+		{
 			name:  "string values",
 			input: `package test` + "\n// ENUM(A=\"active\", B=\"inactive\")\ntype Status string\n",
 		},
@@ -692,6 +753,122 @@ func TestUniqueEnumValues(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, output)
 			require.NoError(t, typeCheckGenerated(t, tt.input, output))
+		})
+	}
+}
+
+// TestBoundaryEnumConstants verifies that the constants emitted at the
+// boundaries of the range of the parsed values are the parsed values, and
+// that they are accepted as unique. Subtracting the enumerator index used to
+// wrap around there, which silently gave float enums the wrong value and made
+// the constants of integer enums overflow.
+func TestBoundaryEnumConstants(t *testing.T) {
+	tests := []struct {
+		name     string
+		enumType string
+		decl     string
+		want     map[string]any // int64 for an integer enum, float64 for a float enum
+	}{
+		{
+			name:     "signed integer at the int64 boundaries",
+			enumType: "int64",
+			decl:     `ENUM(A=0, B=-9223372036854775808, C=9223372036854775807)`,
+			want: map[string]any{
+				"LevelA": int64(0),
+				"LevelB": int64(math.MinInt64),
+				"LevelC": int64(math.MaxInt64),
+			},
+		},
+		{
+			name:     "float32 at the int64 boundaries",
+			enumType: "float32",
+			decl:     `ENUM(A=0, B=-9223372036854775808, C=9223372036854775807)`,
+			want: map[string]any{
+				"LevelA": float64(0),
+				"LevelB": -0x1p63,
+				"LevelC": 0x1p63, // 2^63-1 rounds up to 2^63
+			},
+		},
+		{
+			name:     "float64 at the int64 boundaries",
+			enumType: "float64",
+			decl:     `ENUM(A=0, B=-9223372036854775808, C=9223372036854775807)`,
+			want: map[string]any{
+				"LevelA": float64(0),
+				"LevelB": -0x1p63,
+				"LevelC": 0x1p63, // 2^63-1 rounds up to 2^63
+			},
+		},
+		{
+			name:     "unsigned value below its index",
+			enumType: "uint8",
+			decl:     `ENUM(A, _=0, B=1)`,
+			want: map[string]any{
+				"LevelA": int64(0),
+				"LevelB": int64(1),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := "package test\n// " + tt.decl + "\ntype Level " + tt.enumType + "\n"
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "TestBoundaryEnumConstants", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+
+			constants := generatedConstants(t, input, output)
+			for name, want := range tt.want {
+				assertEnumConstant(t, constants, name, want)
+			}
+		})
+	}
+}
+
+// assertEnumConstant asserts that the generated constant has the wanted
+// value: an int64 for an integer enum, a float64 for a float enum.
+func assertEnumConstant(t *testing.T, constants map[string]constant.Value, name string, want any) {
+	t.Helper()
+
+	got, ok := constants[name]
+	require.True(t, ok, "constant %s is not declared", name)
+	switch want := want.(type) {
+	case int64:
+		require.Equal(t, constant.Int, got.Kind(), "%s = %s is not an integer constant", name, got)
+		v, exact := constant.Int64Val(got)
+		require.True(t, exact, "%s = %s does not fit in an int64", name, got)
+		assert.Equal(t, want, v)
+	case float64:
+		require.Equal(t, constant.Float, got.Kind(), "%s = %s is not a float constant", name, got)
+		v, _ := constant.Float64Val(got)
+		assert.Equal(t, want, v)
+	}
+}
+
+// TestOffset verifies the offset that is added to iota, which has to stay
+// exact when it does not fit in the type of the parsed value.
+func TestOffset(t *testing.T) {
+	tests := []struct {
+		name     string
+		index    int
+		enumType string
+		value    any
+		want     string
+	}{
+		{name: "signed", index: 1, enumType: "int64", value: int64(5), want: "4"},
+		{name: "signed negative", index: 2, enumType: "int", value: int64(-5), want: "-7"},
+		{name: "signed below the int64 range", index: 1, enumType: "float64", value: int64(math.MinInt64), want: "-9223372036854775809"},
+		{name: "unsigned", index: 2, enumType: "uint8", value: uint64(5), want: "3"},
+		{name: "unsigned below zero", index: 2, enumType: "uint8", value: uint64(1), want: "-1"},
+		{name: "unsigned above the int64 range", index: 1, enumType: "uint64", value: uint64(math.MaxUint64), want: "18446744073709551614"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, Offset(tt.index, tt.enumType, EnumValue{ValueInt: tt.value}))
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"math/big"
 	"net/url"
 	"sort"
 	"strconv"
@@ -448,15 +449,41 @@ func (g *Generator) validateUniqueValues(enum *Enum) error {
 	}
 
 	// _<Enum>Map is keyed by the numeric value of every enumerator, as a
-	// constant of the enum type. Float enums parse their values as integers,
-	// so values that differ can still round to the same key.
+	// constant of the enum type. Offset is exact, so the emitted constant is
+	// the parsed integer, both with and without iota.
 	switch enum.Type {
-	case "float32":
-		return checkDuplicateEnumValues(enum, "float32 value", func(ev EnumValue) any { return float32(ev.ValueInt.(int64)) })
-	case "float64":
-		return checkDuplicateEnumValues(enum, "float64 value", func(ev EnumValue) any { return float64(ev.ValueInt.(int64)) })
+	case "float32", "float64":
+		// Float enums parse their values as integers, but the compiler rounds
+		// the constants to the float type, so integers that differ can still
+		// share a key.
+		return checkDuplicateEnumValues(enum, enum.Type+" value", func(ev EnumValue) any { return floatEnumKey(enum.Type, ev) })
 	}
 	return checkDuplicateEnumValues(enum, "value", func(ev EnumValue) any { return ev.ValueInt })
+}
+
+// floatEnumKey returns the key under which the built-in template files the
+// enumerator in the lookup map of a float32 or float64 enum. The map is keyed
+// by constants of the enum type, so the emitted constant is rounded to that
+// type the way the compiler rounds a constant conversion: to the nearest
+// representable value, ties to even.
+func floatEnumKey(enumType string, ev EnumValue) any {
+	v, ok := ev.ValueInt.(int64)
+	if !ok {
+		// parseEnum stores the values of float enums as int64.
+		return ev.ValueInt
+	}
+
+	prec := uint(53)
+	if enumType == "float32" {
+		prec = 24
+	}
+	rounded := new(big.Float).SetPrec(prec).SetMode(big.ToNearestEven).SetInt64(v)
+	if enumType == "float32" {
+		key, _ := rounded.Float32()
+		return key
+	}
+	key, _ := rounded.Float64()
+	return key
 }
 
 // checkDuplicateStringEnumKeys returns an errDuplicateEnumValue error for the
