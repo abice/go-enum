@@ -34,6 +34,7 @@ type Generator struct {
 	GeneratorConfig
 	t                 *template.Template
 	knownTemplates    map[string]*template.Template
+	builtinTemplates  map[string]*template.Template
 	fileSet           *token.FileSet
 	userTemplateNames []string
 }
@@ -100,6 +101,13 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 
 	g.addEmbeddedTemplates()
 	g.updateTemplates()
+
+	// Remember the built-in templates before user template files get the
+	// chance to redefine them.
+	g.builtinTemplates = make(map[string]*template.Template, len(g.knownTemplates))
+	for name, tmpl := range g.knownTemplates {
+		g.builtinTemplates[name] = tmpl
+	}
 
 	// Process template files if any were provided
 	// This must happen AFTER embedded templates are added and updated
@@ -240,12 +248,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"generateError": generateError,
 		}
 
-		templateName := "enum"
-		if enum.Type == "string" {
-			templateName = "enum_string"
-		}
-
-		err = g.t.ExecuteTemplate(vBuff, templateName, data)
+		err = g.t.ExecuteTemplate(vBuff, enumTemplateName(enum.Type), data)
 		if err != nil {
 			return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q: %w", name, err)
 		}
@@ -408,14 +411,32 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 // instead of skipping the enum.
 var errDuplicateEnumValue = errors.New("duplicate enum value")
 
+// enumTemplateName returns the name of the template that renders enums of the
+// given type.
+func enumTemplateName(enumType string) string {
+	if enumType == "string" {
+		return "enum_string"
+	}
+	return "enum"
+}
+
 // validateUniqueValues rejects enums in which two or more non-skipped
-// enumerators share the same value. The generated lookup maps are keyed by
-// that value, so duplicates would produce map literals with duplicate
-// constant keys, which the Go compiler rejects.
+// enumerators share the same value. The lookup maps of the built-in templates
+// are keyed by that value, so duplicates would produce map literals with
+// duplicate constant keys, which the Go compiler rejects.
 func (g *Generator) validateUniqueValues(enum *Enum) error {
+	templateName := enumTemplateName(enum.Type)
+	if g.knownTemplates[templateName] != g.builtinTemplates[templateName] {
+		// A user template redefined the template for this enum type. It
+		// decides which lookup maps, if any, it emits, so the requirement of
+		// the built-in maps cannot be enforced on it.
+		return nil
+	}
+
 	if enum.Type == "string" {
-		// _<Enum>Value is keyed by the string value of every enumerator.
-		err := checkDuplicateEnumValues(enum, "value", func(ev EnumValue) any { return ev.ValueStr })
+		// _<Enum>Value is keyed by the string value of every enumerator and,
+		// with lowercase lookups, by its lowercase form as well.
+		err := checkDuplicateStringEnumKeys(enum, g.LowercaseLookup)
 		if err != nil {
 			return err
 		}
@@ -426,8 +447,55 @@ func (g *Generator) validateUniqueValues(enum *Enum) error {
 		return nil
 	}
 
-	// _<Enum>Map is keyed by the numeric value of every enumerator.
+	// _<Enum>Map is keyed by the numeric value of every enumerator, as a
+	// constant of the enum type. Float enums parse their values as integers,
+	// so values that differ can still round to the same key.
+	switch enum.Type {
+	case "float32":
+		return checkDuplicateEnumValues(enum, "float32 value", func(ev EnumValue) any { return float32(ev.ValueInt.(int64)) })
+	case "float64":
+		return checkDuplicateEnumValues(enum, "float64 value", func(ev EnumValue) any { return float64(ev.ValueInt.(int64)) })
+	}
 	return checkDuplicateEnumValues(enum, "value", func(ev EnumValue) any { return ev.ValueInt })
+}
+
+// checkDuplicateStringEnumKeys returns an errDuplicateEnumValue error for the
+// first pair of non-skipped enumerators that emit the same key into
+// _<Enum>Value. UnmapifyStringEnum keys that map by the value of every
+// enumerator and, with lowercase lookups, by the lowercase form of that value.
+func checkDuplicateStringEnumKeys(enum *Enum, lowercase bool) error {
+	type keyOwner struct {
+		name    string
+		derived bool // the key is the lowercase form of the owner's value
+	}
+
+	seen := make(map[string]keyOwner, len(enum.Values))
+	for _, ev := range enum.Values {
+		if ev.Name == skipHolder {
+			// Skipped enumerators are left out of every generated lookup map.
+			continue
+		}
+
+		// An already lowercase value emits a single key, so it cannot
+		// collide with itself.
+		keys := []string{ev.ValueStr}
+		if lower := strings.ToLower(ev.ValueStr); lowercase && lower != ev.ValueStr {
+			keys = append(keys, lower)
+		}
+
+		for i, key := range keys {
+			cur := keyOwner{name: ev.PrefixedName, derived: i > 0}
+			if prev, ok := seen[key]; ok {
+				kind := "lowercase lookup key"
+				if !prev.derived && !cur.derived {
+					kind = "value"
+				}
+				return duplicateEnumValueError(enum, prev.name, cur.name, kind, key)
+			}
+			seen[key] = cur
+		}
+	}
+	return nil
 }
 
 // checkDuplicateEnumValues returns an errDuplicateEnumValue error for the
@@ -442,12 +510,16 @@ func checkDuplicateEnumValues(enum *Enum, kind string, key func(EnumValue) any) 
 
 		k := key(ev)
 		if prev, ok := seen[k]; ok {
-			return fmt.Errorf("%w: enum %s: enumerators %s and %s share %s %s",
-				errDuplicateEnumValue, enum.Name, prev, ev.PrefixedName, kind, formatEnumValue(k))
+			return duplicateEnumValueError(enum, prev, ev.PrefixedName, kind, k)
 		}
 		seen[k] = ev.PrefixedName
 	}
 	return nil
+}
+
+func duplicateEnumValueError(enum *Enum, prev, cur, kind string, key any) error {
+	return fmt.Errorf("%w: enum %s: enumerators %s and %s share %s %s",
+		errDuplicateEnumValue, enum.Name, prev, cur, kind, formatEnumValue(key))
 }
 
 func formatEnumValue(v any) string {

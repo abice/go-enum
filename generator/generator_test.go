@@ -540,6 +540,16 @@ func TestDuplicateEnumValues(t *testing.T) {
 			err:   `enum Animal: enumerators AnimalA and AnimalB share value 5`,
 		},
 		{
+			name:  "float32 values round to the same key",
+			input: `package test` + "\n// ENUM(A=16777216, B=16777217)\ntype Level float32\n",
+			err:   `enum Level: enumerators LevelA and LevelB share float32 value 1.6777216e+07`,
+		},
+		{
+			name:  "float64 values round to the same key",
+			input: `package test` + "\n// ENUM(A=9007199254740992, B=9007199254740993)\ntype Level float64\n",
+			err:   `enum Level: enumerators LevelA and LevelB share float64 value 9.007199254740992e+15`,
+		},
+		{
 			name:    "numeric duplicates without iota",
 			input:   `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
 			options: []Option{WithNoIota()},
@@ -564,6 +574,24 @@ func TestDuplicateEnumValues(t *testing.T) {
 			name:  "string empty duplicates",
 			input: `package test` + "\n// ENUM(A=\"\", B=\"\")\ntype Status string\n",
 			err:   `enum Status: enumerators StatusA and StatusB share value ""`,
+		},
+		{
+			name:    "string value collides with lowercase variant",
+			input:   `package test` + "\n// ENUM(ACTIVE, active)\ntype Status string\n",
+			options: []Option{WithLowercaseVariant()},
+			err:     `enum Status: enumerators StatusACTIVE and StatusActive share lowercase lookup key "active"`,
+		},
+		{
+			name:    "string value collides with later lowercase variant",
+			input:   `package test` + "\n// ENUM(active, ACTIVE)\ntype Status string\n",
+			options: []Option{WithLowercaseVariant()},
+			err:     `enum Status: enumerators StatusActive and StatusACTIVE share lowercase lookup key "active"`,
+		},
+		{
+			name:    "string values with the same lowercase form",
+			input:   `package test` + "\n// ENUM(Active, ACTIVE)\ntype Status string\n",
+			options: []Option{WithCaseInsensitiveParse()},
+			err:     `enum Status: enumerators StatusActive and StatusACTIVE share lowercase lookup key "active"`,
 		},
 		{
 			name:    "string sqlint implicit collides with explicit",
@@ -618,8 +646,30 @@ func TestUniqueEnumValues(t *testing.T) {
 			input: `package test` + "\n// ENUM(_, A=0)\ntype Animal int\n",
 		},
 		{
+			name:  "float32 values that stay distinct",
+			input: `package test` + "\n// ENUM(A=16777216, B=16777218)\ntype Level float32\n",
+		},
+		{
+			name:  "float64 values that stay distinct",
+			input: `package test` + "\n// ENUM(A=9007199254740992, B=9007199254740994)\ntype Level float64\n",
+		},
+		{
 			name:  "string values",
 			input: `package test` + "\n// ENUM(A=\"active\", B=\"inactive\")\ntype Status string\n",
+		},
+		{
+			name:  "string values differing only in case",
+			input: `package test` + "\n// ENUM(ACTIVE, active)\ntype Status string\n",
+		},
+		{
+			name:    "string values with distinct lowercase forms",
+			input:   `package test` + "\n// ENUM(ACTIVE, Inactive)\ntype Status string\n",
+			options: []Option{WithLowercaseVariant()},
+		},
+		{
+			name:    "string lowercase values with lowercase lookups",
+			input:   `package test` + "\n// ENUM(active, inactive)\ntype Status string\n",
+			options: []Option{WithLowercaseVariant()},
 		},
 		{
 			name:    "string sqlint unique integers",
@@ -665,6 +715,87 @@ type Status string
 	require.ErrorIs(t, err, errDuplicateEnumValue)
 	require.ErrorContains(t, err, `enum Status: enumerators StatusA and StatusB share value "active"`)
 	assert.Nil(t, output)
+}
+
+// TestDuplicateEnumValuesWithCustomTemplate verifies that the uniqueness
+// requirement of the built-in lookup maps is only enforced while the built-in
+// templates are the ones rendering the enums. A user template that redefines
+// "enum" or "enum_string" decides for itself which keys it emits.
+func TestDuplicateEnumValuesWithCustomTemplate(t *testing.T) {
+	dir := t.TempDir()
+	consts := `const (
+{{- range .enum.Values}}
+	{{.PrefixedName}} {{$.enum.Name}} = {{directVal $.enum.Type .}}
+{{- end}}
+)
+`
+	enumPath := filepath.Join(dir, "enum.tmpl")
+	require.NoError(t, os.WriteFile(enumPath, []byte(`{{define "enum"}}`+consts+`{{end}}`), 0o600))
+	enumStringPath := filepath.Join(dir, "enum_string.tmpl")
+	require.NoError(t, os.WriteFile(enumStringPath, []byte(`{{define "enum_string"}}`+consts+`{{end}}`), 0o600))
+	additionalPath := filepath.Join(dir, "additional.tmpl")
+	require.NoError(t, os.WriteFile(additionalPath, []byte("// {{.enum.Name}}\n"), 0o600))
+
+	tests := []struct {
+		name     string
+		input    string
+		options  []Option
+		contains []string
+		err      string
+	}{
+		{
+			name:     "redefined numeric template",
+			input:    `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			options:  []Option{WithTemplates(enumPath)},
+			contains: []string{"AnimalA Animal = 1", "AnimalB Animal = 1"},
+		},
+		{
+			name:     "redefined string template",
+			input:    `package test` + "\n// ENUM(A=\"active\", B=\"active\")\ntype Status string\n",
+			options:  []Option{WithTemplates(enumStringPath)},
+			contains: []string{`StatusA Status = "active"`, `StatusB Status = "active"`},
+		},
+		{
+			name:    "redefined numeric template keeps string validation",
+			input:   `package test` + "\n// ENUM(A=\"active\", B=\"active\")\ntype Status string\n",
+			options: []Option{WithTemplates(enumPath)},
+			err:     `enum Status: enumerators StatusA and StatusB share value "active"`,
+		},
+		{
+			name:    "redefined numeric template keeps string lowercase validation",
+			input:   `package test` + "\n// ENUM(ACTIVE, active)\ntype Status string\n",
+			options: []Option{WithTemplates(enumPath), WithLowercaseVariant()},
+			err:     `enum Status: enumerators StatusACTIVE and StatusActive share lowercase lookup key "active"`,
+		},
+		{
+			name:    "additional template keeps validation",
+			input:   `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			options: []Option{WithTemplates(additionalPath)},
+			err:     `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestDuplicateEnumValuesWithCustomTemplate", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			if tt.err != "" {
+				require.ErrorIs(t, err, errDuplicateEnumValue)
+				require.ErrorContains(t, err, tt.err)
+				assert.Nil(t, output, "no source should be generated for an enum with duplicate values")
+				return
+			}
+
+			require.NoError(t, err)
+			for _, want := range tt.contains {
+				assert.Contains(t, string(output), want)
+			}
+			require.NoError(t, typeCheckGenerated(t, tt.input, output))
+		})
+	}
 }
 
 // TestAliasing
