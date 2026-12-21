@@ -29,39 +29,38 @@ var ErrInvalidProjectStatus = errors.New("not a valid ProjectStatus")
 
 const _ProjectStatusName = "pendinginWorkcompletedrejected"
 
-var _ProjectStatusMap = map[ProjectStatus]string{
-	ProjectStatusPending:   _ProjectStatusName[0:7],
-	ProjectStatusInWork:    _ProjectStatusName[7:13],
-	ProjectStatusCompleted: _ProjectStatusName[13:22],
-	ProjectStatusRejected:  _ProjectStatusName[22:30],
-}
+var _ProjectStatusIndex = [...]uint8{0, 7, 13, 22, 30}
 
 // String implements the Stringer interface.
 func (x ProjectStatus) String() string {
-	if str, ok := _ProjectStatusMap[x]; ok {
-		return str
+	if x < ProjectStatusPending || x > ProjectStatusRejected {
+		return fmt.Sprintf("ProjectStatus(%d)", x)
 	}
-	return fmt.Sprintf("ProjectStatus(%d)", x)
+	return _ProjectStatusName[_ProjectStatusIndex[x]:_ProjectStatusIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x ProjectStatus) IsValid() bool {
-	_, ok := _ProjectStatusMap[x]
-	return ok
+	return x >= ProjectStatusPending && x <= ProjectStatusRejected
 }
 
-var _ProjectStatusValue = map[string]ProjectStatus{
-	_ProjectStatusName[0:7]:   ProjectStatusPending,
-	_ProjectStatusName[7:13]:  ProjectStatusInWork,
-	_ProjectStatusName[13:22]: ProjectStatusCompleted,
-	_ProjectStatusName[22:30]: ProjectStatusRejected,
+var _ProjectStatusValue = [...]struct {
+	name  string
+	value ProjectStatus
+}{
+	{_ProjectStatusName[0:7], ProjectStatusPending},
+	{_ProjectStatusName[7:13], ProjectStatusInWork},
+	{_ProjectStatusName[13:22], ProjectStatusCompleted},
+	{_ProjectStatusName[22:30], ProjectStatusRejected},
 }
 
 // ParseProjectStatus attempts to convert a string to a ProjectStatus.
 func ParseProjectStatus(name string) (ProjectStatus, error) {
-	if x, ok := _ProjectStatusValue[name]; ok {
-		return x, nil
+	for i := range _ProjectStatusValue {
+		if _ProjectStatusValue[i].name == name {
+			return _ProjectStatusValue[i].value, nil
+		}
 	}
 	return ProjectStatus(0), fmt.Errorf("%s is %w", name, ErrInvalidProjectStatus)
 }

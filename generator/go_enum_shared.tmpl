@@ -9,7 +9,7 @@ var ErrInvalid{{.enum.Name}} = errors.New("not a valid {{.enum.Name}}")
 {{- end}}
 
 {{- define "_go_enum_names"}}
-{{ if .names }}var _{{.enum.Name}}Names = {{namify .enum}}
+{{ if .names }}var _{{.enum.Name}}Names = {{namifyCase .enum .forcelower .forceupper}}
 
 // {{.enum.Name}}Names returns a list of possible string values of {{.enum.Name}}.
 func {{.enum.Name}}Names() []string {

@@ -28,19 +28,25 @@ func (x TestOnlyEnum) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x TestOnlyEnum) IsValid() bool {
-	_, err := ParseTestOnlyEnum(string(x))
-	return err == nil
+	for i := range _TestOnlyEnumValue {
+		if _TestOnlyEnumValue[i] == x {
+			return true
+		}
+	}
+	return false
 }
 
-var _TestOnlyEnumValue = map[string]TestOnlyEnum{
-	"ABCD (x)": TestOnlyEnumABCDX,
-	"EFGH (y)": TestOnlyEnumEFGHY,
+var _TestOnlyEnumValue = [...]TestOnlyEnum{
+	TestOnlyEnumABCDX,
+	TestOnlyEnumEFGHY,
 }
 
 // ParseTestOnlyEnum attempts to convert a string to a TestOnlyEnum.
 func ParseTestOnlyEnum(name string) (TestOnlyEnum, error) {
-	if x, ok := _TestOnlyEnumValue[name]; ok {
-		return x, nil
+	for i := range _TestOnlyEnumValue {
+		if string(_TestOnlyEnumValue[i]) == name {
+			return _TestOnlyEnumValue[i], nil
+		}
 	}
 	return TestOnlyEnum(""), fmt.Errorf("%s is %w", name, ErrInvalidTestOnlyEnum)
 }
