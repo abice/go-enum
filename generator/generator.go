@@ -193,8 +193,6 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			continue
 		}
 
-		created++
-
 		// Determine parse method generation logic
 		parseNeeded := g.MustParse || g.Marshal || g.anySQLEnabled() || g.Flag
 		generateParse := !g.NoParse || parseNeeded
@@ -203,6 +201,12 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		if !parseIsPublic && generateParse {
 			parseName = "parse"
 		}
+
+		if err := g.validateEnum(enum, generateParse); err != nil {
+			return nil, err
+		}
+
+		created++
 
 		// Determine if error variable is needed
 		generateError := generateParse || (enum.Type == "string" && g.SQLInt)
