@@ -804,6 +804,7 @@ type UniLarge int
 const lookupRuntimeTestSrc = `package lookups
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -871,12 +872,14 @@ func TestAllLookupTiersAndEdgeCases(t *testing.T) {
 	// Full-width uint8 (idx) and int8 (FullI8)
 	for v := range 256 {
 		x := idx(v)
-		if !x.IsValid() || x.String() == "" {
-			t.Fatalf("idx(%d) failed", v)
+		wantU := fmt.Sprintf("U%d", v)
+		if !x.IsValid() || x.String() != wantU {
+			t.Fatalf("idx(%d): valid=%v, String()=%q, want %q", v, x.IsValid(), x.String(), wantU)
 		}
 		fi := FullI8(v - 128)
-		if !fi.IsValid() || fi.String() == "" {
-			t.Fatalf("FullI8(%d) failed", v-128)
+		wantN := fmt.Sprintf("N%d", v)
+		if !fi.IsValid() || fi.String() != wantN {
+			t.Fatalf("FullI8(%d): valid=%v, String()=%q, want %q", v-128, fi.IsValid(), fi.String(), wantN)
 		}
 	}
 	if idx(255).String() != "U255" || FullI8(127).String() != "N255" || FullI8(-128).String() != "N0" {

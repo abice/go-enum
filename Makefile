@@ -46,7 +46,7 @@ BENCH_TIME ?= 100ms
 
 PACKAGES='./example' './example/globs'
 
-.PHONY: all build deps fmt vet test cover tc clean assert-no-changes generate example install update-snapshots verify ci pullimages snapshots build_docker coveralls bench
+.PHONY: all build deps fmt vet test cover tc clean assert-no-changes generate example install update-snapshots verify ci pullimages snapshots build_docker coveralls bench bin/benchstat
 
 all: build fmt test example cover install
 
