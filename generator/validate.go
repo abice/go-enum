@@ -9,17 +9,7 @@ func emittedEnumName(enumType string, val EnumValue, forceLower, forceUpper bool
 	if enumType == "string" {
 		return val.ValueStr
 	}
-	name := val.RawName
-	if name == "" {
-		name = val.Name
-	}
-	if forceLower {
-		name = strings.ToLower(name)
-	}
-	if forceUpper {
-		name = strings.ToUpper(name)
-	}
-	return name
+	return enumValueName(val, forceLower, forceUpper)
 }
 
 func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {

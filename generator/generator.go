@@ -95,6 +95,9 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 	funcs["quote"] = strconv.Quote
 	funcs["directVal"] = DirectValue
 	funcs["intSpec"] = intSpec
+	funcs["mapifyCase"] = mapifyForEnum
+	funcs["unmapifyCase"] = unmapifyForEnum
+	funcs["namifyCase"] = namifyForEnum
 
 	g.t.Funcs(funcs)
 

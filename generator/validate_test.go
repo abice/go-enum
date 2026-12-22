@@ -3,6 +3,7 @@ package generator
 import (
 	"go/parser"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -82,6 +83,66 @@ func TestValidateEnumDuplicateEmittedNames(t *testing.T) {
 				opts:        []Option{WithForceLower(), WithNoParse()},
 				errContains: []string{`enum "NumNP"`, `duplicate serialized name "i"`},
 			},
+			{
+				name:        "numeric noparse nocase mustparse collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithMustParse()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
+			{
+				name:        "numeric noparse nocase marshal collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithMarshal()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
+			{
+				name:        "numeric noparse nocase sql collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithSQLDriver()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
+			{
+				name:        "numeric noparse nocase sqlint collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithSQLInt()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
+			{
+				name:        "numeric noparse nocase sqlnullstr collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithSQLNullStr()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
+			{
+				name:        "numeric noparse nocase sqlnullint collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithSQLNullInt()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
+			{
+				name:        "numeric noparse nocase flag collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithFlag()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
+			{
+				name:        "numeric noparse lowercase variant marshal collision",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n",
+				opts:        []Option{WithNoParse(), WithLowercaseVariant(), WithMarshal()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
+			{
+				name:        "mixed noparse nocase rejects colliding string enum while allowing numeric",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n// ENUM(Bar, BAR)\ntype Str string\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse()},
+				errContains: []string{`enum "Str"`, `colliding case-insensitive name "bar"`, "StrBar", "StrBAR"},
+			},
+			{
+				name:        "mixed noparse nocase marshal rejects colliding numeric enum",
+				src:         "package p\n// ENUM(Foo, FOO)\ntype Num int\n// ENUM(Bar, Baz)\ntype Str string\n",
+				opts:        []Option{WithNoParse(), WithCaseInsensitiveParse(), WithMarshal()},
+				errContains: []string{`enum "Num"`, `colliding case-insensitive name "foo"`, "NumFoo", "NumFOO"},
+			},
 		}
 
 		for _, tc := range cases {
@@ -159,4 +220,177 @@ func TestValidateEnumDuplicateEmittedNames(t *testing.T) {
 		assert.Equal(t, "ALPHA", emittedEnumName("int", ev, false, true))
 		assert.Equal(t, "Alpha", emittedEnumName("int", ev, false, false))
 	})
+
+	t.Run("mixed noparse nocase allows numeric collision with distinct string enum", func(t *testing.T) {
+		src := "package p\n// ENUM(Foo, FOO)\ntype Num int\n// ENUM(Bar, Baz)\ntype Str string\n"
+		g := NewGenerator(WithNoParse(), WithCaseInsensitiveParse())
+		f, err := parser.ParseFile(g.fileSet, "mixed.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		require.NotEmpty(t, out)
+		generated := string(out)
+		assert.NotContains(t, generated, "_NumValue")
+		assert.Contains(t, generated, "_StrValue")
+	})
+
+	t.Run("exported template helpers preserve signatures and default offset behavior", func(t *testing.T) {
+		e := Enum{
+			Name: "Sample",
+			Type: "int",
+			Values: []EnumValue{
+				{RawName: "ⱥb", Name: "Ⱥb", PrefixedName: "SampleȺb"},
+				{RawName: "B", Name: "B", PrefixedName: "SampleB"},
+			},
+		}
+		var (
+			mapFn   func(Enum) (string, error)
+			unmapFn func(Enum, bool) (string, error)
+			nameFn  func(Enum) (string, error)
+		)
+		mapFn, unmapFn, nameFn = Mapify, Unmapify, Namify
+
+		mapped, err := mapFn(e)
+		require.NoError(t, err)
+		assert.Contains(t, mapped, "SampleȺb: _SampleName[0:4]")
+		assert.Contains(t, mapped, "SampleB: _SampleName[4:5]")
+
+		unmapped, err := unmapFn(e, false)
+		require.NoError(t, err)
+		assert.Contains(t, unmapped, "_SampleName[0:4]: SampleȺb")
+		assert.Contains(t, unmapped, "_SampleName[4:5]: SampleB")
+
+		names, err := nameFn(e)
+		require.NoError(t, err)
+		assert.Contains(t, names, "_SampleName[0:4]")
+		assert.Contains(t, names, "_SampleName[4:5]")
+	})
+}
+
+func TestUnicodeForceCaseOffsets(t *testing.T) {
+	cases := []struct {
+		name  string
+		src   string
+		opts  []Option
+		tests string
+	}{
+		{
+			name: "forcelower expanding UTF-8 byte length",
+			src: `package uni
+
+// ENUM(Ⱥb, B, C)
+type UniLower int
+`,
+			opts: []Option{WithForceLower(), WithNames(), WithCaseInsensitiveParse()},
+			tests: `package uni
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestUniLower(t *testing.T) {
+	if got := UniLowerȺb.String(); got != "ⱥb" {
+		t.Errorf("UniLowerȺb.String() = %q, want %q", got, "ⱥb")
+	}
+	if got := UniLowerB.String(); got != "b" {
+		t.Errorf("UniLowerB.String() = %q, want %q", got, "b")
+	}
+	if got := UniLowerC.String(); got != "c" {
+		t.Errorf("UniLowerC.String() = %q, want %q", got, "c")
+	}
+	wantNames := []string{"ⱥb", "b", "c"}
+	if got := UniLowerNames(); !slices.Equal(got, wantNames) {
+		t.Errorf("UniLowerNames() = %q, want %q", got, wantNames)
+	}
+	for input, want := range map[string]UniLower{
+		"ⱥb": UniLowerȺb,
+		"Ⱥb": UniLowerȺb,
+		"b":  UniLowerB,
+		"B":  UniLowerB,
+		"c":  UniLowerC,
+		"C":  UniLowerC,
+	} {
+		got, err := ParseUniLower(input)
+		if err != nil || got != want {
+			t.Errorf("ParseUniLower(%q) = %v, %v, want %v, nil", input, got, err, want)
+		}
+	}
+}
+`,
+		},
+		{
+			name: "forceupper shrinking UTF-8 byte length",
+			src: `package uni
+
+// ENUM(ⱥb, B, C)
+type UniUpper int
+`,
+			opts: []Option{WithForceUpper(), WithNames(), WithCaseInsensitiveParse()},
+			tests: `package uni
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestUniUpper(t *testing.T) {
+	if got := UniUpperȺb.String(); got != "ȺB" {
+		t.Errorf("UniUpperȺb.String() = %q, want %q", got, "ȺB")
+	}
+	if got := UniUpperB.String(); got != "B" {
+		t.Errorf("UniUpperB.String() = %q, want %q", got, "B")
+	}
+	if got := UniUpperC.String(); got != "C" {
+		t.Errorf("UniUpperC.String() = %q, want %q", got, "C")
+	}
+	wantNames := []string{"ȺB", "B", "C"}
+	if got := UniUpperNames(); !slices.Equal(got, wantNames) {
+		t.Errorf("UniUpperNames() = %q, want %q", got, wantNames)
+	}
+	for input, want := range map[string]UniUpper{
+		"ȺB": UniUpperȺb,
+		"Ⱥb": UniUpperȺb,
+		"ⱥb": UniUpperȺb,
+		"ⱥB": UniUpperȺb,
+		"B":  UniUpperB,
+		"b":  UniUpperB,
+		"C":  UniUpperC,
+		"c":  UniUpperC,
+	} {
+		got, err := ParseUniUpper(input)
+		if err != nil || got != want {
+			t.Errorf("ParseUniUpper(%q) = %v, %v, want %v, nil", input, got, err, want)
+		}
+	}
+}
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			f, err := parser.ParseFile(g.fileSet, "uni.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+
+			dir := t.TempDir()
+			for name, contents := range map[string]string{
+				"go.mod":      "module uni\n\ngo 1.26.0\n",
+				"uni.go":      tc.src,
+				"uni_enum.go": string(out),
+				"uni_test.go": tc.tests,
+			} {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600))
+			}
+
+			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
+			cmd.Dir = dir
+			cmd.Env = append(cmd.Environ(), "GOWORK=off")
+			result, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", result)
+		})
+	}
 }
