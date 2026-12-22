@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -394,3 +395,81 @@ func TestUniUpper(t *testing.T) {
 		})
 	}
 }
+
+func TestCustomTemplateLegacyHelpersFollowForceCase(t *testing.T) {
+	tmplPath := filepath.Join(t.TempDir(), "custom.tmpl")
+	const tmplContent = `var _Custom{{.enum.Name}}Map = {{ mapify .enum }}
+var _Custom{{.enum.Name}}Value = {{ unmapify .enum .lowercase }}
+var _Custom{{.enum.Name}}Names = {{ namify .enum }}
+`
+	require.NoError(t, os.WriteFile(tmplPath, []byte(tmplContent), 0o600))
+
+	cases := []struct {
+		name       string
+		enumName   string
+		src        string
+		opts       []Option
+		wantConst  string
+		wantSlices []string
+		banSlices  []string
+	}{
+		{
+			name:       "forceupper aligns legacy helpers",
+			enumName:   "Upper",
+			src:        "package p\n// ENUM(ⱥb, ȿ)\ntype Upper int\n",
+			opts:       []Option{WithForceUpper(), WithTemplates(tmplPath)},
+			wantConst:  `const _UpperName = "ȺBⱾ"`,
+			wantSlices: []string{"_UpperName[0:3]", "_UpperName[3:6]"},
+			banSlices:  []string{"_UpperName[0:4]", "_UpperName[4:6]"},
+		},
+		{
+			name:       "forcelower aligns legacy helpers",
+			enumName:   "Lower",
+			src:        "package p\n// ENUM(Ⱥb, B, C)\ntype Lower int\n",
+			opts:       []Option{WithForceLower(), WithTemplates(tmplPath)},
+			wantConst:  `const _LowerName = "ⱥbbc"`,
+			wantSlices: []string{"_LowerName[0:4]", "_LowerName[4:5]", "_LowerName[5:6]"},
+			banSlices:  []string{"_LowerName[0:3]", "_LowerName[3:4]"},
+		},
+		{
+			name:       "default case keeps raw name offsets",
+			enumName:   "Raw",
+			src:        "package p\n// ENUM(ⱥb, ȿ)\ntype Raw int\n",
+			opts:       []Option{WithTemplates(tmplPath)},
+			wantConst:  `const _RawName = "ⱥbȿ"`,
+			wantSlices: []string{"_RawName[0:4]", "_RawName[4:6]"},
+			banSlices:  []string{"_RawName[0:3]", "_RawName[3:6]"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			f, err := parser.ParseFile(g.fileSet, "custom.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+
+			generated := string(out)
+			assert.Contains(t, generated, tc.wantConst)
+
+			for _, varDecl := range []string{
+				"var _Custom" + tc.enumName + "Map =",
+				"var _Custom" + tc.enumName + "Value =",
+				"var _Custom" + tc.enumName + "Names =",
+			} {
+				_, rest, ok := strings.Cut(generated, varDecl)
+				require.True(t, ok, "missing %s in generated output", varDecl)
+				block, _, ok := strings.Cut(rest, "}")
+				require.True(t, ok, "unterminated block for %s", varDecl)
+				for _, want := range tc.wantSlices {
+					assert.Contains(t, block, want, "block %s missing slice %s", varDecl, want)
+				}
+				for _, ban := range tc.banSlices {
+					assert.NotContains(t, block, ban, "block %s unexpectedly contains slice %s", varDecl, ban)
+				}
+			}
+		})
+	}
+}
+
