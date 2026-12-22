@@ -560,20 +560,20 @@ func (x *Color) UnmarshalText(text []byte) error {
 
 ## Custom templates
 
-Pass one or more template files with `--template` / `-t` (see [`example/user_template.tmpl`](./example/user_template.tmpl)). Templates are executed once per enum in alphabetical order of template name.
+Pass one or more template files with `--template` / `-t` (see [`example/user_template.tmpl`](./example/user_template.tmpl)). Additional custom templates are executed once per enum in alphabetical order of template name. If a custom template overrides the built-in `header` template, it executes once per file instead and receives only the header context keys: `package`, `version`, `revision`, `buildDate`, `builtBy`, `buildTags`, and `jsonpkg`.
 
-Each execution receives the following per-enum context keys:
+Each per-enum execution receives the following context keys:
 
 #### Enum metadata
 
 - `enum` (`*generator.Enum`): Discovered enum metadata with exported fields `Name`, `Prefix`, `Type`, `Values` (`[]generator.EnumValue` with `RawName`, `Name`, `PrefixedName`, `ValueStr`, `ValueInt`, `Comment`), and `Comment`.
 - `name` (`string`): Enum type name.
 
-#### Raw generator option booleans
+#### Generator option booleans
 
-These reflect the configured CLI flags / `GeneratorConfig` options directly:
+These reflect the configured `GeneratorConfig` options (and corresponding CLI flags):
 
-- `lowercase`
+- `lowercase` (reflects `GeneratorConfig.LowercaseLookup`, which the CLI enables when either `--lower` or `--nocase` is passed; templates should not treat it as the raw `--lower` flag alone)
 - `nocase`
 - `nocomments`
 - `noIota`
