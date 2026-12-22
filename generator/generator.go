@@ -88,13 +88,22 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 	funcs := sprig.TxtFuncMap()
 
 	funcs["stringify"] = Stringify
-	funcs["mapify"] = Mapify
-	funcs["unmapify"] = Unmapify
-	funcs["namify"] = Namify
+	funcs["mapify"] = func(e Enum) (string, error) {
+		return mapifyForEnum(e, g.ForceLower, g.ForceUpper)
+	}
+	funcs["unmapify"] = func(e Enum, lowercase bool) (string, error) {
+		return unmapifyForEnum(e, lowercase, g.ForceLower, g.ForceUpper)
+	}
+	funcs["namify"] = func(e Enum) (string, error) {
+		return namifyForEnum(e, g.ForceLower, g.ForceUpper)
+	}
 	funcs["offset"] = Offset
 	funcs["quote"] = strconv.Quote
 	funcs["directVal"] = DirectValue
 	funcs["intSpec"] = intSpec
+	funcs["mapifyCase"] = mapifyForEnum
+	funcs["unmapifyCase"] = unmapifyForEnum
+	funcs["namifyCase"] = namifyForEnum
 
 	g.t.Funcs(funcs)
 
@@ -193,8 +202,6 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			continue
 		}
 
-		created++
-
 		// Determine parse method generation logic
 		parseNeeded := g.MustParse || g.Marshal || g.anySQLEnabled() || g.Flag
 		generateParse := !g.NoParse || parseNeeded
@@ -203,6 +210,12 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		if !parseIsPublic && generateParse {
 			parseName = "parse"
 		}
+
+		if err := g.validateEnum(enum, generateParse); err != nil {
+			return nil, err
+		}
+
+		created++
 
 		// Determine if error variable is needed
 		generateError := generateParse || (enum.Type == "string" && g.SQLInt)

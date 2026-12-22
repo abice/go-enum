@@ -40,7 +40,7 @@ const (
 
 {{ template "stringer" . }}
 
-var _{{.enum.Name}}Map = {{ mapify .enum }}
+var _{{.enum.Name}}Map = {{ mapifyCase .enum .forcelower .forceupper }}
 
 // String implements the Stringer interface.
 func (x {{.enum.Name}}) String() string {
@@ -73,7 +73,7 @@ func (x {{.enum.Name}}) IsValid() bool {
 }
 
 {{- if .generateParse }}
-var _{{.enum.Name}}Value = {{ unmapify .enum .lowercase }}
+var _{{.enum.Name}}Value = {{ unmapifyCase .enum .lowercase .forcelower .forceupper }}
 
 // {{.parseName}}{{.enum.Name}} attempts to convert a string to a {{.enum.Name}}.
 func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
