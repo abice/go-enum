@@ -12,7 +12,6 @@ package example
 import (
 	"errors"
 	"fmt"
-	"strings"
 )
 
 const (
@@ -30,40 +29,37 @@ var ErrInvalidCommented = errors.New("not a valid Commented")
 
 const _CommentedName = "value1value2value3"
 
-var _CommentedMap = map[Commented]string{
-	CommentedValue1: _CommentedName[0:6],
-	CommentedValue2: _CommentedName[6:12],
-	CommentedValue3: _CommentedName[12:18],
-}
+var _CommentedIndex = [...]uint8{0, 6, 12, 18}
 
 // String implements the Stringer interface.
 func (x Commented) String() string {
-	if str, ok := _CommentedMap[x]; ok {
-		return str
+	if x < CommentedValue1 || x > CommentedValue3 {
+		return fmt.Sprintf("Commented(%d)", x)
 	}
-	return fmt.Sprintf("Commented(%d)", x)
+	return _CommentedName[_CommentedIndex[x]:_CommentedIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Commented) IsValid() bool {
-	_, ok := _CommentedMap[x]
-	return ok
+	return x >= CommentedValue1 && x <= CommentedValue3
 }
 
-var _CommentedValue = map[string]Commented{
-	_CommentedName[0:6]:                    CommentedValue1,
-	strings.ToLower(_CommentedName[0:6]):   CommentedValue1,
-	_CommentedName[6:12]:                   CommentedValue2,
-	strings.ToLower(_CommentedName[6:12]):  CommentedValue2,
-	_CommentedName[12:18]:                  CommentedValue3,
-	strings.ToLower(_CommentedName[12:18]): CommentedValue3,
+var _CommentedValue = [...]struct {
+	name  string
+	value Commented
+}{
+	{_CommentedName[0:6], CommentedValue1},
+	{_CommentedName[6:12], CommentedValue2},
+	{_CommentedName[12:18], CommentedValue3},
 }
 
 // ParseCommented attempts to convert a string to a Commented.
 func ParseCommented(name string) (Commented, error) {
-	if x, ok := _CommentedValue[name]; ok {
-		return x, nil
+	for i := range _CommentedValue {
+		if _CommentedValue[i].name == name {
+			return _CommentedValue[i].value, nil
+		}
 	}
 	return Commented(0), fmt.Errorf("%s is %w", name, ErrInvalidCommented)
 }
@@ -110,40 +106,38 @@ var ErrInvalidComplexCommented = errors.New("not a valid ComplexCommented")
 
 const _ComplexCommentedName = "value1value2value3"
 
-var _ComplexCommentedMap = map[ComplexCommented]string{
-	ComplexCommentedValue1: _ComplexCommentedName[0:6],
-	ComplexCommentedValue2: _ComplexCommentedName[6:12],
-	ComplexCommentedValue3: _ComplexCommentedName[12:18],
-}
+var _ComplexCommentedIndex = [...]uint8{0, 6, 12, 18}
 
 // String implements the Stringer interface.
 func (x ComplexCommented) String() string {
-	if str, ok := _ComplexCommentedMap[x]; ok {
-		return str
+	if x < ComplexCommentedValue1 || x > ComplexCommentedValue3 {
+		return fmt.Sprintf("ComplexCommented(%d)", x)
 	}
-	return fmt.Sprintf("ComplexCommented(%d)", x)
+	x -= ComplexCommentedValue1
+	return _ComplexCommentedName[_ComplexCommentedIndex[x]:_ComplexCommentedIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x ComplexCommented) IsValid() bool {
-	_, ok := _ComplexCommentedMap[x]
-	return ok
+	return x >= ComplexCommentedValue1 && x <= ComplexCommentedValue3
 }
 
-var _ComplexCommentedValue = map[string]ComplexCommented{
-	_ComplexCommentedName[0:6]:                    ComplexCommentedValue1,
-	strings.ToLower(_ComplexCommentedName[0:6]):   ComplexCommentedValue1,
-	_ComplexCommentedName[6:12]:                   ComplexCommentedValue2,
-	strings.ToLower(_ComplexCommentedName[6:12]):  ComplexCommentedValue2,
-	_ComplexCommentedName[12:18]:                  ComplexCommentedValue3,
-	strings.ToLower(_ComplexCommentedName[12:18]): ComplexCommentedValue3,
+var _ComplexCommentedValue = [...]struct {
+	name  string
+	value ComplexCommented
+}{
+	{_ComplexCommentedName[0:6], ComplexCommentedValue1},
+	{_ComplexCommentedName[6:12], ComplexCommentedValue2},
+	{_ComplexCommentedName[12:18], ComplexCommentedValue3},
 }
 
 // ParseComplexCommented attempts to convert a string to a ComplexCommented.
 func ParseComplexCommented(name string) (ComplexCommented, error) {
-	if x, ok := _ComplexCommentedValue[name]; ok {
-		return x, nil
+	for i := range _ComplexCommentedValue {
+		if _ComplexCommentedValue[i].name == name {
+			return _ComplexCommentedValue[i].value, nil
+		}
 	}
 	return ComplexCommented(0), fmt.Errorf("%s is %w", name, ErrInvalidComplexCommented)
 }

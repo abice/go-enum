@@ -33,9 +33,20 @@ GOVERALLS=bin/goveralls
 MOCKGEN=bin/mockgen
 deps: $(MOCKGEN)
 
+BENCHSTAT_VERSION ?= v0.0.0-20261209194708-331cfee220ce
+BENCHSTAT=bin/benchstat-$(BENCHSTAT_VERSION)
+
+# Benchmark settings; override on the command line, e.g. `make bench BENCH_COUNT=10 BENCH_TIME=1s`.
+# Defaults are tuned for a quick local run; CI uses longer settings (see .github/workflows/benchmark.yml).
+BENCH ?= .
+BENCH_SKIP ?=
+BENCH_PKGS ?= generator example
+BENCH_COUNT ?= 6
+BENCH_TIME ?= 100ms
+
 PACKAGES='./example' './example/globs'
 
-.PHONY: all build deps fmt vet test cover tc clean assert-no-changes generate example install update-snapshots verify ci pullimages snapshots build_docker coveralls
+.PHONY: all build deps fmt vet test cover tc clean assert-no-changes generate example install update-snapshots verify ci pullimages snapshots build_docker coveralls bench bin/benchstat
 
 all: build fmt test example cover install
 
@@ -98,6 +109,24 @@ bin/mockgen: go.sum
 
 bin/goveralls: go.sum
 	$(call goinstall,github.com/mattn/goveralls)
+
+$(BENCHSTAT):
+	mkdir -p bin/.benchstat-tmp
+	GOBIN=$(shell pwd)/bin/.benchstat-tmp $(GO) install golang.org/x/perf/cmd/benchstat@$(BENCHSTAT_VERSION)
+	mv bin/.benchstat-tmp/benchstat $@
+	rm -rf bin/.benchstat-tmp
+
+bin/benchstat: $(BENCHSTAT)
+	ln -sf $(notdir $(BENCHSTAT)) $@
+
+# Runs benchmarks in $(BENCH_PKGS) (generator and/or example). Output is benchstat compatible.
+bench:
+ifneq (,$(filter generator,$(BENCH_PKGS)))
+	$(GO) test -run='^$$' -bench='$(BENCH)' -skip='$(BENCH_SKIP)' -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME) ./generator
+endif
+ifneq (,$(filter example,$(BENCH_PKGS)))
+	$(GO) test --tags=example -run='^$$' -bench='$(BENCH)' -skip='$(BENCH_SKIP)' -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME) ./example
+endif
 
 # snapshots: snapshots_1.17
 snapshots: snapshots_1.27

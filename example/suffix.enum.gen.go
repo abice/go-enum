@@ -29,18 +29,24 @@ func (x Suffix) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Suffix) IsValid() bool {
-	_, err := ParseSuffix(string(x))
-	return err == nil
+	for i := range _SuffixValue {
+		if _SuffixValue[i] == x {
+			return true
+		}
+	}
+	return false
 }
 
-var _SuffixValue = map[string]Suffix{
-	"gen": SuffixGen,
+var _SuffixValue = [...]Suffix{
+	SuffixGen,
 }
 
 // ParseSuffix attempts to convert a string to a Suffix.
 func ParseSuffix(name string) (Suffix, error) {
-	if x, ok := _SuffixValue[name]; ok {
-		return x, nil
+	for i := range _SuffixValue {
+		if string(_SuffixValue[i]) == name {
+			return _SuffixValue[i], nil
+		}
 	}
 	return Suffix(""), fmt.Errorf("%s is %w", name, ErrInvalidSuffix)
 }

@@ -1,0 +1,153 @@
+name: benchmark
+
+# Informational benchmarks. Shared GitHub-hosted runners are too noisy to gate
+# merges on ns/op, so this workflow never fails on a slowdown. It does fail if
+# a benchmark stops compiling or panics. Allocation regressions are gated by
+# the regular unit tests (testing.AllocsPerRun).
+#
+# Each benchmark runs with Go's default 1s benchtime, BENCH_RUNS times per side,
+# which gives benchstat enough samples for confidence intervals. To keep wall
+# time down, benchmarks are split into shards that run in parallel. Each shard
+# benchmarks base and head on the same runner, interleaved run by run to cancel
+# out drift, so comparisons never mix hardware.
+#
+# Pull requests: each shard posts a base vs head benchstat table to its job summary.
+# Pushes to master: head results are recorded in the job summary and uploaded as
+# artifacts so trends can be compared over time.
+#
+# When adding benchmarks: anything in ./example is picked up automatically, and
+# generator benchmarks other than LookupCutoff land in the "generator (other)" shard.
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BENCH_RUNS: 10
+  BENCH_TIME: 1s
+
+jobs:
+  benchmark:
+    name: benchmark (${{ matrix.shard.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: example
+            pkgs: example
+            bench: "."
+            skip: ""
+          - name: generator (other)
+            pkgs: generator
+            bench: "."
+            skip: LookupCutoff
+          - name: lookup N=1,2
+            pkgs: generator
+            bench: LookupCutoff/N=0[12]
+            skip: ""
+          - name: lookup N=4,6
+            pkgs: generator
+            bench: LookupCutoff/N=0[46]
+            skip: ""
+          - name: lookup N=8,9
+            pkgs: generator
+            bench: LookupCutoff/N=0[89]
+            skip: ""
+          - name: lookup N=12,16
+            pkgs: generator
+            bench: LookupCutoff/N=1[26]
+            skip: ""
+          - name: lookup N=64
+            pkgs: generator
+            bench: LookupCutoff/N=64
+            skip: ""
+    env:
+      BENCH_PKGS: ${{ matrix.shard.pkgs }}
+      BENCH: ${{ matrix.shard.bench }}
+      BENCH_SKIP: ${{ matrix.shard.skip }}
+      IS_PR: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: install go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          check-latest: true
+
+      - name: install benchstat
+        run: make bin/benchstat
+
+      - name: prepare base checkout
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+
+      - name: run benchmarks
+        run: |
+          set -euo pipefail
+          mkdir -p bench
+          : > bench/head.txt
+          if [ "$IS_PR" = "true" ]; then : > bench/base.txt; fi
+          # BENCH_PKGS, BENCH and BENCH_SKIP come from the environment.
+          args=(bench BENCH_COUNT=1 BENCH_TIME="$BENCH_TIME")
+          for i in $(seq 1 "$BENCH_RUNS"); do
+            echo "::group::run $i of $BENCH_RUNS"
+            if [ "$IS_PR" = "true" ]; then
+              # Use this branch's Makefile so the bench recipe is identical for both sides.
+              # --no-print-directory: benchstat would parse "make: Entering directory" as a config line.
+              make --no-print-directory -C "$RUNNER_TEMP/base" -f "$GITHUB_WORKSPACE/Makefile" "${args[@]}" | tee -a bench/base.txt
+            fi
+            make "${args[@]}" | tee -a bench/head.txt
+            echo "::endgroup::"
+          done
+
+      - name: summarize
+        env:
+          SHARD: ${{ matrix.shard.name }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Benchmarks: $SHARD (go $(go env GOVERSION), $BENCH_RUNS runs x $BENCH_TIME)"
+            echo
+            if [ "$IS_PR" = "true" ]; then
+              echo "Base vs head on the same runner. Treat small deltas as noise."
+              echo
+              echo '```'
+              bin/benchstat base=bench/base.txt head=bench/head.txt
+              echo '```'
+            else
+              echo '```'
+              bin/benchstat bench/head.txt
+              echo '```'
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: artifact name
+        id: artifact
+        env:
+          SHARD: ${{ matrix.shard.name }}
+        run: echo "name=benchmarks-${GITHUB_EVENT_NAME}-${GITHUB_SHA}-$(echo "$SHARD" | tr -c 'A-Za-z0-9\n' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: upload results
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: bench/
+          retention-days: 90

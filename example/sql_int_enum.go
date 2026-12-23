@@ -34,41 +34,39 @@ var ErrInvalidImageType = errors.New("not a valid ImageType")
 
 const _ImageTypeName = "jpegjpgpngtiffgif"
 
-var _ImageTypeMap = map[ImageType]string{
-	ImageTypeJpeg: _ImageTypeName[0:4],
-	ImageTypeJpg:  _ImageTypeName[4:7],
-	ImageTypePng:  _ImageTypeName[7:10],
-	ImageTypeTiff: _ImageTypeName[10:14],
-	ImageTypeGif:  _ImageTypeName[14:17],
-}
+var _ImageTypeIndex = [...]uint8{0, 4, 7, 10, 14, 17}
 
 // String implements the Stringer interface.
 func (x ImageType) String() string {
-	if str, ok := _ImageTypeMap[x]; ok {
-		return str
+	if x < ImageTypeJpeg || x > ImageTypeGif {
+		return fmt.Sprintf("ImageType(%d)", x)
 	}
-	return fmt.Sprintf("ImageType(%d)", x)
+	return _ImageTypeName[_ImageTypeIndex[x]:_ImageTypeIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x ImageType) IsValid() bool {
-	_, ok := _ImageTypeMap[x]
-	return ok
+	return x >= ImageTypeJpeg && x <= ImageTypeGif
 }
 
-var _ImageTypeValue = map[string]ImageType{
-	_ImageTypeName[0:4]:   ImageTypeJpeg,
-	_ImageTypeName[4:7]:   ImageTypeJpg,
-	_ImageTypeName[7:10]:  ImageTypePng,
-	_ImageTypeName[10:14]: ImageTypeTiff,
-	_ImageTypeName[14:17]: ImageTypeGif,
+var _ImageTypeValue = [...]struct {
+	name  string
+	value ImageType
+}{
+	{_ImageTypeName[0:4], ImageTypeJpeg},
+	{_ImageTypeName[4:7], ImageTypeJpg},
+	{_ImageTypeName[7:10], ImageTypePng},
+	{_ImageTypeName[10:14], ImageTypeTiff},
+	{_ImageTypeName[14:17], ImageTypeGif},
 }
 
 // ParseImageType attempts to convert a string to a ImageType.
 func ParseImageType(name string) (ImageType, error) {
-	if x, ok := _ImageTypeValue[name]; ok {
-		return x, nil
+	for i := range _ImageTypeValue {
+		if _ImageTypeValue[i].name == name {
+			return _ImageTypeValue[i].value, nil
+		}
 	}
 	return ImageType(0), fmt.Errorf("%s is %w", name, ErrInvalidImageType)
 }
