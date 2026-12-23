@@ -1023,6 +1023,9 @@ func TestAllLookupTiersAndEdgeCases(t *testing.T) {
 	assertZeroAllocs(t, "SmallMixedStr.IsValid(miss)", func() { _ = SmallMixedStr("nope").IsValid() })
 	assertZeroAllocs(t, "ParseSmallMixedStr", func() { _, _ = ParseSmallMixedStr("Beta") })
 
+	// Exact hits and lowercase misses avoid both strings.ToLower and fmt.Errorf allocations;
+	// uppercase inputs still fall back to strings.ToLower.
+	assertZeroAllocs(t, "LargeStr.IsValid(hit)", func() { _ = LargeStrV0.IsValid() })
 	assertZeroAllocs(t, "LargeStr.IsValid(miss)", func() { _ = LargeStr("nope").IsValid() })
 }
 `
