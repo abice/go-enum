@@ -88,9 +88,15 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 	funcs := sprig.TxtFuncMap()
 
 	funcs["stringify"] = Stringify
-	funcs["mapify"] = Mapify
-	funcs["unmapify"] = Unmapify
-	funcs["namify"] = Namify
+	funcs["mapify"] = func(e Enum) (string, error) {
+		return mapifyForEnum(e, g.ForceLower, g.ForceUpper)
+	}
+	funcs["unmapify"] = func(e Enum, lowercase bool) (string, error) {
+		return unmapifyForEnum(e, lowercase, g.ForceLower, g.ForceUpper)
+	}
+	funcs["namify"] = func(e Enum) (string, error) {
+		return namifyForEnum(e, g.ForceLower, g.ForceUpper)
+	}
 	funcs["offset"] = Offset
 	funcs["quote"] = strconv.Quote
 	funcs["directVal"] = DirectValue
@@ -127,8 +133,10 @@ func (g *Generator) processUserTemplates() {
 	}
 }
 
-func (g *Generator) anySQLEnabled() bool {
-	return g.SQL || g.SQLNullStr || g.SQLInt || g.SQLNullInt
+// anySQLEnabledFor reports whether any SQL generation option applies to enum.
+// --sqlint only generates SQL methods for string enums.
+func (g *Generator) anySQLEnabledFor(enum *Enum) bool {
+	return g.SQL || g.SQLNullStr || g.SQLNullInt || (enum.Type == "string" && g.SQLInt)
 }
 
 // ParseAliases is used to add aliases to replace during name sanitization.
@@ -199,10 +207,10 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			continue
 		}
 
-		created++
-
-		// Determine parse method generation logic
-		parseNeeded := g.MustParse || g.Marshal || g.anySQLEnabled() || g.Flag
+		// Determine parse method generation logic. --sqlint only adds SQL methods to
+		// string enums, so it applies to SQL and parse generation only there.
+		anySQLEnabled := g.anySQLEnabledFor(enum)
+		parseNeeded := g.MustParse || g.Marshal || anySQLEnabled || g.Flag
 		generateParse := !g.NoParse || parseNeeded
 		parseIsPublic := !g.NoParse
 		parseName := "Parse"
@@ -210,8 +218,14 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			parseName = "parse"
 		}
 
+		if err := g.validateEnum(enum, generateParse); err != nil {
+			return nil, err
+		}
+
+		created++
+
 		// Determine if error variable is needed
-		generateError := generateParse || (enum.Type == "string" && g.SQLInt)
+		generateError := generateParse
 
 		data := map[string]any{
 			"enum":          enum,
@@ -227,7 +241,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"names":         g.Names,
 			"ptr":           g.Ptr,
 			"values":        g.Values,
-			"anySQLEnabled": g.anySQLEnabled(),
+			"anySQLEnabled": anySQLEnabled,
 			"sqlnullint":    g.SQLNullInt,
 			"sqlnullstr":    g.SQLNullStr,
 			"mustparse":     g.MustParse,

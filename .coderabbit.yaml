@@ -20,18 +20,21 @@ reviews:
     - path: "**/*"
       instructions: |
         - Apply the repository standards and intentional non-goals documented in REVIEW.md.
+        - **AST-only parsing (intentional non-goal):** `go-enum` parses Go source files using `go/parser` and `go/ast` only (never `go/types`) and intentionally matches predeclared Go types (`string`, `int`, `int8`..`int64`, `uint`, `uint8`..`uint64`, `byte`, `rune`, `uintptr`, `float32`, `float64`) by identifier spelling. Do NOT flag defects or architecture findings about shadowing predeclared type names (such as a package-level alias or type named `byte`, `int8`, `uint8`, or `string`), and do NOT request `go/types` type resolution.
+        - **Standard-library imports via `goimports` (intentional non-goal):** Generated code relies on `imports.Process` to add and prune stdlib imports; do NOT suggest aliasing standard-library packages (`fmt`, `errors`, `math`, `strconv`, `strings`) to defend against package-level type name collisions.
         - Focus on correctness, edge cases, flag interactions, template/API contracts, dead or redundant logic, and missing test coverage.
         - Skip pure formatting or cosmetic style nits already covered by gofmt, goimports, and .golangci.yml.
 
     - path: "generator/**/*.tmpl"
       instructions: |
-        - Check parity between numeric (generator/enum.tmpl), string (generator/enum_string.tmpl), and shared templates (generator/shared.tmpl, if present): methods, Null<Enum>.Scan/Value behavior, Set/Valid handling, overflow/NaN/Inf checks, AppendText value receiver, and error wrapping.
+        - Check parity between numeric (generator/enum.tmpl), string (generator/enum_string.tmpl), and shared templates (generator/go_enum_shared.tmpl, if present): methods, Null<Enum>.Scan/Value behavior, Set/Valid handling, overflow/NaN/Inf checks, AppendText value receiver, and error wrapping.
         - Verify flag combinations (--sql, --sqlint, --sqlnullstr, --sqlnullint, --noparse, --mustparse, --marshal, --flag, --names, --values, --no-iota) cannot emit duplicate methods, unused variables/helpers, or unused imports.
         - Check that local variable and helper names inside generated methods cannot shadow user enum type names.
 
     - path: "generator/*.go"
       instructions: |
         - Treat the template data map in generator/generator.go (including anySQLEnabled, generateParse, parseIsPublic, parseName, generateError) and exported Enum/EnumValue fields as a public contract for custom --template users. Flag changes that leave a template variable stale per enum or introduce redundant boolean clauses.
+        - Do not suggest `go/types` resolution or flag shadowed predeclared type identifiers (AST-only parsing is an intentional non-goal).
         - Verify With* option doc comments in generator/options.go accurately describe the GeneratorConfig field they set and the generated behavior they enable.
         - When adding or modifying flags/options, verify wiring across main.go, generator/options.go, generator/generator.go, README.md, and doc.go.
 
@@ -52,7 +55,7 @@ reviews:
         uses_linked_issues: false
         instructions: |
           Only applies when files under generator/ are modified.
-          Inspect numeric (generator/enum.tmpl), string (generator/enum_string.tmpl), and shared (generator/shared.tmpl, if present) templates alongside the template data map in generator/generator.go.
+          Inspect numeric (generator/enum.tmpl), string (generator/enum_string.tmpl), and shared (generator/go_enum_shared.tmpl, if present) templates alongside the template data map in generator/generator.go.
           Fail if:
           1. A behavioral fix or safety guard is applied to only one template when the same construct exists in the other, without explicit justification in the PR description.
           2. Combined SQL or parse flags (--sql, --sqlint, --sqlnullstr, --sqlnullint, --noparse) can emit duplicate methods, dead branches, or a per-enum template data key (such as anySQLEnabled or generateError) that disagrees with the methods actually generated for that enum type.

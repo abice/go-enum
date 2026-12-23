@@ -257,7 +257,7 @@ func (x *{{.enum.Name}}) UnmarshalText(text []byte) error {
 {{ template "_go_enum_appendText" . }}
 {{end}}
 
-{{ if or .sql .sqlnullint .sqlnullstr}}
+{{ if .anySQLEnabled }}
 {{ template "_go_enum_errNilPtr" . }}
 
 // Scan implements the Scanner interface.
