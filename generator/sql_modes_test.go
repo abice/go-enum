@@ -37,71 +37,91 @@ type Signal string
 // ENUM(Quiet=11, Loud)
 type Volume int
 `
-	for mask := range 1 << len(opts) {
-		dir := filepath.Join(root, fmt.Sprintf("flags%02d", mask))
-		require.NoError(t, os.Mkdir(dir, 0o700))
-		args := []Option{WithNoParse(), WithMarshal()}
-		for i, opt := range opts {
-			if mask&(1<<i) != 0 {
-				args = append(args, opt)
+	for _, marshal := range []bool{false, true} {
+		prefix := "nomarshal"
+		if marshal {
+			prefix = "marshal"
+		}
+		for mask := range 1 << len(opts) {
+			dir := filepath.Join(root, fmt.Sprintf("%s_flags%02d", prefix, mask))
+			require.NoError(t, os.Mkdir(dir, 0o700))
+			args := []Option{WithNoParse()}
+			if marshal {
+				args = append(args, WithMarshal())
 			}
-		}
-		g := NewGenerator(args...)
-		f, err := parser.ParseFile(g.fileSet, "probe.go", source, parser.ParseComments)
-		require.NoError(t, err)
-		out, err := g.Generate(f)
-		require.NoError(t, err)
-		write(dir, "probe.go", source)
-		write(dir, "probe_enum.go", string(out))
-		if mask == 0 {
-			require.NotContains(t, string(out), " Scan(")
-			continue
-		}
-		check := `package probe
+			for i, opt := range opts {
+				if mask&(1<<i) != 0 {
+					args = append(args, opt)
+				}
+			}
+			g := NewGenerator(args...)
+			f, err := parser.ParseFile(g.fileSet, "probe.go", source, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			generated := string(out)
+			if !marshal {
+				assert.NotContains(t, generated, "MarshalText")
+				assert.NotContains(t, generated, "MarshalJSON")
+				if mask&(sql|sqlNullStr|sqlNullInt) == 0 {
+					assert.NotContains(t, generated, "parseVolume")
+					assert.NotContains(t, generated, "ErrInvalidVolume")
+					assert.NotContains(t, generated, "func (x *Volume) Scan(")
+					assert.NotContains(t, generated, "func (x Volume) Value()")
+				}
+			}
+			write(dir, "probe.go", source)
+			write(dir, "probe_enum.go", generated)
+			if mask == 0 {
+				require.NotContains(t, generated, " Scan(")
+				continue
+			}
+			check := `package probe
 import "testing"
 
 func TestRoundTrip(t *testing.T) {
 	var x Signal
 	if err := x.Scan("Start"); err != nil || x != SignalStart { t.Fatalf("text: %s %v", x, err) }
 `
-		if mask&(sqlInt|sqlNullInt) != 0 { // --sqlint or --sqlnullint: integer SQL mapping
-			check += `
+			if mask&(sqlInt|sqlNullInt) != 0 { // --sqlint or --sqlnullint: integer SQL mapping
+				check += `
 	if err := x.Scan(int64(8)); err != nil || x != SignalStart { t.Fatalf("int: %s %v", x, err) }
 	if val, err := x.Value(); err != nil || val != int64(8) { t.Fatalf("ID: %v %v", val, err) }
 	if err := x.Scan(8.5); err == nil { t.Fatal("accepted fractional ID") }
 `
-		} else {
-			check += `
+			} else {
+				check += `
 	if val, err := x.Value(); err != nil || val != "Start" { t.Fatalf("text: %v %v", val, err) }
 	if err := x.Scan(int64(8)); err == nil { t.Fatal("integer on string-only enum") }
 `
-		}
-		if mask&(sql|sqlNullStr|sqlNullInt) != 0 { // --sqlint alone applies only to string enums.
-			kind := `"Loud"`
-			if mask&(sql|sqlNullStr) == 0 {
-				kind = "int64(12)"
 			}
-			check += `
+			if mask&(sql|sqlNullStr|sqlNullInt) != 0 { // --sqlint alone applies only to string enums.
+				kind := `"Loud"`
+				if mask&(sql|sqlNullStr) == 0 {
+					kind = "int64(12)"
+				}
+				check += `
 	if val, err := VolumeLoud.Value(); err != nil || val != ` + kind + ` { t.Fatalf("numeric: %v %v", val, err) }
 `
-		}
-		if mask&sqlNullInt != 0 {
-			check += `
+			}
+			if mask&sqlNullInt != 0 {
+				check += `
 	if val, err := NewNullSignal(SignalStart).Value(); err != nil || val != int64(8) { t.Fatalf("null int: %v %v", val, err) }
 	if val, err := NewNullVolume(VolumeLoud).Value(); err != nil || val != int64(12) { t.Fatalf("wrapped: %v %v", val, err) }
 `
-		}
-		if mask&sqlNullStr != 0 {
-			suffix := ""
-			if mask&sqlNullInt != 0 {
-				suffix = "Str"
 			}
-			check += `
+			if mask&sqlNullStr != 0 {
+				suffix := ""
+				if mask&sqlNullInt != 0 {
+					suffix = "Str"
+				}
+				check += `
 	if val, err := NewNullSignal` + suffix + `(SignalStart).Value(); err != nil || val != "Start" { t.Fatalf("nullable text: %v %v", val, err) }
 	if val, err := NewNullVolume` + suffix + `(nil).Value(); err != nil || val != nil { t.Fatalf("null: %v %v", val, err) }
 `
+			}
+			write(dir, "mode_test.go", check+"}\n")
 		}
-		write(dir, "mode_test.go", check+"}\n")
 	}
 
 	vetCmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
