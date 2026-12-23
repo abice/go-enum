@@ -133,10 +133,34 @@ func (g *Generator) processUserTemplates() {
 	}
 }
 
-// anySQLEnabledFor reports whether any SQL generation option applies to enum.
-// --sqlint only generates SQL methods for string enums.
-func (g *Generator) anySQLEnabledFor(enum *Enum) bool {
-	return g.SQL || g.SQLNullStr || g.SQLNullInt || (enum.Type == "string" && g.SQLInt)
+type enumSQLMode struct {
+	enabled        bool
+	scanInt        bool
+	valueAsInt     bool
+	nullEnabled    bool
+	nullValueAsInt bool
+	nullStrEnabled bool
+}
+
+// sqlModeFor computes the per-enum SQL generation flags.
+// --sqlint selects an integer SQL mapping for string enums only, while
+// --sqlnullint also requires the enum itself to scan integer IDs.
+func (g *Generator) sqlModeFor(enum *Enum) enumSQLMode {
+	isString := enum.Type == "string"
+	nullEnabled := g.SQLNullInt || g.SQLNullStr
+	enabled := g.SQL || nullEnabled || (isString && g.SQLInt)
+	scanInt := g.SQLNullInt || (isString && g.SQLInt)
+	// Preserve numeric enums' text Value when explicitly requested.
+	// String enums need the integer mapping for Null<Enum>.Value.
+	valueAsInt := scanInt && (isString || (!g.SQL && !g.SQLNullStr))
+	return enumSQLMode{
+		enabled:        enabled,
+		scanInt:        scanInt,
+		valueAsInt:     valueAsInt,
+		nullEnabled:    nullEnabled,
+		nullValueAsInt: g.SQLNullInt,
+		nullStrEnabled: g.SQLNullInt && g.SQLNullStr,
+	}
 }
 
 // ParseAliases is used to add aliases to replace during name sanitization.
@@ -209,8 +233,8 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 
 		// Determine parse method generation logic. --sqlint only adds SQL methods to
 		// string enums, so it applies to SQL and parse generation only there.
-		anySQLEnabled := g.anySQLEnabledFor(enum)
-		parseNeeded := g.MustParse || g.Marshal || anySQLEnabled || g.Flag
+		sqlMode := g.sqlModeFor(enum)
+		parseNeeded := g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
 		generateParse := !g.NoParse || parseNeeded
 		parseIsPublic := !g.NoParse
 		parseName := "Parse"
@@ -241,7 +265,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"names":         g.Names,
 			"ptr":           g.Ptr,
 			"values":        g.Values,
-			"anySQLEnabled": anySQLEnabled,
+			"anySQLEnabled": sqlMode.enabled,
 			"sqlnullint":    g.SQLNullInt,
 			"sqlnullstr":    g.SQLNullStr,
 			"mustparse":     g.MustParse,
@@ -249,10 +273,16 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"forceupper":    g.ForceUpper,
 			"noparse":       g.NoParse,
 			// Computed values for cleaner templates
-			"generateParse": generateParse,
-			"parseIsPublic": parseIsPublic,
-			"parseName":     parseName,
-			"generateError": generateError,
+			"generateParse":     generateParse,
+			"parseIsPublic":     parseIsPublic,
+			"parseName":         parseName,
+			"generateError":     generateError,
+			"sqlEnabled":        sqlMode.enabled,
+			"sqlScanInt":        sqlMode.scanInt,
+			"sqlValueAsInt":     sqlMode.valueAsInt,
+			"sqlNullEnabled":    sqlMode.nullEnabled,
+			"sqlNullValueAsInt": sqlMode.nullValueAsInt,
+			"sqlNullStrEnabled": sqlMode.nullStrEnabled,
 		}
 
 		templateName := "enum"
