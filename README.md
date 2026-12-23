@@ -33,6 +33,7 @@ An enum generator for Go that creates type-safe enumerations with useful methods
 - [Command options](#command-options)
 - [Syntax](#syntax)
 - [Examples](#example)
+- [Custom templates](#custom-templates)
 
 ## Requirements
 
@@ -556,3 +557,44 @@ func (x *Color) UnmarshalText(text []byte) error {
  return nil
 }
 ```
+
+## Custom templates
+
+Pass one or more template files with `--template` / `-t` (see [`example/user_template.tmpl`](./example/user_template.tmpl)). Additional custom templates are executed once per enum in alphabetical order of template name. If a custom template overrides the built-in `header` template, it executes once per file instead and receives only the header context keys: `package`, `version`, `revision`, `buildDate`, `builtBy`, `buildTags`, and `jsonpkg`.
+
+Each per-enum execution receives the following context keys:
+
+#### Enum metadata
+
+- `enum` (`*generator.Enum`): Discovered enum metadata with exported fields `Name`, `Prefix`, `Type`, `Values` (`[]generator.EnumValue` with `RawName`, `Name`, `PrefixedName`, `ValueStr`, `ValueInt`, `Comment`), and `Comment`.
+- `name` (`string`): Enum type name.
+
+#### Generator option booleans
+
+These reflect the configured `GeneratorConfig` options (and corresponding CLI flags):
+
+- `lowercase` (reflects `GeneratorConfig.LowercaseLookup`, which the CLI enables when either `--lower` or `--nocase` is passed; templates should not treat it as the raw `--lower` flag alone)
+- `nocase`
+- `nocomments`
+- `noIota`
+- `marshal`
+- `sql`
+- `sqlint`
+- `sqlnullint`
+- `sqlnullstr`
+- `flag`
+- `names`
+- `ptr`
+- `values`
+- `mustparse`
+- `forcelower`
+- `forceupper`
+- `noparse`
+
+#### Per-enum computed values
+
+- `anySQLEnabled` (`bool`): `true` when SQL methods are generated **for the current enum**. For numeric enums, this is `true` only when `--sql`, `--sqlnullstr`, or `--sqlnullint` is enabled; `--sqlint` applies only to `string` enums (so `anySQLEnabled` is `false` for numeric enums when only `--sqlint` is set, while the raw `sqlint` key still reflects the CLI flag).
+- `generateParse` (`bool`): `true` when a parse function is generated for the current enum (omitted when `--noparse` is set and none of `--mustparse`, `--marshal`, `--flag`, or an applicable SQL option via `anySQLEnabled` requires it).
+- `parseIsPublic` (`bool`): `true` when the parse function is exported (`!noparse`).
+- `parseName` (`string`): `"Parse"` when exported, or `"parse"` when unexported (`--noparse` combined with a parse-dependent feature).
+- `generateError` (`bool`): `true` when `ErrInvalid<Enum>` is generated for the current enum (matches `generateParse`).

@@ -900,6 +900,264 @@ type Number int
 	assert.Regexp(t, `parseNumber\([^)]+\)`, outputStr)
 }
 
+// TestNoParseWithSQLIntOmitsNumericParse tests that --sqlint, which only adds SQL
+// methods to string enums, does not keep the parse code of numeric enums.
+func TestNoParseWithSQLIntOmitsNumericParse(t *testing.T) {
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+
+// ENUM(alpha, beta, gamma)
+type Greek string
+`
+	g := NewGenerator(WithNoParse(), WithSQLInt())
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	require.NotNil(t, output)
+
+	outputStr := string(output)
+
+	// The numeric enum has no SQL methods, so nothing needs its parser.
+	assert.NotContains(t, outputStr, "func ParseNumber(")
+	assert.NotContains(t, outputStr, "func parseNumber(")
+	assert.NotContains(t, outputStr, "var _NumberValue")
+	assert.NotContains(t, outputStr, "ErrInvalidNumber")
+	assert.NotContains(t, outputStr, "errNumberNilPtr")
+	assert.NotContains(t, outputStr, "func (x *Number) Scan(")
+	assert.NotContains(t, outputStr, "func (x Number) Value(")
+	assert.Contains(t, outputStr, "func (x Number) String()")
+	assert.Contains(t, outputStr, "func (x Number) IsValid()")
+
+	// The string enum keeps its SQL integer methods and the unexported parser they use.
+	assert.NotContains(t, outputStr, "func ParseGreek(")
+	assert.Contains(t, outputStr, "func parseGreek(")
+	assert.Contains(t, outputStr, "var _GreekValue")
+	assert.Contains(t, outputStr, "var errGreekNilPtr")
+	assert.Contains(t, outputStr, "func (x *Greek) Scan(")
+	assert.Contains(t, outputStr, "func (x Greek) Value(")
+	assert.Contains(t, outputStr, "ErrInvalidGreek")
+}
+
+// TestNoParseWithSQLIntNumericOnly verifies an isolated numeric enum file with
+// --noparse --sqlint emits clean imports and omits all parse and SQL artifacts.
+func TestNoParseWithSQLIntNumericOnly(t *testing.T) {
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+`
+	g := NewGenerator(WithNoParse(), WithSQLInt())
+	f, err := parser.ParseFile(g.fileSet, "number.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	require.NotNil(t, output)
+
+	outputStr := string(output)
+	assert.NotContains(t, outputStr, "func ParseNumber(")
+	assert.NotContains(t, outputStr, "func parseNumber(")
+	assert.NotContains(t, outputStr, "var _NumberValue")
+	assert.NotContains(t, outputStr, "ErrInvalidNumber")
+	assert.NotContains(t, outputStr, "errNumberNilPtr")
+	assert.NotContains(t, outputStr, "func (x *Number) Scan(")
+	assert.NotContains(t, outputStr, "func (x Number) Value(")
+	assert.Contains(t, outputStr, "func (x Number) String()")
+	assert.Contains(t, outputStr, "func (x Number) IsValid()")
+
+	parsed, err := parser.ParseFile(token.NewFileSet(), "number_enum.go", output, 0)
+	require.NoError(t, err)
+	var importsList []string
+	for _, imp := range parsed.Imports {
+		importsList = append(importsList, imp.Path.Value)
+	}
+	assert.Equal(t, []string{`"fmt"`}, importsList)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n\ngo 1.26\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "number.go"), []byte(input), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "number_enum.go"), output, 0o600))
+
+	cmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GOWORK=off")
+	res, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", res)
+}
+
+// TestNoParseWithSQLAndOtherFlagsNumeric tests interacting flag combinations on a numeric enum.
+func TestNoParseWithSQLAndOtherFlagsNumeric(t *testing.T) {
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+`
+	cases := []struct {
+		name        string
+		opts        []Option
+		contains    []string
+		notContains []string
+	}{
+		{
+			name: "noparse and sqlnullint",
+			opts: []Option{WithNoParse(), WithSQLNullInt()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+				"type NullNumber struct",
+			},
+			notContains: []string{"func ParseNumber("},
+		},
+		{
+			name: "noparse and sqlnullstr",
+			opts: []Option{WithNoParse(), WithSQLNullStr()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+				"type NullNumber struct",
+			},
+			notContains: []string{"func ParseNumber("},
+		},
+		{
+			name: "noparse sqlint and sql",
+			opts: []Option{WithNoParse(), WithSQLInt(), WithSQLDriver()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+			},
+			notContains: []string{"func ParseNumber("},
+		},
+		{
+			name: "noparse sqlint and marshal",
+			opts: []Option{WithNoParse(), WithSQLInt(), WithMarshal()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) UnmarshalText(",
+			},
+			notContains: []string{
+				"func ParseNumber(",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+				"errNumberNilPtr",
+			},
+		},
+		{
+			name: "noparse sqlint and flag",
+			opts: []Option{WithNoParse(), WithSQLInt(), WithFlag()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) Set(",
+			},
+			notContains: []string{
+				"func ParseNumber(",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+				"errNumberNilPtr",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotNil(t, output)
+
+			outputStr := string(output)
+			for _, want := range tc.contains {
+				assert.Contains(t, outputStr, want)
+			}
+			for _, forbid := range tc.notContains {
+				assert.NotContains(t, outputStr, forbid)
+			}
+		})
+	}
+}
+
+// TestAnySQLEnabledPerEnumTemplateData verifies custom templates see per-enum anySQLEnabled values.
+func TestAnySQLEnabledPerEnumTemplateData(t *testing.T) {
+	dir := t.TempDir()
+	tmplPath := filepath.Join(dir, "sql_flag.tmpl")
+	require.NoError(t, os.WriteFile(tmplPath, []byte("const {{.enum.Name}}HasSQL = {{.anySQLEnabled}}\n"), 0o600))
+
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+
+// ENUM(alpha, beta, gamma)
+type Greek string
+`
+	cases := []struct {
+		name     string
+		opts     []Option
+		numSQL   string
+		greekSQL string
+	}{
+		{
+			name:     "sqlint only",
+			opts:     []Option{WithSQLInt()},
+			numSQL:   "false",
+			greekSQL: "true",
+		},
+		{
+			name:     "noparse and sqlint",
+			opts:     []Option{WithNoParse(), WithSQLInt()},
+			numSQL:   "false",
+			greekSQL: "true",
+		},
+		{
+			name:     "sql driver",
+			opts:     []Option{WithSQLDriver()},
+			numSQL:   "true",
+			greekSQL: "true",
+		},
+		{
+			name:     "sqlnullint",
+			opts:     []Option{WithSQLNullInt()},
+			numSQL:   "true",
+			greekSQL: "true",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := append([]Option{WithTemplates(tmplPath)}, tc.opts...)
+			g := NewGenerator(opts...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			outputStr := string(output)
+
+			assert.Contains(t, outputStr, "const NumberHasSQL = "+tc.numSQL)
+			assert.Contains(t, outputStr, "const GreekHasSQL = "+tc.greekSQL)
+		})
+	}
+}
+
 // TestNoParseWithFlagCreatesUnexported tests that NoParse with Flag creates unexported parse
 func TestNoParseWithFlagCreatesUnexported(t *testing.T) {
 	input := `package test
