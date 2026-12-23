@@ -151,6 +151,11 @@ like always, and specify the `--sqlint` flag.  Those values will be then used to
 This might be helpful for things like swagger docs where you want the same type being used on the api layer, as you do in the
 sql layer, and not have swagger assume that your enumerations are integers, but are in fact strings!
 
+For a string enum, `--sqlint` or `--sqlnullint` selects integer storage even when
+combined with `--sql` or `--sqlnullstr`. The `--sqlnullstr` wrapper still writes
+text (use `Null<Enum>Str` when both nullable flags are set). `--sqlint` alone
+does not add SQL methods to numeric enums.
+
 For string enums stored as integers, `Scan` tries the enum name first for strings and byte slices, then a decimal integer.
 It rejects non-finite values and numbers outside the `int64` range. It also rejects fractional floats so that
 truncation cannot silently select a different name. For example, after regenerating a string enum with `--sqlint`,
@@ -593,7 +598,13 @@ These reflect the configured `GeneratorConfig` options (and corresponding CLI fl
 
 #### Per-enum computed values
 
-- `anySQLEnabled` (`bool`): `true` when SQL methods are generated **for the current enum**. For numeric enums, this is `true` only when `--sql`, `--sqlnullstr`, or `--sqlnullint` is enabled; `--sqlint` applies only to `string` enums (so `anySQLEnabled` is `false` for numeric enums when only `--sqlint` is set, while the raw `sqlint` key still reflects the CLI flag).
+- `anySQLEnabled` (`bool`): `true` when SQL methods are generated **for the current enum** (equivalent to `sqlEnabled`). For numeric enums, this is `true` only when `--sql`, `--sqlnullstr`, or `--sqlnullint` is enabled; `--sqlint` applies only to `string` enums (so `anySQLEnabled` is `false` for numeric enums when only `--sqlint` is set, while the raw `sqlint` key still reflects the CLI flag).
+- `sqlEnabled` (`bool`): `true` when `Scan` and `Value` methods are generated for the current enum (same value as `anySQLEnabled`: `--sql`, `--sqlnullstr`, or `--sqlnullint` for any enum, plus `--sqlint` for `string` enums).
+- `sqlScanInt` (`bool`): `true` when `Scan` accepts integer values parsed from strings/IDs for the current enum (`--sqlnullint` for any enum, or `--sqlint` for `string` enums).
+- `sqlValueAsInt` (`bool`): `true` when `Value()` writes an integer rather than a string for the current enum. For `string` enums, this is `true` whenever `sqlScanInt` is `true` (`--sqlint` or `--sqlnullint` takes precedence over `--sql`/`--sqlnullstr`). For numeric enums, this is `true` only when `--sqlnullint` is enabled without `--sql` or `--sqlnullstr`.
+- `sqlNullEnabled` (`bool`): `true` when `Null<Enum>` is generated (`--sqlnullint` or `--sqlnullstr`).
+- `sqlNullValueAsInt` (`bool`): `true` when `Null<Enum>.Value()` writes an integer (`--sqlnullint`).
+- `sqlNullStrEnabled` (`bool`): `true` when the secondary text-writing wrapper `Null<Enum>Str` is generated (`--sqlnullint` and `--sqlnullstr` both enabled).
 - `generateParse` (`bool`): `true` when a parse function is generated for the current enum (omitted when `--noparse` is set and none of `--mustparse`, `--marshal`, `--flag`, or an applicable SQL option via `anySQLEnabled` requires it).
 - `parseIsPublic` (`bool`): `true` when the parse function is exported (`!noparse`).
 - `parseName` (`string`): `"Parse"` when exported, or `"parse"` when unexported (`--noparse` combined with a parse-dependent feature).
