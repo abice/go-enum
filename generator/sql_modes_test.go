@@ -102,12 +102,44 @@ func TestRoundTrip(t *testing.T) {
 				}
 				check += `
 	if val, err := VolumeLoud.Value(); err != nil || val != ` + kind + ` { t.Fatalf("numeric: %v %v", val, err) }
+	var v Volume
+	if err := v.Scan("Loud"); err != nil || v != VolumeLoud { t.Fatalf("numeric text: %v %v", v, err) }
+	if err := v.Scan(int64(11)); err != nil || v != VolumeQuiet { t.Fatalf("numeric int: %v %v", v, err) }
+`
+				if mask&sqlNullInt != 0 {
+					check += `
+	if err := v.Scan("12"); err != nil || v != VolumeLoud { t.Fatalf("numeric decimal string: %v %v", v, err) }
+`
+				} else {
+					check += `
+	if err := v.Scan("12"); err == nil { t.Fatal("accepted decimal string without sqlnullint") }
+`
+				}
+				check += `
+	if err := v.Scan("bogus"); err == nil { t.Fatal("accepted invalid numeric text") }
+	if err := v.Scan(true); err == nil { t.Fatal("accepted invalid numeric type") }
 `
 			}
 			if mask&sqlNullInt != 0 {
 				check += `
 	if val, err := NewNullSignal(SignalStart).Value(); err != nil || val != int64(8) { t.Fatalf("null int: %v %v", val, err) }
 	if val, err := NewNullVolume(VolumeLoud).Value(); err != nil || val != int64(12) { t.Fatalf("wrapped: %v %v", val, err) }
+	if ns := NewNullSignal(int64(999)); ns.Valid {
+		t.Fatalf("unmapped signal ID marked valid: %+v", ns)
+	} else if val, err := ns.Value(); err != nil || val != nil {
+		t.Fatalf("invalid null signal ID Value() = %v, %v", val, err)
+	}
+	if ns := NewNullSignal("bogus"); ns.Valid {
+		t.Fatalf("invalid signal text marked valid: %+v", ns)
+	}
+	if nv := NewNullVolume("bogus"); nv.Valid {
+		t.Fatalf("invalid volume text marked valid: %+v", nv)
+	} else if val, err := nv.Value(); err != nil || val != nil {
+		t.Fatalf("invalid null volume Value() = %v, %v", val, err)
+	}
+	if nv := NewNullVolume(true); nv.Valid {
+		t.Fatalf("invalid volume type marked valid: %+v", nv)
+	}
 `
 			}
 			if mask&sqlNullStr != 0 {
@@ -118,6 +150,16 @@ func TestRoundTrip(t *testing.T) {
 				check += `
 	if val, err := NewNullSignal` + suffix + `(SignalStart).Value(); err != nil || val != "Start" { t.Fatalf("nullable text: %v %v", val, err) }
 	if val, err := NewNullVolume` + suffix + `(nil).Value(); err != nil || val != nil { t.Fatalf("null: %v %v", val, err) }
+	if ns := NewNullSignal` + suffix + `("bogus"); ns.Valid {
+		t.Fatalf("invalid nullable signal text marked valid: %+v", ns)
+	} else if val, err := ns.Value(); err != nil || val != nil {
+		t.Fatalf("invalid nullable signal Value() = %v, %v", val, err)
+	}
+	if nv := NewNullVolume` + suffix + `("bogus"); nv.Valid {
+		t.Fatalf("invalid nullable volume text marked valid: %+v", nv)
+	} else if val, err := nv.Value(); err != nil || val != nil {
+		t.Fatalf("invalid nullable volume Value() = %v, %v", val, err)
+	}
 `
 			}
 			write(dir, "mode_test.go", check+"}\n")
