@@ -126,6 +126,10 @@ func (x *ImageType) UnmarshalText(text []byte) error
 
 If you find that the options given are not adequate for your use case, there is an option to add a custom template (`-t` flag) to the processing engine so that your custom code can be created!
 
+Enums whose enumerators share a value (including SQL integer mappings under `--sqlint`/`--sqlnullint`) or emit colliding serialized names are rejected, because the generated lookups require unique keys. If your template redefines the built-in `enum` or `enum_string` template, those lookup uniqueness checks are skipped for the enum types your template renders, since your template decides which lookups are generated.
+
+An enumerator without an explicit value is rejected as well when the value that follows the previous one is larger than the largest value the enum's type can hold, instead of emitting a constant that overflows the type or wrapping around to the smallest value. That largest value is the one of the declared type for `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `rune`, and `byte`. Every other type keeps the `int64`/`uint64` limit of the parsed values, which includes `int`, `uint`, and `uintptr`, whose width depends on the platform. A skipped enumerator (`_`) of a string enum is exempt, because it is left out of the SQL integer maps and needs no integer value; the values stay exhausted until an explicit integer resets them.
+
 ## Now with string typed enums
 
 ```go

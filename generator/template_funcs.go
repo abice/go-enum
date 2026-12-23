@@ -3,6 +3,7 @@ package generator
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -138,13 +139,25 @@ func namifyStringEnum(e Enum) (ret string, err error) {
 	return
 }
 
+// Offset returns what has to be added to iota so that the enumerator at index
+// gets its parsed value: that value minus index.
+//
+// The subtraction is exact. When the result does not fit in the type of the
+// parsed value, the true decimal number is returned instead of one that
+// wrapped around. The Go compiler evaluates constant expressions with
+// arbitrary precision, so `iota + <offset>` still yields the parsed value,
+// and only that result has to fit the enum type.
 func Offset(index int, enumType string, val EnumValue) (strResult string) {
-	if strings.HasPrefix(enumType, "u") {
+	i := big.NewInt(int64(index))
+	switch v := val.ValueInt.(type) {
+	case uint64:
 		// Unsigned
-		return strconv.FormatUint(val.ValueInt.(uint64)-uint64(index), 10)
-	} else {
+		return new(big.Int).Sub(new(big.Int).SetUint64(v), i).String()
+	case int64:
 		// Signed
-		return strconv.FormatInt(val.ValueInt.(int64)-int64(index), 10)
+		return new(big.Int).Sub(new(big.Int).SetInt64(v), i).String()
+	default:
+		panic(fmt.Sprintf("offset: enum value of type %s has unsupported value type %T", enumType, val.ValueInt))
 	}
 }
 
@@ -198,4 +211,24 @@ var knownIntSpecs = map[string]intTypeSpec{
 
 func intSpec(enumType string) intTypeSpec {
 	return knownIntSpecs[enumType]
+}
+
+// maxEnumValue returns the largest value an enumerator of the given enum type
+// can hold, and the name of the type whose largest value that is.
+//
+// For the predeclared integer types of a fixed width, that is the largest
+// value of the declared type. For any other enum type, it is the largest
+// value of the type the parsed values are stored in, int64 or, when unsigned
+// is set, uint64: the SQL integer values of a string enum, the values of a
+// float or named type, and the values of int, uint and uintptr, whose width
+// depends on the platform the generated code is compiled for.
+func maxEnumValue(enumType string, unsigned bool) (uint64, string) {
+	if spec := intSpec(enumType); spec.Known && spec.FixedWidth {
+		return spec.MaxPositive, enumType
+	}
+
+	if unsigned {
+		return math.MaxUint64, "uint64"
+	}
+	return math.MaxInt64, "int64"
 }
