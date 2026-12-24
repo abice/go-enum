@@ -9,6 +9,7 @@ This document defines review expectations for human reviewers and automated revi
 - **Intentional architectural non-goals (do not flag as defects):**
   - **AST-only parsing:** `go-enum` inspects Go source files using `go/parser` and `go/ast` without `go/types`, and matches predeclared types (such as `"string"`, `"int8"`, `"uint64"`) by identifier spelling. Do not require `go/types` resolution for shadowed predeclared identifiers.
   - **Standard-library imports via `goimports`:** Generated code relies on `golang.org/x/tools/imports` (`imports.Process`) to add and prune standard-library imports. Do not suggest aliasing standard-library packages (`fmt`, `errors`, `math`, `strconv`, `strings`) to defend against package-level type name collisions.
+  - **Predeclared identifiers in generated code (including `any`):** Generated methods intentionally use Go predeclared identifiers (`any`, `string`, `bool`, `byte`, `error`, etc.) — including `any` in `Scan`, `Get`, `NewNull<Enum>`, `NewNull<Enum>Str`, and `UnmarshalJSON` to satisfy `golangci-lint`'s `modernize` check (`exclusions.generated: disable`). Do not flag package-local shadowing of `any` (or other predeclared identifiers) or suggest reverting `any` to `interface{}`.
 
 ## Generated Artifacts & Snapshots
 
