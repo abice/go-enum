@@ -68,7 +68,7 @@ func ParseJobState(name string) (JobState, error) {
 var errJobStateNilPtr = errors.New("value pointer is nil") // one per type for package clashes
 
 // Scan implements the Scanner interface.
-func (x *JobState) Scan(value interface{}) (err error) {
+func (x *JobState) Scan(value any) (err error) {
 	if value == nil {
 		*x = JobState(0)
 		return
@@ -170,13 +170,14 @@ type NullJobState struct {
 	Valid    bool
 }
 
-func NewNullJobState(val interface{}) (x NullJobState) {
-	x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
+func NewNullJobState(val any) (x NullJobState) {
+	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
+	_ = err            // make any errcheck linters happy
 	return
 }
 
 // Scan implements the Scanner interface.
-func (x *NullJobState) Scan(value interface{}) (err error) {
+func (x *NullJobState) Scan(value any) (err error) {
 	if value == nil {
 		x.JobState, x.Valid = JobState(0), false
 		return

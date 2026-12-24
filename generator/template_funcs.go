@@ -87,12 +87,12 @@ func UnmapifyStringEnum(e Enum, lowercase bool) (ret string, err error) {
 	}
 	for _, val := range e.Values {
 		if val.Name != skipHolder {
-			_, err = builder.WriteString(fmt.Sprintf("%q:%s,\n", val.ValueStr, val.PrefixedName))
+			_, err = fmt.Fprintf(&builder, "%q:%s,\n", val.ValueStr, val.PrefixedName)
 			if err != nil {
 				return
 			}
 			if lowercase && strings.ToLower(val.ValueStr) != val.ValueStr {
-				_, err = builder.WriteString(fmt.Sprintf("%q:%s,\n", strings.ToLower(val.ValueStr), val.PrefixedName))
+				_, err = fmt.Fprintf(&builder, "%q:%s,\n", strings.ToLower(val.ValueStr), val.PrefixedName)
 				if err != nil {
 					return
 				}
@@ -166,12 +166,15 @@ func DirectValue(enumType string, val EnumValue) (strResult string) {
 	if enumType == "string" {
 		return strconv.Quote(val.ValueStr)
 	}
-	if strings.HasPrefix(enumType, "u") {
+	switch v := val.ValueInt.(type) {
+	case uint64:
 		// Unsigned
-		return strconv.FormatUint(val.ValueInt.(uint64), 10)
-	} else {
+		return strconv.FormatUint(v, 10)
+	case int64:
 		// Signed
-		return strconv.FormatInt(val.ValueInt.(int64), 10)
+		return strconv.FormatInt(v, 10)
+	default:
+		panic(fmt.Sprintf("directVal: enum value of type %s has unsupported value type %T", enumType, val.ValueInt))
 	}
 }
 

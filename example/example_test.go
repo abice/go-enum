@@ -34,7 +34,7 @@ var makeTests = []struct {
 	input         string
 	output        *makeTest
 	errorExpected bool
-	err           error
+	errMsg        string
 	caseChanged   bool
 }{
 	{
@@ -42,63 +42,54 @@ var makeTests = []struct {
 		input:         `{"make":"Toyota"}`,
 		output:        &makeTest{M: MakeToyota},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "chevy",
 		input:         `{"make":"Chevy"}`,
 		output:        &makeTest{M: MakeChevy},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "ford",
 		input:         `{"make":"Ford"}`,
 		output:        &makeTest{M: MakeFord},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "tesla",
 		input:         `{"make":"Tesla"}`,
 		output:        &makeTest{M: MakeTesla},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "hyundai",
 		input:         `{"make":"Hyundai"}`,
 		output:        &makeTest{M: MakeHyundai},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "nissan",
 		input:         `{"make":"Nissan"}`,
 		output:        &makeTest{M: MakeNissan},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "jaguar",
 		input:         `{"make":"Jaguar"}`,
 		output:        &makeTest{M: MakeJaguar},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "audi",
 		input:         `{"make":"Audi"}`,
 		output:        &makeTest{M: MakeAudi},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "AUDI",
 		input:         `{"make":"AUDI"}`,
 		output:        &makeTest{M: MakeAudi},
 		errorExpected: false,
-		err:           nil,
 		caseChanged:   true,
 	},
 	{
@@ -106,28 +97,25 @@ var makeTests = []struct {
 		input:         `{"make":"BMW"}`,
 		output:        &makeTest{M: MakeBMW},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "mercedes",
 		input:         `{"make":"Mercedes-Benz"}`,
 		output:        &makeTest{M: MakeMercedesBenz},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "volkswagon",
 		input:         `{"make":"Volkswagon"}`,
 		output:        &makeTest{M: MakeVolkswagon},
 		errorExpected: false,
-		err:           nil,
 	},
 	{
 		name:          "porsche",
 		input:         `{"make":"Porsche"}`,
 		output:        &makeTest{M: MakeVolkswagon},
 		errorExpected: true,
-		err:           errors.New("Porsche is not a valid Make, try [Toyota, Chevy, Ford, Tesla, Hyundai, Nissan, Jaguar, Audi, BMW, Mercedes-Benz, Volkswagon]"),
+		errMsg:        "Porsche is not a valid Make, try [Toyota, Chevy, Ford, Tesla, Hyundai, Nissan, Jaguar, Audi, BMW, Mercedes-Benz, Volkswagon]",
 	},
 }
 
@@ -149,7 +137,7 @@ func TestMakeUnmarshal(t *testing.T) {
 				}
 			} else {
 				require.Error(tt, err)
-				assert.EqualError(tt, err, test.err.Error())
+				assert.EqualError(tt, err, test.errMsg)
 			}
 		})
 	}

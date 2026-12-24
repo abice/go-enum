@@ -192,7 +192,7 @@ func ParseAliases(aliases []string) (map[string]string, error) {
 func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 	f, err := g.parseFile(inputFile)
 	if err != nil {
-		return nil, fmt.Errorf("generate: error parsing input file '%s': %s", inputFile, err)
+		return nil, fmt.Errorf("generate: error parsing input file '%s': %w", inputFile, err)
 	}
 	return g.Generate(f)
 }
@@ -316,7 +316,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 
 	formatted, err := imports.Process(pkg, vBuff.Bytes(), nil)
 	if err != nil {
-		err = fmt.Errorf("generate: error formatting code %s\n\n%s", err, vBuff.String())
+		err = fmt.Errorf("generate: error formatting code %w\n\n%s", err, vBuff.String())
 	}
 	return formatted, err
 }

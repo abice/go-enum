@@ -1,6 +1,7 @@
 package example
 
 import (
+	"context"
 	"database/sql"
 	driver "database/sql/driver"
 	"testing"
@@ -35,7 +36,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getImageType(conn)
+				status, err := getImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.Equal(t, ImageTypeJpeg, status)
 			},
@@ -55,7 +56,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.False(t, status.Valid)
 			},
@@ -75,7 +76,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getImageType(conn)
+				status, err := getImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.Equal(t, ImageTypePng, status)
 			},
@@ -95,7 +96,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -116,7 +117,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -137,7 +138,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -158,7 +159,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -179,7 +180,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -201,7 +202,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -223,7 +224,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -245,7 +246,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -267,7 +268,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullImageType(conn)
+				status, err := getNullImageType(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ImageTypePng, status.ImageType)
@@ -285,7 +286,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setImageType(conn, ImageTypeTiff)
+				err := setImageType(t.Context(), conn, ImageTypeTiff)
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -301,7 +302,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setImageType(conn, NewNullImageType(ImageTypeTiff))
+				err := setImageType(t.Context(), conn, NewNullImageType(ImageTypeTiff))
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -317,7 +318,7 @@ func TestExampleSQLIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setImageType(conn, NullImageType{})
+				err := setImageType(t.Context(), conn, NullImageType{})
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -350,18 +351,18 @@ func TestExampleSQLIntOnly(t *testing.T) {
 	}
 }
 
-func getImageType(db *sql.DB) (state ImageType, err error) {
-	err = db.QueryRow(imageTypeSelect, hardcodedProjectID).Scan(&state)
+func getImageType(ctx context.Context, db *sql.DB) (state ImageType, err error) {
+	err = db.QueryRowContext(ctx, imageTypeSelect, hardcodedProjectID).Scan(&state)
 	return
 }
 
-func getNullImageType(db *sql.DB) (state NullImageType, err error) {
-	err = db.QueryRow(imageTypeSelect, hardcodedProjectID).Scan(&state)
+func getNullImageType(ctx context.Context, db *sql.DB) (state NullImageType, err error) {
+	err = db.QueryRowContext(ctx, imageTypeSelect, hardcodedProjectID).Scan(&state)
 	return
 }
 
-func setImageType(db *sql.DB, state any) error {
-	_, err := db.Exec(imageTypeUpdate, state, hardcodedProjectID)
+func setImageType(ctx context.Context, db *sql.DB, state any) error {
+	_, err := db.ExecContext(ctx, imageTypeUpdate, state, hardcodedProjectID)
 	return err
 }
 
@@ -372,9 +373,9 @@ func TestSQLIntExtras(t *testing.T) {
 	assert.Error(t, err, "Should have had an error parsing a non status")
 
 	var (
-		intVal        int       = 3
-		strVal        string    = "png"
-		enumVal       ImageType = ImageTypeGif
+		intVal        = 3
+		strVal        = "png"
+		enumVal       = ImageTypeGif
 		nullInt       *int
 		nullInt64     *int64
 		nullUint      *uint

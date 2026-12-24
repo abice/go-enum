@@ -934,7 +934,7 @@ type Environment string
 			},
 			checkOutput: func(t *testing.T, content string) {
 				assert.Contains(t, content, "MarshalText()")
-				assert.Contains(t, content, "Scan(value interface{})")
+				assert.Contains(t, content, "Scan(value any)")
 				assert.Contains(t, content, "EnvironmentNames()")
 				assert.Contains(t, content, "EnvironmentValues()")
 				assert.Contains(t, content, "Ptr() *Environment")
@@ -969,6 +969,7 @@ type Environment string
 			checkOutput: func(t *testing.T, content string) {
 				assert.Contains(t, content, "//go:build integration")
 				assert.Contains(t, content, "//go:build !unit")
+				assert.NotContains(t, content, "// +build")
 			},
 		},
 		{

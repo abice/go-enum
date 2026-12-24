@@ -15,9 +15,9 @@ func TestSQLExtras(t *testing.T) {
 	assert.Error(t, err, "Should have had an error parsing a non status")
 
 	var (
-		intVal            int    = 3
-		strVal            string = "completed"
-		strIntVal         string = "2"
+		intVal            = 3
+		strVal            = "completed"
+		strIntVal         = "2"
 		nullInt           *int
 		nullInt64         *int64
 		nullFloat64       *float64

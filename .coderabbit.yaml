@@ -22,6 +22,7 @@ reviews:
         - Apply the repository standards and intentional non-goals documented in REVIEW.md.
         - **AST-only parsing (intentional non-goal):** `go-enum` parses Go source files using `go/parser` and `go/ast` only (never `go/types`) and intentionally matches predeclared Go types (`string`, `int`, `int8`..`int64`, `uint`, `uint8`..`uint64`, `byte`, `rune`, `uintptr`, `float32`, `float64`) by identifier spelling. Do NOT flag defects or architecture findings about shadowing predeclared type names (such as a package-level alias or type named `byte`, `int8`, `uint8`, or `string`), and do NOT request `go/types` type resolution.
         - **Standard-library imports via `goimports` (intentional non-goal):** Generated code relies on `imports.Process` to add and prune stdlib imports; do NOT suggest aliasing standard-library packages (`fmt`, `errors`, `math`, `strconv`, `strings`) to defend against package-level type name collisions.
+        - **Predeclared identifiers in generated code (intentional non-goal):** Generated methods intentionally use Go predeclared identifiers (`any`, `string`, `bool`, `byte`, `error`, etc.) — including `any` in `Scan`, `Get`, `NewNull<Enum>`, `NewNull<Enum>Str`, and `UnmarshalJSON` to satisfy `golangci-lint`'s `modernize` check (`exclusions.generated: disable`). Do NOT flag defects or architecture findings about package-local shadowing of `any` breaking `database/sql.Scanner` or `flag.Getter`, and do NOT suggest reverting `any` to `interface{}`.
         - Focus on correctness, edge cases, flag interactions, template/API contracts, dead or redundant logic, and missing test coverage.
         - Skip pure formatting or cosmetic style nits already covered by gofmt, goimports, and .golangci.yml.
 
@@ -30,6 +31,7 @@ reviews:
         - Check parity between numeric (generator/enum.tmpl), string (generator/enum_string.tmpl), and shared templates (generator/go_enum_shared.tmpl, if present): methods, Null<Enum>.Scan/Value behavior, Set/Valid handling, overflow/NaN/Inf checks, AppendText value receiver, and error wrapping.
         - Verify flag combinations (--sql, --sqlint, --sqlnullstr, --sqlnullint, --noparse, --mustparse, --marshal, --flag, --names, --values, --no-iota) cannot emit duplicate methods, unused variables/helpers, or unused imports.
         - Check that local variable and helper names inside generated methods cannot shadow user enum type names.
+        - Do not flag predeclared `any` in generated signatures (`Scan`, `Get`, `NewNull<Enum>`, `NewNull<Enum>Str`, `UnmarshalJSON`) or suggest reverting to `interface{}` (shadowed predeclared identifiers are an intentional non-goal, and `.golangci.yml` enforces `modernize` on generated outputs).
 
     - path: "generator/*.go"
       instructions: |

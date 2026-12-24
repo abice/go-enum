@@ -121,7 +121,7 @@
   (string) (len=96) "var errChangeTypeNilPtr = errors.New(\"value pointer is nil\") // one per type for package clashes",
   (string) "",
   (string) (len=41) "// Scan implements the Scanner interface.",
-  (string) (len=58) "func (x *ChangeType) Scan(value interface{}) (err error) {",
+  (string) (len=50) "func (x *ChangeType) Scan(value any) (err error) {",
   (string) (len=18) "\tif value == nil {",
   (string) (len=20) "\t\t*x = ChangeType(0)",
   (string) (len=8) "\t\treturn",

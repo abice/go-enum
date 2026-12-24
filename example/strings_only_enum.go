@@ -134,7 +134,7 @@ func (x StrState) AppendText(b []byte) ([]byte, error) {
 var errStrStateNilPtr = errors.New("value pointer is nil") // one per type for package clashes
 
 // Scan implements the Scanner interface.
-func (x *StrState) Scan(value interface{}) (err error) {
+func (x *StrState) Scan(value any) (err error) {
 	if value == nil {
 		*x = StrState("")
 		return
@@ -179,7 +179,7 @@ func (x *StrState) Set(val string) error {
 }
 
 // Get implements the Golang flag.Getter interface func.
-func (x *StrState) Get() interface{} {
+func (x *StrState) Get() any {
 	return *x
 }
 
@@ -194,14 +194,14 @@ type NullStrState struct {
 	Set      bool
 }
 
-func NewNullStrState(val interface{}) (x NullStrState) {
+func NewNullStrState(val any) (x NullStrState) {
 	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
 	_ = err            // make any errcheck linters happy
 	return
 }
 
 // Scan implements the Scanner interface.
-func (x *NullStrState) Scan(value interface{}) (err error) {
+func (x *NullStrState) Scan(value any) (err error) {
 	x.Set = true
 	if value == nil {
 		x.StrState, x.Valid = StrState(""), false
@@ -233,7 +233,7 @@ func (n NullStrState) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON correctly deserializes a NullStrState from JSON.
 func (n *NullStrState) UnmarshalJSON(b []byte) error {
 	n.Set = true
-	var x interface{}
+	var x any
 	err := json.Unmarshal(b, &x)
 	if err != nil {
 		return err

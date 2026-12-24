@@ -48,3 +48,6 @@ linters:
           - errcheck
           - forcetypeassert
           - gosec
+      - path: _mock_test\.go$
+        linters:
+          - modernize

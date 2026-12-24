@@ -266,7 +266,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				}
 
 				var templateFileNames []string
-				if templates := []string(argv.TemplateFileNames.Value()); len(templates) > 0 {
+				if templates := argv.TemplateFileNames.Value(); len(templates) > 0 {
 					for _, t := range templates {
 						if fn, err := globFilenames(t); err != nil {
 							return err

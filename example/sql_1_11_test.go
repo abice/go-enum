@@ -18,6 +18,7 @@ SQL query to create a database and fill the initial data:
 package example
 
 import (
+	"context"
 	"database/sql"
 	driver "database/sql/driver"
 	"fmt"
@@ -125,7 +126,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getProjectStatus(conn)
+				status, err := getProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.Equal(t, ProjectStatusPending, *status)
 			},
@@ -145,7 +146,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullStrProjectStatus(conn)
+				status, err := getNullStrProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.False(t, status.Valid)
 			},
@@ -165,7 +166,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.False(t, status.Valid)
 			},
@@ -185,7 +186,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getProjectStatus(conn)
+				status, err := getProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.Equal(t, ProjectStatusInWork, *status)
 			},
@@ -205,7 +206,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -226,7 +227,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -247,7 +248,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -268,7 +269,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -290,7 +291,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -312,7 +313,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -334,7 +335,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -356,7 +357,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -378,7 +379,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullProjectStatus(conn)
+				status, err := getNullProjectStatus(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, ProjectStatusCompleted, status.ProjectStatus)
@@ -396,7 +397,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setProjectStatus(conn, ProjectStatusRejected)
+				err := setProjectStatus(t.Context(), conn, ProjectStatusRejected)
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -412,7 +413,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setProjectStatus(conn, NewNullProjectStatus(ProjectStatusRejected))
+				err := setProjectStatus(t.Context(), conn, NewNullProjectStatus(ProjectStatusRejected))
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -428,7 +429,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setProjectStatus(conn, NullProjectStatus{})
+				err := setProjectStatus(t.Context(), conn, NullProjectStatus{})
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -444,7 +445,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setProjectStatus(conn, NewNullProjectStatusStr(ProjectStatusRejected))
+				err := setProjectStatus(t.Context(), conn, NewNullProjectStatusStr(ProjectStatusRejected))
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -460,7 +461,7 @@ func TestExampleSQL(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setProjectStatus(conn, NullProjectStatusStr{})
+				err := setProjectStatus(t.Context(), conn, NullProjectStatusStr{})
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -493,9 +494,9 @@ func TestExampleSQL(t *testing.T) {
 	}
 }
 
-func getProjectStatus(db *sql.DB) (*ProjectStatus, error) {
+func getProjectStatus(ctx context.Context, db *sql.DB) (*ProjectStatus, error) {
 	var status ProjectStatus
-	err := db.QueryRow(`SELECT status FROM project WHERE id = ?`, hardcodedProjectID).Scan(&status)
+	err := db.QueryRowContext(ctx, `SELECT status FROM project WHERE id = ?`, hardcodedProjectID).Scan(&status)
 	if err != nil {
 		return nil, err
 	}
@@ -503,17 +504,17 @@ func getProjectStatus(db *sql.DB) (*ProjectStatus, error) {
 	return status.Ptr(), nil
 }
 
-func getNullStrProjectStatus(db *sql.DB) (status NullProjectStatusStr, err error) {
-	err = db.QueryRow(`SELECT status FROM project WHERE id = ?`, hardcodedProjectID).Scan(&status)
+func getNullStrProjectStatus(ctx context.Context, db *sql.DB) (status NullProjectStatusStr, err error) {
+	err = db.QueryRowContext(ctx, `SELECT status FROM project WHERE id = ?`, hardcodedProjectID).Scan(&status)
 	return
 }
 
-func getNullProjectStatus(db *sql.DB) (status NullProjectStatus, err error) {
-	err = db.QueryRow(`SELECT status FROM project WHERE id = ?`, hardcodedProjectID).Scan(&status)
+func getNullProjectStatus(ctx context.Context, db *sql.DB) (status NullProjectStatus, err error) {
+	err = db.QueryRowContext(ctx, `SELECT status FROM project WHERE id = ?`, hardcodedProjectID).Scan(&status)
 	return
 }
 
-func setProjectStatus(db *sql.DB, status any) error {
-	_, err := db.Exec(`UPDATE project SET status = ? WHERE id = ?`, status, hardcodedProjectID)
+func setProjectStatus(ctx context.Context, db *sql.DB, status any) error {
+	_, err := db.ExecContext(ctx, `UPDATE project SET status = ? WHERE id = ?`, status, hardcodedProjectID)
 	return err
 }

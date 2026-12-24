@@ -71,7 +71,7 @@ func ParseImageType(name string) (ImageType, error) {
 var errImageTypeNilPtr = errors.New("value pointer is nil") // one per type for package clashes
 
 // Scan implements the Scanner interface.
-func (x *ImageType) Scan(value interface{}) (err error) {
+func (x *ImageType) Scan(value any) (err error) {
 	if value == nil {
 		*x = ImageType(0)
 		return
@@ -187,13 +187,14 @@ type NullImageType struct {
 	Valid     bool
 }
 
-func NewNullImageType(val interface{}) (x NullImageType) {
-	x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
+func NewNullImageType(val any) (x NullImageType) {
+	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
+	_ = err            // make any errcheck linters happy
 	return
 }
 
 // Scan implements the Scanner interface.
-func (x *NullImageType) Scan(value interface{}) (err error) {
+func (x *NullImageType) Scan(value any) (err error) {
 	if value == nil {
 		x.ImageType, x.Valid = ImageType(0), false
 		return

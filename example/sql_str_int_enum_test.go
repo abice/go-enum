@@ -1,6 +1,7 @@
 package example
 
 import (
+	"context"
 	"database/sql"
 	driver "database/sql/driver"
 	"errors"
@@ -43,7 +44,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getGreekGod(conn)
+				god, err := getGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.Equal(t, GreekGod(""), god)
 			},
@@ -63,7 +64,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getNullGreekGod(conn)
+				god, err := getNullGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.False(t, god.Valid)
 			},
@@ -83,7 +84,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getGreekGod(conn)
+				god, err := getGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.Equal(t, GreekGodAthena, god)
 			},
@@ -103,7 +104,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getNullGreekGod(conn)
+				god, err := getNullGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.True(t, god.Valid)
 				require.Equal(t, GreekGodApollo, god.GreekGod)
@@ -124,7 +125,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getNullGreekGod(conn)
+				god, err := getNullGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.True(t, god.Valid)
 				require.Equal(t, GreekGodApollo, god.GreekGod)
@@ -145,7 +146,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getNullGreekGod(conn)
+				god, err := getNullGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.True(t, god.Valid)
 				require.Equal(t, GreekGodApollo, god.GreekGod)
@@ -166,7 +167,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getNullGreekGod(conn)
+				god, err := getNullGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.True(t, god.Valid)
 				require.Equal(t, GreekGodApollo, god.GreekGod)
@@ -188,7 +189,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getNullGreekGod(conn)
+				god, err := getNullGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.True(t, god.Valid)
 				require.Equal(t, GreekGodApollo, god.GreekGod)
@@ -210,7 +211,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getNullGreekGod(conn)
+				god, err := getNullGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.True(t, god.Valid)
 				require.Equal(t, GreekGodApollo, god.GreekGod)
@@ -232,7 +233,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				god, err := getNullGreekGod(conn)
+				god, err := getNullGreekGod(t.Context(), conn)
 				require.NoError(t, err, "failed getting project god")
 				require.True(t, god.Valid)
 				require.Equal(t, GreekGodApollo, god.GreekGod)
@@ -250,7 +251,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				err := setGreekGod(conn, GreekGodAres)
+				err := setGreekGod(t.Context(), conn, GreekGodAres)
 				require.NoError(t, err, "failed updating project god")
 			},
 		},
@@ -266,7 +267,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				err := setGreekGod(conn, NewNullGreekGod(GreekGodAres))
+				err := setGreekGod(t.Context(), conn, NewNullGreekGod(GreekGodAres))
 				require.NoError(t, err, "failed updating project god")
 			},
 		},
@@ -282,7 +283,7 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork god
-				err := setGreekGod(conn, NullGreekGod{})
+				err := setGreekGod(t.Context(), conn, NullGreekGod{})
 				require.NoError(t, err, "failed updating project god")
 			},
 		},
@@ -315,18 +316,18 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 	}
 }
 
-func getGreekGod(db *sql.DB) (state GreekGod, err error) {
-	err = db.QueryRow(`SELECT god FROM job WHERE id = ?`, hardcodedProjectID).Scan(&state)
+func getGreekGod(ctx context.Context, db *sql.DB) (state GreekGod, err error) {
+	err = db.QueryRowContext(ctx, `SELECT god FROM job WHERE id = ?`, hardcodedProjectID).Scan(&state)
 	return
 }
 
-func getNullGreekGod(db *sql.DB) (state NullGreekGod, err error) {
-	err = db.QueryRow(`SELECT god FROM job WHERE id = ?`, hardcodedProjectID).Scan(&state)
+func getNullGreekGod(ctx context.Context, db *sql.DB) (state NullGreekGod, err error) {
+	err = db.QueryRowContext(ctx, `SELECT god FROM job WHERE id = ?`, hardcodedProjectID).Scan(&state)
 	return
 }
 
-func setGreekGod(db *sql.DB, state any) error {
-	_, err := db.Exec(`Update job SET god = ? WHERE id = ?`, state, hardcodedProjectID)
+func setGreekGod(ctx context.Context, db *sql.DB, state any) error {
+	_, err := db.ExecContext(ctx, `Update job SET god = ? WHERE id = ?`, state, hardcodedProjectID)
 	return err
 }
 

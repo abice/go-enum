@@ -210,7 +210,7 @@ func TestNullIntValue(t *testing.T) {
 `
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "null_value_test.go"), []byte(nullTest), 0600))
 			}
-			cmd := exec.Command("go", "test", "-count=1", "./...")
+			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
 			cmd.Dir = dir
 			cmd.Env = append(cmd.Environ(), "GOWORK=off")
 			result, err := cmd.CombinedOutput()
@@ -675,7 +675,7 @@ func TestShadowedFloat32Scan(t *testing.T) {
 			} {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600))
 			}
-			cmd := exec.Command("go", "test", "-count=1", "./...")
+			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
 			cmd.Dir = dir
 			cmd.Env = append(cmd.Environ(), "GOWORK=off")
 			result, err := cmd.CombinedOutput()
