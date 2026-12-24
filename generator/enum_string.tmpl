@@ -220,7 +220,7 @@ func lookupSqlInt{{.enum.Name}}(val int64) ({{.enum.Name}}, error){
 {{ end }}
 
 // Scan implements the Scanner interface.
-func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
+func (x *{{.enum.Name}}) Scan(value any) (err error) {
 	if value == nil {
 		*x = {{.enum.Name}}("")
 		return
@@ -278,7 +278,7 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
+		*x, err = lookupSqlInt{{.enum.Name}}(*v)
 	case float64: // json marshals everything as a float64 if it's a number
 		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
 			return strconv.ErrRange
@@ -337,11 +337,7 @@ func (x {{.enum.Name}}) Value() (driver.Value, error) {
 {{ if .sqlNullEnabled }}
 {{ template "_go_enum_nullStruct" . }}
 
-func NewNull{{.enum.Name}}(val interface{}) (x Null{{.enum.Name}}) {
-	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
-	_ = err // make any errcheck linters happy
-	return
-}
+{{ template "_go_enum_newNull" . }}
 
 {{ template "_go_enum_nullScan" . }}
 

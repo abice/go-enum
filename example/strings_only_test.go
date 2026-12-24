@@ -163,9 +163,9 @@ func TestStrStateSQLExtras(t *testing.T) {
 	assert.Error(t, err, "Should have had an error parsing a non status")
 
 	var (
-		intVal       int      = 3
-		strVal       string   = "completed"
-		enumVal      StrState = StrStateCompleted
+		intVal       = 3
+		strVal       = "completed"
+		enumVal      = StrStateCompleted
 		nullInt      *int
 		nullInt64    *int64
 		nullUint     *uint

@@ -1,6 +1,7 @@
 package example
 
 import (
+	"context"
 	"database/sql"
 	driver "database/sql/driver"
 	"testing"
@@ -30,7 +31,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getJobState(conn)
+				status, err := getJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.Equal(t, JobStatePending, status)
 			},
@@ -50,7 +51,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullJobState(conn)
+				status, err := getNullJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.False(t, status.Valid)
 			},
@@ -70,7 +71,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getJobState(conn)
+				status, err := getJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.Equal(t, JobStateProcessing, status)
 			},
@@ -90,7 +91,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullJobState(conn)
+				status, err := getNullJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, JobStateCompleted, status.JobState)
@@ -111,7 +112,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullJobState(conn)
+				status, err := getNullJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, JobStateCompleted, status.JobState)
@@ -132,7 +133,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullJobState(conn)
+				status, err := getNullJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, JobStateCompleted, status.JobState)
@@ -153,7 +154,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullJobState(conn)
+				status, err := getNullJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, JobStateCompleted, status.JobState)
@@ -175,7 +176,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullJobState(conn)
+				status, err := getNullJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, JobStateCompleted, status.JobState)
@@ -197,7 +198,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullJobState(conn)
+				status, err := getNullJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, JobStateCompleted, status.JobState)
@@ -219,7 +220,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				status, err := getNullJobState(conn)
+				status, err := getNullJobState(t.Context(), conn)
 				require.NoError(t, err, "failed getting project status")
 				require.True(t, status.Valid)
 				require.Equal(t, JobStateCompleted, status.JobState)
@@ -237,7 +238,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setJobState(conn, JobStateFailed)
+				err := setJobState(t.Context(), conn, JobStateFailed)
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -253,7 +254,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setJobState(conn, NewNullJobState(JobStateFailed))
+				err := setJobState(t.Context(), conn, NewNullJobState(JobStateFailed))
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -269,7 +270,7 @@ func TestExampleSQLStrOnly(t *testing.T) {
 			},
 			tester: func(t testing.TB, conn *sql.DB) {
 				// Get inWork status
-				err := setJobState(conn, NullJobState{})
+				err := setJobState(t.Context(), conn, NullJobState{})
 				require.NoError(t, err, "failed updating project status")
 			},
 		},
@@ -302,18 +303,18 @@ func TestExampleSQLStrOnly(t *testing.T) {
 	}
 }
 
-func getJobState(db *sql.DB) (state JobState, err error) {
-	err = db.QueryRow(`SELECT status FROM job WHERE id = ?`, hardcodedProjectID).Scan(&state)
+func getJobState(ctx context.Context, db *sql.DB) (state JobState, err error) {
+	err = db.QueryRowContext(ctx, `SELECT status FROM job WHERE id = ?`, hardcodedProjectID).Scan(&state)
 	return
 }
 
-func getNullJobState(db *sql.DB) (state NullJobState, err error) {
-	err = db.QueryRow(`SELECT status FROM job WHERE id = ?`, hardcodedProjectID).Scan(&state)
+func getNullJobState(ctx context.Context, db *sql.DB) (state NullJobState, err error) {
+	err = db.QueryRowContext(ctx, `SELECT status FROM job WHERE id = ?`, hardcodedProjectID).Scan(&state)
 	return
 }
 
-func setJobState(db *sql.DB, state any) error {
-	_, err := db.Exec(`Update job SET status = ? WHERE id = ?`, state, hardcodedProjectID)
+func setJobState(ctx context.Context, db *sql.DB, state any) error {
+	_, err := db.ExecContext(ctx, `Update job SET status = ? WHERE id = ?`, state, hardcodedProjectID)
 	return err
 }
 
@@ -324,9 +325,9 @@ func TestSQLStrExtras(t *testing.T) {
 	assert.Error(t, err, "Should have had an error parsing a non status")
 
 	var (
-		intVal       int      = 3
-		strVal       string   = "completed"
-		enumVal      JobState = JobStateCompleted
+		intVal       = 3
+		strVal       = "completed"
+		enumVal      = JobStateCompleted
 		nullInt      *int
 		nullInt64    *int64
 		nullUint     *uint

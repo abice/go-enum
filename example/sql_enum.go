@@ -93,7 +93,7 @@ func (x ProjectStatus) AppendText(b []byte) ([]byte, error) {
 var errProjectStatusNilPtr = errors.New("value pointer is nil") // one per type for package clashes
 
 // Scan implements the Scanner interface.
-func (x *ProjectStatus) Scan(value interface{}) (err error) {
+func (x *ProjectStatus) Scan(value any) (err error) {
 	if value == nil {
 		*x = ProjectStatus(0)
 		return
@@ -210,13 +210,14 @@ type NullProjectStatus struct {
 	Set           bool
 }
 
-func NewNullProjectStatus(val interface{}) (x NullProjectStatus) {
-	x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
+func NewNullProjectStatus(val any) (x NullProjectStatus) {
+	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
+	_ = err            // make any errcheck linters happy
 	return
 }
 
 // Scan implements the Scanner interface.
-func (x *NullProjectStatus) Scan(value interface{}) (err error) {
+func (x *NullProjectStatus) Scan(value any) (err error) {
 	x.Set = true
 	if value == nil {
 		x.ProjectStatus, x.Valid = ProjectStatus(0), false
@@ -249,7 +250,7 @@ func (n NullProjectStatus) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON correctly deserializes a NullProjectStatus from JSON.
 func (n *NullProjectStatus) UnmarshalJSON(b []byte) error {
 	n.Set = true
-	var x interface{}
+	var x any
 	err := json.Unmarshal(b, &x)
 	if err != nil {
 		return err
@@ -286,7 +287,7 @@ func (n NullProjectStatusStr) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON correctly deserializes a NullProjectStatus from JSON.
 func (n *NullProjectStatusStr) UnmarshalJSON(b []byte) error {
 	n.Set = true
-	var x interface{}
+	var x any
 	err := json.Unmarshal(b, &x)
 	if err != nil {
 		return err

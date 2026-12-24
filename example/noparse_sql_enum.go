@@ -66,7 +66,7 @@ func parseUnparsedSqlString(name string) (UnparsedSqlString, error) {
 var errUnparsedSqlStringNilPtr = errors.New("value pointer is nil") // one per type for package clashes
 
 // Scan implements the Scanner interface.
-func (x *UnparsedSqlString) Scan(value interface{}) (err error) {
+func (x *UnparsedSqlString) Scan(value any) (err error) {
 	if value == nil {
 		*x = UnparsedSqlString("")
 		return
@@ -160,7 +160,7 @@ func parseUnparsedSqlValues(name string) (UnparsedSqlValues, error) {
 var errUnparsedSqlValuesNilPtr = errors.New("value pointer is nil") // one per type for package clashes
 
 // Scan implements the Scanner interface.
-func (x *UnparsedSqlValues) Scan(value interface{}) (err error) {
+func (x *UnparsedSqlValues) Scan(value any) (err error) {
 	if value == nil {
 		*x = UnparsedSqlValues(0)
 		return

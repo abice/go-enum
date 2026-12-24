@@ -103,7 +103,7 @@
   (string) (len=1) "}",
   (string) "",
   (string) (len=56) "// Get implements the Golang flag.Getter interface func.",
-  (string) (len=35) "func (x *Buggy) Get() interface{} {",
+  (string) (len=27) "func (x *Buggy) Get() any {",
   (string) (len=10) "\treturn *x",
   (string) (len=1) "}",
   (string) "",

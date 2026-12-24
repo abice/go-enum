@@ -78,7 +78,7 @@ func (x *{{.enum.Name}}) Set(val string) error {
 }
 
 // Get implements the Golang flag.Getter interface func.
-func (x *{{.enum.Name}}) Get() interface{} {
+func (x *{{.enum.Name}}) Get() any {
 	return *x
 }
 
@@ -97,9 +97,17 @@ type Null{{.enum.Name}} struct{
 }
 {{- end}}
 
+{{- define "_go_enum_newNull"}}
+func NewNull{{.enum.Name}}(val any) (x Null{{.enum.Name}}) {
+	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
+	_ = err            // make any errcheck linters happy
+	return
+}
+{{- end}}
+
 {{- define "_go_enum_nullScan"}}
 // Scan implements the Scanner interface.
-func (x *Null{{.enum.Name}}) Scan(value interface{}) (err error) {
+func (x *Null{{.enum.Name}}) Scan(value any) (err error) {
 	{{- if .marshal }}x.Set = true{{ end }}
 	if value == nil {
 		x.{{.enum.Name}}, x.Valid = {{.enum.Name}}({{if eq .enum.Type "string"}}""{{else}}0{{end}}), false
@@ -135,7 +143,7 @@ func (n {{.typeName}}) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON correctly deserializes a Null{{.enumName}} from JSON.
 func (n *{{.typeName}}) UnmarshalJSON(b []byte) error {
 	n.Set = true
-	var x interface{}
+	var x any
 	err := json.Unmarshal(b, &x)
 	if err != nil{
 		return err

@@ -102,7 +102,7 @@ func lookupSqlIntGreekGod(val int64) (GreekGod, error) {
 }
 
 // Scan implements the Scanner interface.
-func (x *GreekGod) Scan(value interface{}) (err error) {
+func (x *GreekGod) Scan(value any) (err error) {
 	if value == nil {
 		*x = GreekGod("")
 		return
@@ -149,7 +149,7 @@ func (x *GreekGod) Scan(value interface{}) (err error) {
 		if v == nil {
 			return errGreekGodNilPtr
 		}
-		*x, err = lookupSqlIntGreekGod(int64(*v))
+		*x, err = lookupSqlIntGreekGod(*v)
 	case float64: // json marshals everything as a float64 if it's a number
 		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
 			return strconv.ErrRange
@@ -196,14 +196,14 @@ type NullGreekGod struct {
 	Valid    bool
 }
 
-func NewNullGreekGod(val interface{}) (x NullGreekGod) {
+func NewNullGreekGod(val any) (x NullGreekGod) {
 	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
 	_ = err            // make any errcheck linters happy
 	return
 }
 
 // Scan implements the Scanner interface.
-func (x *NullGreekGod) Scan(value interface{}) (err error) {
+func (x *NullGreekGod) Scan(value any) (err error) {
 	if value == nil {
 		x.GreekGod, x.Valid = GreekGod(""), false
 		return
@@ -311,7 +311,7 @@ func lookupSqlIntGreekGodCustom(val int64) (GreekGodCustom, error) {
 }
 
 // Scan implements the Scanner interface.
-func (x *GreekGodCustom) Scan(value interface{}) (err error) {
+func (x *GreekGodCustom) Scan(value any) (err error) {
 	if value == nil {
 		*x = GreekGodCustom("")
 		return
@@ -358,7 +358,7 @@ func (x *GreekGodCustom) Scan(value interface{}) (err error) {
 		if v == nil {
 			return errGreekGodCustomNilPtr
 		}
-		*x, err = lookupSqlIntGreekGodCustom(int64(*v))
+		*x, err = lookupSqlIntGreekGodCustom(*v)
 	case float64: // json marshals everything as a float64 if it's a number
 		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
 			return strconv.ErrRange
@@ -405,14 +405,14 @@ type NullGreekGodCustom struct {
 	Valid          bool
 }
 
-func NewNullGreekGodCustom(val interface{}) (x NullGreekGodCustom) {
+func NewNullGreekGodCustom(val any) (x NullGreekGodCustom) {
 	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
 	_ = err            // make any errcheck linters happy
 	return
 }
 
 // Scan implements the Scanner interface.
-func (x *NullGreekGodCustom) Scan(value interface{}) (err error) {
+func (x *NullGreekGodCustom) Scan(value any) (err error) {
 	if value == nil {
 		x.GreekGodCustom, x.Valid = GreekGodCustom(""), false
 		return

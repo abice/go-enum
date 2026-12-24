@@ -199,7 +199,7 @@ func (x *Make) Set(val string) error {
 }
 
 // Get implements the Golang flag.Getter interface func.
-func (x *Make) Get() interface{} {
+func (x *Make) Get() any {
 	return *x
 }
 
@@ -334,7 +334,7 @@ func (x *NoZeros) Set(val string) error {
 }
 
 // Get implements the Golang flag.Getter interface func.
-func (x *NoZeros) Get() interface{} {
+func (x *NoZeros) Get() any {
 	return *x
 }
 
