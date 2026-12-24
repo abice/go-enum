@@ -37,37 +37,37 @@ func IntShopNames() []string {
 	return tmp
 }
 
-var _IntShopMap = map[IntShop]string{
-	AcmeInt_SOME_PLACE_AWESOME: _IntShopName[0:18],
-	AcmeInt_SomewhereElse:      _IntShopName[18:31],
-	AcmeInt_LocationUnknown:    _IntShopName[31:46],
-}
+var _IntShopIndex = [...]uint8{0, 18, 31, 46}
 
 // String implements the Stringer interface.
 func (x IntShop) String() string {
-	if str, ok := _IntShopMap[x]; ok {
-		return str
+	if x < AcmeInt_SOME_PLACE_AWESOME || x > AcmeInt_LocationUnknown {
+		return fmt.Sprintf("IntShop(%d)", x)
 	}
-	return fmt.Sprintf("IntShop(%d)", x)
+	return _IntShopName[_IntShopIndex[x]:_IntShopIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x IntShop) IsValid() bool {
-	_, ok := _IntShopMap[x]
-	return ok
+	return x >= AcmeInt_SOME_PLACE_AWESOME && x <= AcmeInt_LocationUnknown
 }
 
-var _IntShopValue = map[string]IntShop{
-	_IntShopName[0:18]:  AcmeInt_SOME_PLACE_AWESOME,
-	_IntShopName[18:31]: AcmeInt_SomewhereElse,
-	_IntShopName[31:46]: AcmeInt_LocationUnknown,
+var _IntShopValue = [...]struct {
+	name  string
+	value IntShop
+}{
+	{_IntShopName[0:18], AcmeInt_SOME_PLACE_AWESOME},
+	{_IntShopName[18:31], AcmeInt_SomewhereElse},
+	{_IntShopName[31:46], AcmeInt_LocationUnknown},
 }
 
 // ParseIntShop attempts to convert a string to a IntShop.
 func ParseIntShop(name string) (IntShop, error) {
-	if x, ok := _IntShopValue[name]; ok {
-		return x, nil
+	for i := range _IntShopValue {
+		if _IntShopValue[i].name == name {
+			return _IntShopValue[i].value, nil
+		}
 	}
 	return IntShop(0), fmt.Errorf("%s is %w", name, ErrInvalidIntShop)
 }

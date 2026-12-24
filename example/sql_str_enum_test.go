@@ -281,18 +281,18 @@ func TestExampleSQLStrOnly(t *testing.T) {
 		driverctrl.Finish()
 	}()
 
+	driverName := registerMockDriver(t, driver)
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			require.NotNil(t, tc.setupMock)
 			require.NotNil(t, tc.tester)
 
-			sql.Register(t.Name(), driver)
 			mocks, finish := WithMockSQL(t)
 			defer finish()
 
 			driver.EXPECT().Open(dataSourceName).Return(mocks.Conn, nil)
 
-			conn, err := sql.Open(t.Name(), dataSourceName)
+			conn, err := sql.Open(driverName, dataSourceName)
 			require.NoError(t, err, "failed opening mock db")
 
 			tc.setupMock(t, mocks)
@@ -312,7 +312,7 @@ func getNullJobState(db *sql.DB) (state NullJobState, err error) {
 	return
 }
 
-func setJobState(db *sql.DB, state interface{}) error {
+func setJobState(db *sql.DB, state any) error {
 	_, err := db.Exec(`Update job SET status = ? WHERE id = ?`, state, hardcodedProjectID)
 	return err
 }
@@ -336,7 +336,7 @@ func TestSQLStrExtras(t *testing.T) {
 	)
 
 	tests := map[string]struct {
-		input  interface{}
+		input  any
 		result NullJobState
 	}{
 		"nil": {},

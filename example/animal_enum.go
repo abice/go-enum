@@ -28,41 +28,39 @@ var ErrInvalidAnimal = errors.New("not a valid Animal")
 
 const _AnimalName = "CatDogFishFish++Fish#"
 
-var _AnimalMap = map[Animal]string{
-	AnimalCat:          _AnimalName[0:3],
-	AnimalDog:          _AnimalName[3:6],
-	AnimalFish:         _AnimalName[6:10],
-	AnimalFishPlusPlus: _AnimalName[10:16],
-	AnimalFishSharp:    _AnimalName[16:21],
-}
+var _AnimalIndex = [...]uint8{0, 3, 6, 10, 16, 21}
 
 // String implements the Stringer interface.
 func (x Animal) String() string {
-	if str, ok := _AnimalMap[x]; ok {
-		return str
+	if x < AnimalCat || x > AnimalFishSharp {
+		return fmt.Sprintf("Animal(%d)", x)
 	}
-	return fmt.Sprintf("Animal(%d)", x)
+	return _AnimalName[_AnimalIndex[x]:_AnimalIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Animal) IsValid() bool {
-	_, ok := _AnimalMap[x]
-	return ok
+	return x >= AnimalCat && x <= AnimalFishSharp
 }
 
-var _AnimalValue = map[string]Animal{
-	_AnimalName[0:3]:   AnimalCat,
-	_AnimalName[3:6]:   AnimalDog,
-	_AnimalName[6:10]:  AnimalFish,
-	_AnimalName[10:16]: AnimalFishPlusPlus,
-	_AnimalName[16:21]: AnimalFishSharp,
+var _AnimalValue = [...]struct {
+	name  string
+	value Animal
+}{
+	{_AnimalName[0:3], AnimalCat},
+	{_AnimalName[3:6], AnimalDog},
+	{_AnimalName[6:10], AnimalFish},
+	{_AnimalName[10:16], AnimalFishPlusPlus},
+	{_AnimalName[16:21], AnimalFishSharp},
 }
 
 // ParseAnimal attempts to convert a string to a Animal.
 func ParseAnimal(name string) (Animal, error) {
-	if x, ok := _AnimalValue[name]; ok {
-		return x, nil
+	for i := range _AnimalValue {
+		if _AnimalValue[i].name == name {
+			return _AnimalValue[i].value, nil
+		}
 	}
 	return Animal(0), fmt.Errorf("%s is %w", name, ErrInvalidAnimal)
 }

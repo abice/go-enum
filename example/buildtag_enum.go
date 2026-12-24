@@ -5,7 +5,6 @@
 // Built By: example
 
 //go:build example
-// +build example
 
 package example
 
@@ -27,37 +26,37 @@ var ErrInvalidBuildTagMode = errors.New("not a valid BuildTagMode")
 
 const _BuildTagModeName = "AlphaBetaGamma"
 
-var _BuildTagModeMap = map[BuildTagMode]string{
-	BuildTagModeAlpha: _BuildTagModeName[0:5],
-	BuildTagModeBeta:  _BuildTagModeName[5:9],
-	BuildTagModeGamma: _BuildTagModeName[9:14],
-}
+var _BuildTagModeIndex = [...]uint8{0, 5, 9, 14}
 
 // String implements the Stringer interface.
 func (x BuildTagMode) String() string {
-	if str, ok := _BuildTagModeMap[x]; ok {
-		return str
+	if x < BuildTagModeAlpha || x > BuildTagModeGamma {
+		return fmt.Sprintf("BuildTagMode(%d)", x)
 	}
-	return fmt.Sprintf("BuildTagMode(%d)", x)
+	return _BuildTagModeName[_BuildTagModeIndex[x]:_BuildTagModeIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x BuildTagMode) IsValid() bool {
-	_, ok := _BuildTagModeMap[x]
-	return ok
+	return x >= BuildTagModeAlpha && x <= BuildTagModeGamma
 }
 
-var _BuildTagModeValue = map[string]BuildTagMode{
-	_BuildTagModeName[0:5]:  BuildTagModeAlpha,
-	_BuildTagModeName[5:9]:  BuildTagModeBeta,
-	_BuildTagModeName[9:14]: BuildTagModeGamma,
+var _BuildTagModeValue = [...]struct {
+	name  string
+	value BuildTagMode
+}{
+	{_BuildTagModeName[0:5], BuildTagModeAlpha},
+	{_BuildTagModeName[5:9], BuildTagModeBeta},
+	{_BuildTagModeName[9:14], BuildTagModeGamma},
 }
 
 // ParseBuildTagMode attempts to convert a string to a BuildTagMode.
 func ParseBuildTagMode(name string) (BuildTagMode, error) {
-	if x, ok := _BuildTagModeValue[name]; ok {
-		return x, nil
+	for i := range _BuildTagModeValue {
+		if _BuildTagModeValue[i].name == name {
+			return _BuildTagModeValue[i].value, nil
+		}
 	}
 	return BuildTagMode(0), fmt.Errorf("%s is %w", name, ErrInvalidBuildTagMode)
 }

@@ -29,39 +29,38 @@ var ErrInvalidJobState = errors.New("not a valid JobState")
 
 const _JobStateName = "pendingprocessingcompletedfailed"
 
-var _JobStateMap = map[JobState]string{
-	JobStatePending:    _JobStateName[0:7],
-	JobStateProcessing: _JobStateName[7:17],
-	JobStateCompleted:  _JobStateName[17:26],
-	JobStateFailed:     _JobStateName[26:32],
-}
+var _JobStateIndex = [...]uint8{0, 7, 17, 26, 32}
 
 // String implements the Stringer interface.
 func (x JobState) String() string {
-	if str, ok := _JobStateMap[x]; ok {
-		return str
+	if x < JobStatePending || x > JobStateFailed {
+		return fmt.Sprintf("JobState(%d)", x)
 	}
-	return fmt.Sprintf("JobState(%d)", x)
+	return _JobStateName[_JobStateIndex[x]:_JobStateIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x JobState) IsValid() bool {
-	_, ok := _JobStateMap[x]
-	return ok
+	return x >= JobStatePending && x <= JobStateFailed
 }
 
-var _JobStateValue = map[string]JobState{
-	_JobStateName[0:7]:   JobStatePending,
-	_JobStateName[7:17]:  JobStateProcessing,
-	_JobStateName[17:26]: JobStateCompleted,
-	_JobStateName[26:32]: JobStateFailed,
+var _JobStateValue = [...]struct {
+	name  string
+	value JobState
+}{
+	{_JobStateName[0:7], JobStatePending},
+	{_JobStateName[7:17], JobStateProcessing},
+	{_JobStateName[17:26], JobStateCompleted},
+	{_JobStateName[26:32], JobStateFailed},
 }
 
 // ParseJobState attempts to convert a string to a JobState.
 func ParseJobState(name string) (JobState, error) {
-	if x, ok := _JobStateValue[name]; ok {
-		return x, nil
+	for i := range _JobStateValue {
+		if _JobStateValue[i].name == name {
+			return _JobStateValue[i].value, nil
+		}
 	}
 	return JobState(0), fmt.Errorf("%s is %w", name, ErrInvalidJobState)
 }
@@ -154,6 +153,8 @@ func (x *JobState) Scan(value interface{}) (err error) {
 			return errJobStateNilPtr
 		}
 		*x, err = ParseJobState(*v)
+	default:
+		return errors.New("invalid type for JobState")
 	}
 
 	return

@@ -26,18 +26,24 @@ func (x SuffixTest) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x SuffixTest) IsValid() bool {
-	_, err := ParseSuffixTest(string(x))
-	return err == nil
+	for i := range _SuffixTestValue {
+		if _SuffixTestValue[i] == x {
+			return true
+		}
+	}
+	return false
 }
 
-var _SuffixTestValue = map[string]SuffixTest{
-	"some_item": SuffixTestSomeItem,
+var _SuffixTestValue = [...]SuffixTest{
+	SuffixTestSomeItem,
 }
 
 // ParseSuffixTest attempts to convert a string to a SuffixTest.
 func ParseSuffixTest(name string) (SuffixTest, error) {
-	if x, ok := _SuffixTestValue[name]; ok {
-		return x, nil
+	for i := range _SuffixTestValue {
+		if string(_SuffixTestValue[i]) == name {
+			return _SuffixTestValue[i], nil
+		}
 	}
 	return SuffixTest(""), fmt.Errorf("%s is %w", name, ErrInvalidSuffixTest)
 }

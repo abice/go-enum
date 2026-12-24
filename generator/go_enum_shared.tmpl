@@ -1,0 +1,175 @@
+{{- define "_go_enum_errInvalid"}}
+{{- if .generateError }}
+{{if .names -}}
+var ErrInvalid{{.enum.Name}} = fmt.Errorf("not a valid {{.enum.Name}}, try [%s]", strings.Join(_{{.enum.Name}}Names, ", "))
+{{- else -}}
+var ErrInvalid{{.enum.Name}} = errors.New("not a valid {{.enum.Name}}")
+{{- end}}
+{{- end }}
+{{- end}}
+
+{{- define "_go_enum_names"}}
+{{ if .names }}var _{{.enum.Name}}Names = {{namifyCase .enum .forcelower .forceupper}}
+
+// {{.enum.Name}}Names returns a list of possible string values of {{.enum.Name}}.
+func {{.enum.Name}}Names() []string {
+	tmp := make([]string, len(_{{.enum.Name}}Names))
+	copy(tmp, _{{.enum.Name}}Names)
+	return tmp
+}
+{{ end -}}
+{{- end}}
+
+{{- define "_go_enum_values"}}
+{{ if .values }}
+
+// {{.enum.Name}}Values returns a list of the values for {{.enum.Name}}
+func {{.enum.Name}}Values() []{{.enum.Name}} {
+    return []{{.enum.Name}}{ {{ range $rIndex, $value := .enum.Values }}{{ if ne $value.Name "_"}}
+		{{$value.PrefixedName}},{{ end }}
+{{- end}}
+    }
+}
+{{ end -}}
+{{- end}}
+
+{{- define "_go_enum_mustparse"}}
+{{ if .mustparse }}
+// MustParse{{.enum.Name}} converts a string to a {{.enum.Name}}, and panics if is not valid.
+func MustParse{{.enum.Name}}(name string) {{.enum.Name}} {
+	val, err := {{.parseName}}{{.enum.Name}}(name)
+	if err != nil {
+		panic(err)
+	}
+	return val
+}
+{{end}}
+{{- end}}
+
+{{- define "_go_enum_ptr"}}
+{{ if .ptr }}
+func (x {{.enum.Name}}) Ptr() *{{.enum.Name}} {
+	return &x
+}
+{{end}}
+{{- end}}
+
+{{- define "_go_enum_appendText"}}
+// AppendText appends the textual representation of itself to the end of b
+// (allocating a larger slice if necessary) and returns the updated slice.
+//
+// Implementations must not retain b, nor mutate any bytes within b[:len(b)].
+func (x {{.enum.Name}}) AppendText(b []byte) ([]byte, error) {
+	return append(b, x.String()...), nil
+}
+{{- end}}
+
+{{- define "_go_enum_errNilPtr"}}
+var err{{.enum.Name}}NilPtr = errors.New("value pointer is nil") // one per type for package clashes
+{{- end}}
+
+{{- define "_go_enum_flag"}}
+{{ if .flag }}
+// Set implements the Golang flag.Value interface func.
+func (x *{{.enum.Name}}) Set(val string) error {
+	v, err := {{.parseName}}{{.enum.Name}}(val)
+	*x = v
+	return err
+}
+
+// Get implements the Golang flag.Getter interface func.
+func (x *{{.enum.Name}}) Get() interface{} {
+	return *x
+}
+
+// Type implements the github.com/spf13/pFlag Value interface.
+func (x *{{.enum.Name}}) Type() string {
+	return "{{.enum.Name}}"
+}
+{{end}}
+{{- end}}
+
+{{- define "_go_enum_nullStruct"}}
+type Null{{.enum.Name}} struct{
+	{{.enum.Name}}	{{.enum.Name}}
+	Valid 					bool{{/* Add some info as to whether this value was set during unmarshalling or not */}}{{if .marshal }}
+	Set							bool{{ end }}
+}
+{{- end}}
+
+{{- define "_go_enum_nullScan"}}
+// Scan implements the Scanner interface.
+func (x *Null{{.enum.Name}}) Scan(value interface{}) (err error) {
+	{{- if .marshal }}x.Set = true{{ end }}
+	if value == nil {
+		x.{{.enum.Name}}, x.Valid = {{.enum.Name}}({{if eq .enum.Type "string"}}""{{else}}0{{end}}), false
+		return
+	}
+
+	err = x.{{.enum.Name}}.Scan(value)
+	x.Valid = (err == nil)
+	return
+}
+{{- end}}
+
+{{- define "_go_enum_nullStrValue"}}
+// Value implements the driver Valuer interface.
+func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
+	if !x.Valid{
+		return nil, nil
+	}
+	return x.{{.enum.Name}}.String(), nil
+}
+{{- end}}
+
+{{- define "_go_enum_nullJSONMethods"}}
+// MarshalJSON correctly serializes a Null{{.enumName}} to JSON.
+func (n {{.typeName}}) MarshalJSON() ([]byte, error) {
+	const nullStr = "null"
+	if n.Valid {
+		return json.Marshal(n.{{.enumName}})
+	}
+	return []byte(nullStr), nil
+}
+
+// UnmarshalJSON correctly deserializes a Null{{.enumName}} from JSON.
+func (n *{{.typeName}}) UnmarshalJSON(b []byte) error {
+	n.Set = true
+	var x interface{}
+	err := json.Unmarshal(b, &x)
+	if err != nil{
+		return err
+	}
+	err = n.Scan(x)
+	return err
+}
+{{- end}}
+
+{{- define "_go_enum_nullJSON"}}
+{{ if .marshal }}
+{{ template "_go_enum_nullJSONMethods" (dict "enumName" .enum.Name "typeName" (printf "Null%s" .enum.Name)) }}
+{{ end }}
+{{- end}}
+
+{{- define "_go_enum_nullStr"}}
+{{ if .sqlNullStrEnabled }}
+type Null{{.enum.Name}}Str struct {
+	Null{{.enum.Name}}
+}
+
+func NewNull{{.enum.Name}}Str(val any) Null{{.enum.Name}}Str {
+	return Null{{.enum.Name}}Str{Null{{.enum.Name}}: NewNull{{.enum.Name}}(val)}
+}
+
+// Value implements the driver Valuer interface.
+func (x Null{{.enum.Name}}Str) Value() (driver.Value, error) {
+	if !x.Valid{
+		return nil, nil
+	}
+	return x.{{.enum.Name}}.String(), nil
+}
+{{ if .marshal }}
+{{ template "_go_enum_nullJSONMethods" (dict "enumName" .enum.Name "typeName" (printf "Null%sStr" .enum.Name)) }}
+{{ end }}
+{{ end }}
+{{- end}}

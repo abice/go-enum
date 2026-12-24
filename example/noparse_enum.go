@@ -31,16 +31,20 @@ func (x UnparsedString) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x UnparsedString) IsValid() bool {
-	_, ok := _UnparsedStringValue[string(x)]
-	return ok
+	for i := range _UnparsedStringValue {
+		if _UnparsedStringValue[i] == x {
+			return true
+		}
+	}
+	return false
 }
 
-var _UnparsedStringValue = map[string]UnparsedString{
-	"A": UnparsedStringA,
-	"B": UnparsedStringB,
-	"C": UnparsedStringC,
-	"D": UnparsedStringD,
-	"E": UnparsedStringE,
+var _UnparsedStringValue = [...]UnparsedString{
+	UnparsedStringA,
+	UnparsedStringB,
+	UnparsedStringC,
+	UnparsedStringD,
+	UnparsedStringE,
 }
 
 const (
@@ -58,25 +62,18 @@ const (
 
 const _UnparsedValuesName = "ABCDE"
 
-var _UnparsedValuesMap = map[UnparsedValues]string{
-	UnparsedValuesA: _UnparsedValuesName[0:1],
-	UnparsedValuesB: _UnparsedValuesName[1:2],
-	UnparsedValuesC: _UnparsedValuesName[2:3],
-	UnparsedValuesD: _UnparsedValuesName[3:4],
-	UnparsedValuesE: _UnparsedValuesName[4:5],
-}
+var _UnparsedValuesIndex = [...]uint8{0, 1, 2, 3, 4, 5}
 
 // String implements the Stringer interface.
 func (x UnparsedValues) String() string {
-	if str, ok := _UnparsedValuesMap[x]; ok {
-		return str
+	if x > UnparsedValuesE {
+		return fmt.Sprintf("UnparsedValues(%d)", x)
 	}
-	return fmt.Sprintf("UnparsedValues(%d)", x)
+	return _UnparsedValuesName[_UnparsedValuesIndex[x]:_UnparsedValuesIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x UnparsedValues) IsValid() bool {
-	_, ok := _UnparsedValuesMap[x]
-	return ok
+	return x <= UnparsedValuesE
 }

@@ -37,22 +37,28 @@ func (x UnparsedSqlString) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x UnparsedSqlString) IsValid() bool {
-	_, err := parseUnparsedSqlString(string(x))
-	return err == nil
+	for i := range _UnparsedSqlStringValue {
+		if _UnparsedSqlStringValue[i] == x {
+			return true
+		}
+	}
+	return false
 }
 
-var _UnparsedSqlStringValue = map[string]UnparsedSqlString{
-	"A": UnparsedSqlStringA,
-	"B": UnparsedSqlStringB,
-	"C": UnparsedSqlStringC,
-	"D": UnparsedSqlStringD,
-	"E": UnparsedSqlStringE,
+var _UnparsedSqlStringValue = [...]UnparsedSqlString{
+	UnparsedSqlStringA,
+	UnparsedSqlStringB,
+	UnparsedSqlStringC,
+	UnparsedSqlStringD,
+	UnparsedSqlStringE,
 }
 
 // parseUnparsedSqlString attempts to convert a string to a UnparsedSqlString.
 func parseUnparsedSqlString(name string) (UnparsedSqlString, error) {
-	if x, ok := _UnparsedSqlStringValue[name]; ok {
-		return x, nil
+	for i := range _UnparsedSqlStringValue {
+		if string(_UnparsedSqlStringValue[i]) == name {
+			return _UnparsedSqlStringValue[i], nil
+		}
 	}
 	return UnparsedSqlString(""), fmt.Errorf("%s is %w", name, ErrInvalidUnparsedSqlString)
 }
@@ -114,41 +120,39 @@ var ErrInvalidUnparsedSqlValues = errors.New("not a valid UnparsedSqlValues")
 
 const _UnparsedSqlValuesName = "ABCDE"
 
-var _UnparsedSqlValuesMap = map[UnparsedSqlValues]string{
-	UnparsedSqlValuesA: _UnparsedSqlValuesName[0:1],
-	UnparsedSqlValuesB: _UnparsedSqlValuesName[1:2],
-	UnparsedSqlValuesC: _UnparsedSqlValuesName[2:3],
-	UnparsedSqlValuesD: _UnparsedSqlValuesName[3:4],
-	UnparsedSqlValuesE: _UnparsedSqlValuesName[4:5],
-}
+var _UnparsedSqlValuesIndex = [...]uint8{0, 1, 2, 3, 4, 5}
 
 // String implements the Stringer interface.
 func (x UnparsedSqlValues) String() string {
-	if str, ok := _UnparsedSqlValuesMap[x]; ok {
-		return str
+	if x > UnparsedSqlValuesE {
+		return fmt.Sprintf("UnparsedSqlValues(%d)", x)
 	}
-	return fmt.Sprintf("UnparsedSqlValues(%d)", x)
+	return _UnparsedSqlValuesName[_UnparsedSqlValuesIndex[x]:_UnparsedSqlValuesIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x UnparsedSqlValues) IsValid() bool {
-	_, ok := _UnparsedSqlValuesMap[x]
-	return ok
+	return x <= UnparsedSqlValuesE
 }
 
-var _UnparsedSqlValuesValue = map[string]UnparsedSqlValues{
-	_UnparsedSqlValuesName[0:1]: UnparsedSqlValuesA,
-	_UnparsedSqlValuesName[1:2]: UnparsedSqlValuesB,
-	_UnparsedSqlValuesName[2:3]: UnparsedSqlValuesC,
-	_UnparsedSqlValuesName[3:4]: UnparsedSqlValuesD,
-	_UnparsedSqlValuesName[4:5]: UnparsedSqlValuesE,
+var _UnparsedSqlValuesValue = [...]struct {
+	name  string
+	value UnparsedSqlValues
+}{
+	{_UnparsedSqlValuesName[0:1], UnparsedSqlValuesA},
+	{_UnparsedSqlValuesName[1:2], UnparsedSqlValuesB},
+	{_UnparsedSqlValuesName[2:3], UnparsedSqlValuesC},
+	{_UnparsedSqlValuesName[3:4], UnparsedSqlValuesD},
+	{_UnparsedSqlValuesName[4:5], UnparsedSqlValuesE},
 }
 
 // parseUnparsedSqlValues attempts to convert a string to a UnparsedSqlValues.
 func parseUnparsedSqlValues(name string) (UnparsedSqlValues, error) {
-	if x, ok := _UnparsedSqlValuesValue[name]; ok {
-		return x, nil
+	for i := range _UnparsedSqlValuesValue {
+		if _UnparsedSqlValuesValue[i].name == name {
+			return _UnparsedSqlValuesValue[i].value, nil
+		}
 	}
 	return UnparsedSqlValues(0), fmt.Errorf("%s is %w", name, ErrInvalidUnparsedSqlValues)
 }
@@ -240,6 +244,8 @@ func (x *UnparsedSqlValues) Scan(value interface{}) (err error) {
 			return errUnparsedSqlValuesNilPtr
 		}
 		*x, err = parseUnparsedSqlValues(*v)
+	default:
+		return errors.New("invalid type for UnparsedSqlValues")
 	}
 
 	return

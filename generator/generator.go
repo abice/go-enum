@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"net/url"
 	"sort"
 	"strconv"
@@ -34,6 +35,7 @@ type Generator struct {
 	GeneratorConfig
 	t                 *template.Template
 	knownTemplates    map[string]*template.Template
+	builtinTemplates  map[string]*template.Template
 	fileSet           *token.FileSet
 	userTemplateNames []string
 }
@@ -88,18 +90,34 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 	funcs := sprig.TxtFuncMap()
 
 	funcs["stringify"] = Stringify
-	funcs["mapify"] = Mapify
-	funcs["unmapify"] = Unmapify
-	funcs["namify"] = Namify
+	funcs["mapify"] = func(e Enum) (string, error) {
+		return mapifyForEnum(e, g.ForceLower, g.ForceUpper)
+	}
+	funcs["unmapify"] = func(e Enum, lowercase bool) (string, error) {
+		return unmapifyForEnum(e, lowercase, g.ForceLower, g.ForceUpper)
+	}
+	funcs["namify"] = func(e Enum) (string, error) {
+		return namifyForEnum(e, g.ForceLower, g.ForceUpper)
+	}
 	funcs["offset"] = Offset
 	funcs["quote"] = strconv.Quote
 	funcs["directVal"] = DirectValue
 	funcs["intSpec"] = intSpec
+	funcs["numericLookup"] = numericLookupSpec
+	funcs["parseLookup"] = parseLookupSpec
+	funcs["joinInts"] = joinInts
+	funcs["mapifyCase"] = mapifyForEnum
+	funcs["unmapifyCase"] = unmapifyForEnum
+	funcs["namifyCase"] = namifyForEnum
 
 	g.t.Funcs(funcs)
 
 	g.addEmbeddedTemplates()
 	g.updateTemplates()
+
+	// Remember the built-in templates before user template files get the
+	// chance to redefine them.
+	g.builtinTemplates = maps.Clone(g.knownTemplates)
 
 	// Process template files if any were provided
 	// This must happen AFTER embedded templates are added and updated
@@ -121,8 +139,34 @@ func (g *Generator) processUserTemplates() {
 	}
 }
 
-func (g *Generator) anySQLEnabled() bool {
-	return g.SQL || g.SQLNullStr || g.SQLInt || g.SQLNullInt
+type enumSQLMode struct {
+	enabled        bool
+	scanInt        bool
+	valueAsInt     bool
+	nullEnabled    bool
+	nullValueAsInt bool
+	nullStrEnabled bool
+}
+
+// sqlModeFor computes the per-enum SQL generation flags.
+// --sqlint selects an integer SQL mapping for string enums only, while
+// --sqlnullint also requires the enum itself to scan integer IDs.
+func (g *Generator) sqlModeFor(enum *Enum) enumSQLMode {
+	isString := enum.Type == "string"
+	nullEnabled := g.SQLNullInt || g.SQLNullStr
+	enabled := g.SQL || nullEnabled || (isString && g.SQLInt)
+	scanInt := g.SQLNullInt || (isString && g.SQLInt)
+	// Preserve numeric enums' text Value when explicitly requested.
+	// String enums need the integer mapping for Null<Enum>.Value.
+	valueAsInt := scanInt && (isString || (!g.SQL && !g.SQLNullStr))
+	return enumSQLMode{
+		enabled:        enabled,
+		scanInt:        scanInt,
+		valueAsInt:     valueAsInt,
+		nullEnabled:    nullEnabled,
+		nullValueAsInt: g.SQLNullInt,
+		nullStrEnabled: g.SQLNullInt && g.SQLNullStr,
+	}
 }
 
 // ParseAliases is used to add aliases to replace during name sanitization.
@@ -130,8 +174,8 @@ func ParseAliases(aliases []string) (map[string]string, error) {
 	aliasMap := map[string]string{}
 
 	for _, str := range aliases {
-		kvps := strings.Split(str, ",")
-		for _, kvp := range kvps {
+		kvps := strings.SplitSeq(str, ",")
+		for kvp := range kvps {
 			parts := strings.Split(kvp, ":")
 			if len(parts) != 2 {
 				return nil, fmt.Errorf("invalid formatted alias entry %q, must be in the format \"key:value\"", kvp)
@@ -190,13 +234,18 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		// Parse the enum doc statement
 		enum, pErr := g.parseEnum(ts)
 		if pErr != nil {
+			// Overflowing implicit values cannot be skipped like the other parse
+			// errors: the enum would silently go missing from the output.
+			if errors.Is(pErr, errEnumValueOverflow) {
+				return nil, pErr
+			}
 			continue
 		}
 
-		created++
-
-		// Determine parse method generation logic
-		parseNeeded := g.MustParse || g.Marshal || g.anySQLEnabled() || g.Flag
+		// Determine parse method generation logic. --sqlint only adds SQL methods to
+		// string enums, so it applies to SQL and parse generation only there.
+		sqlMode := g.sqlModeFor(enum)
+		parseNeeded := g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
 		generateParse := !g.NoParse || parseNeeded
 		parseIsPublic := !g.NoParse
 		parseName := "Parse"
@@ -204,8 +253,14 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			parseName = "parse"
 		}
 
+		if err := g.validateEnum(enum, generateParse); err != nil {
+			return nil, err
+		}
+
+		created++
+
 		// Determine if error variable is needed
-		generateError := generateParse || (enum.Type == "string" && g.SQLInt)
+		generateError := generateParse
 
 		data := map[string]any{
 			"enum":          enum,
@@ -221,7 +276,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"names":         g.Names,
 			"ptr":           g.Ptr,
 			"values":        g.Values,
-			"anySQLEnabled": g.anySQLEnabled(),
+			"anySQLEnabled": sqlMode.enabled,
 			"sqlnullint":    g.SQLNullInt,
 			"sqlnullstr":    g.SQLNullStr,
 			"mustparse":     g.MustParse,
@@ -229,18 +284,19 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"forceupper":    g.ForceUpper,
 			"noparse":       g.NoParse,
 			// Computed values for cleaner templates
-			"generateParse": generateParse,
-			"parseIsPublic": parseIsPublic,
-			"parseName":     parseName,
-			"generateError": generateError,
+			"generateParse":     generateParse,
+			"parseIsPublic":     parseIsPublic,
+			"parseName":         parseName,
+			"generateError":     generateError,
+			"sqlEnabled":        sqlMode.enabled,
+			"sqlScanInt":        sqlMode.scanInt,
+			"sqlValueAsInt":     sqlMode.valueAsInt,
+			"sqlNullEnabled":    sqlMode.nullEnabled,
+			"sqlNullValueAsInt": sqlMode.nullValueAsInt,
+			"sqlNullStrEnabled": sqlMode.nullStrEnabled,
 		}
 
-		templateName := "enum"
-		if enum.Type == "string" {
-			templateName = "enum_string"
-		}
-
-		err = g.t.ExecuteTemplate(vBuff, templateName, data)
+		err = g.t.ExecuteTemplate(vBuff, enumTemplateName(enum.Type), data)
 		if err != nil {
 			return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q: %w", name, err)
 		}
@@ -308,6 +364,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 	var (
 		data     any
 		unsigned bool
+		// overflowed records that the value following the previous enumerator
+		// ran past the largest value an enumerator of the enum type can hold.
+		overflowed bool
 	)
 	if strings.HasPrefix(enum.Type, "u") {
 		data = uint64(0)
@@ -315,16 +374,17 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 	} else {
 		data = int64(0)
 	}
+	// largest is the largest value an enumerator of the enum type can hold,
+	// and largestType the name of the type whose largest value that is.
+	largest, largestType := maxEnumValue(enum.Type, unsigned)
 	for _, value := range values {
 		var comment string
 
 		// Trim and store comments
-		if strings.Contains(value, parseCommentPrefix) {
-			commentStartIndex := strings.Index(value, parseCommentPrefix)
-			comment = value[commentStartIndex+len(parseCommentPrefix):]
-			comment = strings.TrimSpace(unescapeComment(comment))
+		if before, after, ok := strings.Cut(value, parseCommentPrefix); ok {
+			comment = strings.TrimSpace(unescapeComment(after))
 			// value without comment
-			value = value[:commentStartIndex]
+			value = before
 		}
 
 		// Make sure to leave out any empty parts
@@ -333,16 +393,19 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 			valueStr := value
 
 			isQuoted := false
-			if strings.Contains(value, `=`) {
+			// hasValue is set when the enumerator sets data itself. Otherwise
+			// it takes the value that follows the previous enumerator.
+			hasValue := false
+			if before, after, ok := strings.Cut(value, `=`); ok {
 				// Get the value specified and set the data to that value.
-				equalIndex := strings.Index(value, `=`)
-				dataVal := strings.TrimSpace(value[equalIndex+1:])
+				dataVal := strings.TrimSpace(after)
 				if dataVal != "" {
 					valueStr = dataVal
-					rawName = value[:equalIndex]
+					rawName = before
 					if enum.Type == "string" {
 						if parsed, err := strconv.ParseInt(dataVal, 0, 64); err == nil {
 							data = parsed
+							hasValue = true
 							valueStr = rawName
 						}
 						if q := identifyQuoted(dataVal); q != "" {
@@ -357,6 +420,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 							return nil, err
 						}
 						data = newData
+						hasValue = true
 					} else {
 						newData, err := strconv.ParseInt(dataVal, 0, 64)
 						if err != nil {
@@ -365,6 +429,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 							return nil, err
 						}
 						data = newData
+						hasValue = true
 					}
 				} else {
 					rawName = strings.TrimSuffix(rawName, `=`)
@@ -386,15 +451,77 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 				}
 			}
 
+			// The value that follows the previous enumerator ran past the
+			// largest value an enumerator of the enum type can hold, so this
+			// enumerator has no value of its own to take. The parser would
+			// either wrap around to the smallest value or emit a constant
+			// that overflows the enum type.
+			exhausted := overflowed && !hasValue && g.usesIntegerValues(enum.Type)
+
+			// A skipped enumerator of a string enum emits only a string
+			// constant and is left out of the SQL integer maps, so it needs
+			// no integer value of its own. It consumes none either, which
+			// leaves the sequence exhausted until an explicit integer resets
+			// it.
+			skippedString := enum.Type == "string" && name == skipHolder
+			if exhausted && !skippedString {
+				return nil, enumValueOverflowError(enum, prefixedName, largest, largestType)
+			}
+
 			ev := EnumValue{Name: name, RawName: rawName, PrefixedName: prefixedName, ValueStr: valueStr, ValueInt: data, Comment: comment}
 			enum.Values = append(enum.Values, ev)
-			data = increment(data)
+			if !exhausted {
+				data, overflowed = increment(data, largest)
+			}
 		}
 	}
 
 	// fmt.Printf("###\nENUM: %+v\n###\n", enum)
 
 	return enum, nil
+}
+
+// errEnumValueOverflow marks the parseEnum errors raised when an enumerator
+// without an explicit value would take a value that ran past the largest value
+// an enumerator of the enum type can hold. Generate treats it as fatal instead
+// of skipping the enum.
+var errEnumValueOverflow = errors.New("enum value overflow")
+
+// usesIntegerValues reports whether the generated code of an enum of the given
+// type uses the integer value of its enumerators: the constants of a numeric
+// enum, or the SQL integer mapping of a string enum.
+func (g *Generator) usesIntegerValues(enumType string) bool {
+	return enumType != "string" || g.SQLInt || g.SQLNullInt
+}
+
+// enumValueOverflowError returns an errEnumValueOverflow error for the
+// enumerator that has no value left to take. largest is the largest value an
+// enumerator of the enum type can hold, and largestType the name of the type
+// whose largest value that is.
+func enumValueOverflowError(enum *Enum, name string, largest uint64, largestType string) error {
+	kind := "value"
+	if enum.Type == "string" {
+		kind = "SQL integer value"
+	}
+	return fmt.Errorf("%w: enum %s: enumerator %s has no explicit %s and cannot follow %d, the largest value of %s",
+		errEnumValueOverflow, enum.Name, name, kind, largest, largestType)
+}
+
+// enumTemplateName returns the name of the template that renders enums of the
+// given type.
+func enumTemplateName(enumType string) string {
+	if enumType == "string" {
+		return "enum_string"
+	}
+	return "enum"
+}
+
+// usesBuiltinTemplate reports whether enumType is still rendered by the
+// built-in template rather than one redefined by a user template file.
+func (g *Generator) usesBuiltinTemplate(enumType string) bool {
+	templateName := enumTemplateName(enumType)
+	builtin, ok := g.builtinTemplates[templateName]
+	return ok && g.knownTemplates[templateName] == builtin
 }
 
 func identifyQuoted(s string) string {
@@ -412,14 +539,19 @@ func trimQuotes(q, s string) string {
 	return strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(s), q), q)
 }
 
-func increment(d any) any {
+// increment returns the value that follows d, and reports whether that value
+// ran past largest. It does when d is already at least largest, which spares
+// computing a sum that does not have to be representable.
+func increment(d any, largest uint64) (any, bool) {
 	switch v := d.(type) {
 	case uint64:
-		return v + 1
+		return v + 1, v >= largest
 	case int64:
-		return v + 1
+		// A negative value is never at least largest, but converting it to
+		// a uint64 would make it look like it is.
+		return v + 1, v >= 0 && uint64(v) >= largest
 	}
-	return d
+	return d, false
 }
 
 func unescapeComment(comment string) string {
@@ -555,9 +687,9 @@ func getEnumDeclFromComments(comments []*ast.Comment) string {
 func parseLinePart(line string) (paramLevel int, trimmed string) {
 	trimmed = line
 	comment := ""
-	if idx := strings.Index(line, parseCommentPrefix); idx >= 0 {
-		trimmed = line[:idx]
-		comment = "//" + url.QueryEscape(strings.TrimSpace(line[idx+2:]))
+	if before, after, ok := strings.Cut(line, parseCommentPrefix); ok {
+		trimmed = before
+		comment = "//" + url.QueryEscape(strings.TrimSpace(after))
 	}
 	trimmed = trimAllTheThings(trimmed)
 	trimmed += comment

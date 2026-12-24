@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	driver "database/sql/driver"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	gomock "github.com/golang/mock/gomock"
@@ -46,7 +47,7 @@ func MatchesValues(vals ...driver.Value) *DriverValueMatcher {
 }
 
 // Matches returns whether x is a match.
-func (d *DriverValueMatcher) Matches(x interface{}) bool {
+func (d *DriverValueMatcher) Matches(x any) bool {
 	switch values := x.(type) {
 	case []driver.Value:
 		if len(values) != len(d.values) {
@@ -93,6 +94,15 @@ func WithMockSQL(t testing.TB) (*MockSQL, func()) {
 	return mocks, func() {
 		ctrl.Finish()
 	}
+}
+
+var mockDriverSeq atomic.Uint64
+
+func registerMockDriver(t testing.TB, drv driver.Driver) string {
+	t.Helper()
+	name := fmt.Sprintf("%s-%d", t.Name(), mockDriverSeq.Add(1))
+	sql.Register(name, drv)
+	return name
 }
 
 func TestExampleSQL(t *testing.T) {
@@ -462,7 +472,7 @@ func TestExampleSQL(t *testing.T) {
 		driverctrl.Finish()
 	}()
 
-	sql.Register("mock", driver)
+	driverName := registerMockDriver(t, driver)
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			require.NotNil(t, tc.setupMock)
@@ -473,7 +483,7 @@ func TestExampleSQL(t *testing.T) {
 
 			driver.EXPECT().Open(dataSourceName).Return(mocks.Conn, nil)
 
-			conn, err := sql.Open("mock", dataSourceName)
+			conn, err := sql.Open(driverName, dataSourceName)
 			require.NoError(t, err, "failed opening mock db")
 
 			tc.setupMock(t, mocks)
@@ -503,7 +513,7 @@ func getNullProjectStatus(db *sql.DB) (status NullProjectStatus, err error) {
 	return
 }
 
-func setProjectStatus(db *sql.DB, status interface{}) error {
+func setProjectStatus(db *sql.DB, status any) error {
 	_, err := db.Exec(`UPDATE project SET status = ? WHERE id = ?`, status, hardcodedProjectID)
 	return err
 }

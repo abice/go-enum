@@ -13,51 +13,148 @@ const (
     {{$value.PrefixedName}} {{$enumName}} = {{quote $value.ValueStr}}
 {{- end}}
 )
-{{- if .generateError }}
-{{if .names -}}
-var ErrInvalid{{.enum.Name}} = fmt.Errorf("not a valid {{.enum.Name}}, try [%s]", strings.Join(_{{.enum.Name}}Names, ", "))
-{{- else -}}
-var ErrInvalid{{.enum.Name}} = errors.New("not a valid {{.enum.Name}}")
-{{- end}}
-{{- end }}
+{{ template "_go_enum_errInvalid" . }}
 
-{{ if .names }}var _{{.enum.Name}}Names = {{namify .enum}}
+{{ template "_go_enum_names" . }}
 
-// {{.enum.Name}}Names returns a list of possible string values of {{.enum.Name}}.
-func {{.enum.Name}}Names() []string {
-	tmp := make([]string, len(_{{.enum.Name}}Names))
-	copy(tmp, _{{.enum.Name}}Names)
-	return tmp
-}
-{{ end -}}
-
-
-{{ if .values }}
-
-// {{.enum.Name}}Values returns a list of the values for {{.enum.Name}}
-func {{.enum.Name}}Values() []{{.enum.Name}} {
-    return []{{.enum.Name}}{ {{ range $rIndex, $value := .enum.Values }}{{ if ne $value.Name "_"}}
-		{{$value.PrefixedName}},{{ end }}
-{{- end}}
-    }
-}
-{{ end -}}
+{{ template "_go_enum_values" . }}
 
 // String implements the Stringer interface.
 func (x {{.enum.Name}}) String() string {
 	return string(x)
 }
 
+{{- $parseLookup := parseLookup .enum .lowercase .forcelower .forceupper }}
+{{- if and $parseLookup.UseArray $parseLookup.StringDirect }}
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x {{.enum.Name}}) IsValid() bool {
-	{{- if .generateParse }}
-	_, err := {{.parseName}}{{.enum.Name}}(string(x))
-	return err == nil
-	{{- else }}
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i] == x {
+			return true
+		}
+	}
+{{- if and .nocase .generateParse }}
+	if lowerName := strings.ToLower(string(x)); lowerName != string(x) {
+		for i := range _{{.enum.Name}}Value {
+			if string(_{{.enum.Name}}Value[i]) == lowerName {
+				return true
+			}
+		}
+	}
+{{- end }}
+	return false
+}
+
+var _{{.enum.Name}}Value = [...]{{.enum.Name}}{
+{{- range $parseLookup.Entries }}
+	{{.ValueExpr}},
+{{- end }}
+}
+
+{{- if .generateParse }}
+// {{.parseName}}{{.enum.Name}} attempts to convert a string to a {{.enum.Name}}.
+func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
+	for i := range _{{.enum.Name}}Value {
+		if string(_{{.enum.Name}}Value[i]) == name {
+			return _{{.enum.Name}}Value[i], nil
+		}
+	}
+{{- if .nocase }}
+	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _{{.enum.Name}}Value {
+			if string(_{{.enum.Name}}Value[i]) == lowerName {
+				return _{{.enum.Name}}Value[i], nil
+			}
+		}
+	}
+{{- end }}
+	return {{.enum.Name}}(""), fmt.Errorf("%s is %w", name, ErrInvalid{{.enum.Name}})
+}
+{{- end }}
+{{- else if $parseLookup.UseArray }}
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x {{.enum.Name}}) IsValid() bool {
+{{- if .generateParse }}
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i].name == string(x) {
+			return true
+		}
+	}
+{{- if .nocase }}
+	if lowerName := strings.ToLower(string(x)); lowerName != string(x) {
+		for i := range _{{.enum.Name}}Value {
+			if _{{.enum.Name}}Value[i].name == lowerName {
+				return true
+			}
+		}
+	}
+{{- end }}
+{{- else }}
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i] == string(x) {
+			return true
+		}
+	}
+{{- end }}
+	return false
+}
+
+{{- if .generateParse }}
+var _{{.enum.Name}}Value = [...]struct {
+	name  string
+	value {{.enum.Name}}
+}{
+{{- range $parseLookup.Entries }}
+	{ {{.KeyExpr}}, {{.ValueExpr}} },
+{{- end }}
+}
+
+// {{.parseName}}{{.enum.Name}} attempts to convert a string to a {{.enum.Name}}.
+func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
+	for i := range _{{.enum.Name}}Value {
+		if _{{.enum.Name}}Value[i].name == name {
+			return _{{.enum.Name}}Value[i].value, nil
+		}
+	}
+{{- if .nocase }}
+	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _{{.enum.Name}}Value {
+			if _{{.enum.Name}}Value[i].name == lowerName {
+				return _{{.enum.Name}}Value[i].value, nil
+			}
+		}
+	}
+{{- end }}
+	return {{.enum.Name}}(""), fmt.Errorf("%s is %w", name, ErrInvalid{{.enum.Name}})
+}
+{{- else }}
+var _{{.enum.Name}}Value = [...]string{
+{{- range $parseLookup.Entries }}
+	{{.KeyExpr}},
+{{- end }}
+}
+{{- end }}
+{{- else }}
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x {{.enum.Name}}) IsValid() bool {
+{{- if and .nocase .generateParse }}
+	if _, ok := _{{.enum.Name}}Value[string(x)]; ok {
+		return true
+	}
+	if lowerName := strings.ToLower(string(x)); lowerName != string(x) {
+		_, ok := _{{.enum.Name}}Value[lowerName]
+		return ok
+	}
+	return false
+{{- else }}
 	_, ok := _{{.enum.Name}}Value[string(x)]
 	return ok
-	{{- end }}
+{{- end }}
 }
 
 var _{{.enum.Name}}Value = {{ unmapify .enum .lowercase }}
@@ -75,23 +172,11 @@ func {{.parseName}}{{.enum.Name}}(name string) ({{.enum.Name}}, error) {
 	return {{.enum.Name}}(""), fmt.Errorf("%s is %w", name, ErrInvalid{{.enum.Name}})
 }
 {{- end }}
+{{- end }}
 
-{{ if .mustparse }}
-// MustParse{{.enum.Name}} converts a string to a {{.enum.Name}}, and panics if is not valid.
-func MustParse{{.enum.Name}}(name string) {{.enum.Name}} {
-	val, err := {{.parseName}}{{.enum.Name}}(name)
-	if err != nil {
-		panic(err)
-	}
-	return val
-}
-{{end}}
+{{ template "_go_enum_mustparse" . }}
 
-{{ if .ptr }}
-func (x {{.enum.Name}}) Ptr() *{{.enum.Name}} {
-	return &x
-}
-{{end}}
+{{ template "_go_enum_ptr" . }}
 
 {{ if .marshal }}
 // MarshalText implements the text marshaller method.
@@ -109,63 +194,12 @@ func (x *{{.enum.Name}}) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// AppendText appends the textual representation of itself to the end of b
-// (allocating a larger slice if necessary) and returns the updated slice.
-//
-// Implementations must not retain b, nor mutate any bytes within b[:len(b)].
-func (x {{.enum.Name}}) AppendText(b []byte) ([]byte, error) {
-	return append(b, x.String()...), nil
-}
+{{ template "_go_enum_appendText" . }}
 {{end}}
 
-{{ if .anySQLEnabled }}
-var err{{.enum.Name}}NilPtr = errors.New("value pointer is nil") // one per type for package clashes
-{{ end }}
-
-{{/* SQL stored as a string value */}}
-{{ if or .sql .sqlnullstr }}
-
-// Scan implements the Scanner interface.
-func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
-	if value == nil {
-		*x = {{.enum.Name}}("")
-		return
-	}
-
-	// A wider range of scannable types.
-	// driver.Value values at the top of the list for expediency
-	switch v := value.(type) {
-	case string:
-		*x, err = {{.parseName}}{{.enum.Name}}(v)
-	case []byte:
-		*x, err = {{.parseName}}{{.enum.Name}}(string(v))
-	case {{.enum.Name}}:
-		*x = v
-	case *{{.enum.Name}}:
-		if v == nil{
-			return err{{.enum.Name}}NilPtr
-		}
-		*x = *v
-	case *string:
-		if v == nil{
-			return err{{.enum.Name}}NilPtr
-		}
-		*x, err = {{.parseName}}{{.enum.Name}}(*v)
-	default:
-		return errors.New("invalid type for {{.enum.Name}}")
-	}
-
-	return
-}
-
-// Value implements the driver Valuer interface.
-func (x {{.enum.Name}}) Value() (driver.Value, error) {
-	return x.String(), nil
-}
-{{end}}
-
-{{/* SQL stored as an integer value */}}
-{{ if or .sqlint .sqlnullint }}
+{{ if .sqlEnabled }}
+{{ template "_go_enum_errNilPtr" . }}
+{{ if .sqlScanInt }}
 var sqlInt{{.enum.Name}}Map = map[int64]{{.enum.Name}}{ {{ range $rIndex, $value := .enum.Values }}{{ if ne $value.Name "_"}}
 {{ $value.ValueInt }}: {{ $value.PrefixedName }},{{end}}
 {{- end}}
@@ -179,10 +213,11 @@ var sqlInt{{.enum.Name}}Value = map[{{.enum.Name}}]int64{ {{ range $rIndex, $val
 func lookupSqlInt{{.enum.Name}}(val int64) ({{.enum.Name}}, error){
 	x, ok := sqlInt{{.enum.Name}}Map[val]
 	if !ok{
-		return x, fmt.Errorf("%v is not %w", val, ErrInvalid{{.enum.Name}})
+		return x, fmt.Errorf("%v is %w", val, ErrInvalid{{.enum.Name}})
 	}
 	return x, nil
 }
+{{ end }}
 
 // Scan implements the Scanner interface.
 func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
@@ -194,29 +229,45 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
+{{- if .sqlScanInt }}
 	case int64:
 		*x, err = lookupSqlInt{{.enum.Name}}(v)
+{{- end }}
 	case string:
 		*x, err = {{.parseName}}{{.enum.Name}}(v)
-	case []byte:
-		if val, verr := strconv.ParseInt(string(v), 10, 64); verr == nil {
-			*x, err = lookupSqlInt{{.enum.Name}}(val)
-		} else {
-			// try parsing the value as a string
-		*x, err = {{.parseName}}{{.enum.Name}}(string(v))
+{{- if .sqlScanInt }}
+		if err != nil {
+			if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
+				*x, err = lookupSqlInt{{.enum.Name}}(val)
+			} else if errors.Is(parseErr, strconv.ErrRange) {
+				return parseErr
+			}
 		}
+{{- end }}
+	case []byte:
+{{- if .sqlScanInt }}
+		return x.Scan(string(v))
+{{- else }}
+		*x, err = {{.parseName}}{{.enum.Name}}(string(v))
+{{- end }}
 	case {{.enum.Name}}:
 		*x = v
+{{- if .sqlScanInt }}
 	case int:
 		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
+{{- end }}
 	case *{{.enum.Name}}:
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
 		*x = *v
+{{- if .sqlScanInt }}
 	case uint:
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
+		return x.Scan(uint64(v))
 	case uint64:
+		if v > math.MaxInt64 {
+			return strconv.ErrRange
+		}
 		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
 	case *int:
 		if v == nil{
@@ -229,27 +280,35 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 		}
 		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
 	case float64: // json marshals everything as a float64 if it's a number
+		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
+			return strconv.ErrRange
+		}
 		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
+		return x.Scan(*v)
 	case *uint:
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
+		return x.Scan(*v)
 	case *uint64:
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
+		return x.Scan(*v)
+{{- end }}
 	case *string:
 		if v == nil{
 			return err{{.enum.Name}}NilPtr
 		}
+{{- if .sqlScanInt }}
+		return x.Scan(*v)
+{{- else }}
 		*x, err = {{.parseName}}{{.enum.Name}}(*v)
+{{- end }}
 	default:
 		return errors.New("invalid type for {{.enum.Name}}")
 	}
@@ -259,41 +318,24 @@ func (x *{{.enum.Name}}) Scan(value interface{}) (err error) {
 
 // Value implements the driver Valuer interface.
 func (x {{.enum.Name}}) Value() (driver.Value, error) {
+{{- if .sqlValueAsInt }}
 	val, ok := sqlInt{{.enum.Name}}Value[x]
 	if !ok{
 		return nil, ErrInvalid{{.enum.Name}}
 	}
-	return int64(val), nil
+	return val, nil
+{{- else }}
+	return x.String(), nil
+{{- end }}
 }
 
 {{end}}
 
 
-{{ if .flag }}
-// Set implements the Golang flag.Value interface func.
-func (x *{{.enum.Name}}) Set(val string) error {
-	v, err := {{.parseName}}{{.enum.Name}}(val)
-	*x = v
-	return err
-}
+{{ template "_go_enum_flag" . }}
 
-// Get implements the Golang flag.Getter interface func.
-func (x *{{.enum.Name}}) Get() interface{} {
-	return *x
-}
-
-// Type implements the github.com/spf13/pFlag Value interface.
-func (x *{{.enum.Name}}) Type() string {
-	return "{{.enum.Name}}"
-}
-{{end}}
-
-{{ if or .sqlnullint .sqlnullstr }}
-type Null{{.enum.Name}} struct{
-	{{.enum.Name}}	{{.enum.Name}}
-	Valid 					bool{{/* Add some info as to whether this value was set during unmarshalling or not */}}{{if .marshal }}
-	Set							bool{{ end }}
-}
+{{ if .sqlNullEnabled }}
+{{ template "_go_enum_nullStruct" . }}
 
 func NewNull{{.enum.Name}}(val interface{}) (x Null{{.enum.Name}}) {
 	err := x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
@@ -301,101 +343,24 @@ func NewNull{{.enum.Name}}(val interface{}) (x Null{{.enum.Name}}) {
 	return
 }
 
-// Scan implements the Scanner interface.
-func (x *Null{{.enum.Name}}) Scan(value interface{}) (err error) {
-	if value == nil {
-		x.{{.enum.Name}}, x.Valid = {{.enum.Name}}(""), false
-		return
-	}
+{{ template "_go_enum_nullScan" . }}
 
-	err = x.{{.enum.Name}}.Scan(value)
-	x.Valid = (err == nil)
-	return
-}
-
-{{ if .sqlnullint }}
+{{ if .sqlNullValueAsInt }}
 // Value implements the driver Valuer interface.
 func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 	if !x.Valid{
 		return nil, nil
 	}
-	// driver.Value accepts int64 for int values.
-	return string(x.{{.enum.Name}}), nil
+	return x.{{.enum.Name}}.Value()
 }
 {{ else }}
-// Value implements the driver Valuer interface.
-func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
-	if !x.Valid{
-		return nil, nil
-	}
-	return x.{{.enum.Name}}.String(), nil
-}
+{{ template "_go_enum_nullStrValue" . }}
 {{ end }}
 
-{{ if .marshal }}
-// MarshalJSON correctly serializes a Null{{.enum.Name}} to JSON.
-func (n Null{{.enum.Name}}) MarshalJSON() ([]byte, error) {
-	const nullStr = "null"
-	if n.Valid {
-		return json.Marshal(n.{{.enum.Name}})
-	}
-	return []byte(nullStr), nil
-}
-
-// UnmarshalJSON correctly deserializes a Null{{.enum.Name}} from JSON.
-func (n *Null{{.enum.Name}}) UnmarshalJSON(b []byte) error {
-	n.Set = true
-	var x interface{}
-	err := json.Unmarshal(b, &x)
-	if err != nil{
-		return err
-	}
-	err = n.Scan(x)
-	return err
-}
-{{ end }}
+{{ template "_go_enum_nullJSON" . }}
 
 {{ end }}
 
-{{ if and .sqlnullint .sqlnullstr }}
-type Null{{.enum.Name}}Str struct {
-	Null{{.enum.Name}}
-}
-
-func NewNull{{.enum.Name}}Str(val interface{}) (x Null{{.enum.Name}}Str) {
-	x.Scan(val) // yes, we ignore this error, it will just be an invalid value.
-	return
-}
-
-// Value implements the driver Valuer interface.
-func (x Null{{.enum.Name}}Str) Value() (driver.Value, error) {
-	if !x.Valid{
-		return nil, nil
-	}
-	return x.{{.enum.Name}}.String(), nil
-}
-{{ if .marshal }}
-// MarshalJSON correctly serializes a Null{{.enum.Name}} to JSON.
-func (n Null{{.enum.Name}}Str) MarshalJSON() ([]byte, error) {
-	const nullStr = "null"
-	if n.Valid {
-		return json.Marshal(n.{{.enum.Name}})
-	}
-	return []byte(nullStr), nil
-}
-
-// UnmarshalJSON correctly deserializes a Null{{.enum.Name}} from JSON.
-func (n *Null{{.enum.Name}}Str) UnmarshalJSON(b []byte) error {
-	n.Set = true
-	var x interface{}
-	err := json.Unmarshal(b, &x)
-	if err != nil{
-		return err
-	}
-	err = n.Scan(x)
-	return err
-}
-{{ end }}
-{{ end }}
+{{ template "_go_enum_nullStr" . }}
 
 {{end}}

@@ -24,16 +24,20 @@ var ErrInvalidBuggy = errors.New("not a valid Buggy")
 
 const _BuggyName = "ABC"
 
-var _BuggyMap = map[Buggy]string{
-	BuggyA: _BuggyName[0:1],
-	BuggyB: _BuggyName[1:2],
-	BuggyC: _BuggyName[2:3],
+var _BuggyIndex = [...]uint8{0, 1, 2, 3}
+
+var _BuggySlots = [3]uint8{
+	BuggyA: 1,
+	BuggyB: 2,
+	BuggyC: 3,
 }
 
 // String implements the Stringer interface.
 func (x Buggy) String() string {
-	if str, ok := _BuggyMap[x]; ok {
-		return str
+	if x <= BuggyB {
+		if s := _BuggySlots[x]; s != 0 {
+			return _BuggyName[_BuggyIndex[s-1]:_BuggyIndex[s]]
+		}
 	}
 	return fmt.Sprintf("Buggy(%d)", x)
 }
@@ -41,20 +45,24 @@ func (x Buggy) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Buggy) IsValid() bool {
-	_, ok := _BuggyMap[x]
-	return ok
+	return x <= BuggyB
 }
 
-var _BuggyValue = map[string]Buggy{
-	_BuggyName[0:1]: BuggyA,
-	_BuggyName[1:2]: BuggyB,
-	_BuggyName[2:3]: BuggyC,
+var _BuggyValue = [...]struct {
+	name  string
+	value Buggy
+}{
+	{_BuggyName[0:1], BuggyA},
+	{_BuggyName[1:2], BuggyB},
+	{_BuggyName[2:3], BuggyC},
 }
 
 // ParseBuggy attempts to convert a string to a Buggy.
 func ParseBuggy(name string) (Buggy, error) {
-	if x, ok := _BuggyValue[name]; ok {
-		return x, nil
+	for i := range _BuggyValue {
+		if _BuggyValue[i].name == name {
+			return _BuggyValue[i].value, nil
+		}
 	}
 	return Buggy(0), fmt.Errorf("%s is %w", name, ErrInvalidBuggy)
 }

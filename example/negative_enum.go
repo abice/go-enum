@@ -27,47 +27,51 @@ var ErrInvalidAllNegative = errors.New("not a valid AllNegative")
 
 const _AllNegativeName = "UnknownGoodBadUgly"
 
-var _AllNegativeMap = map[AllNegative]string{
-	AllNegativeUnknown: _AllNegativeName[0:7],
-	AllNegativeGood:    _AllNegativeName[7:11],
-	AllNegativeBad:     _AllNegativeName[11:14],
-	AllNegativeUgly:    _AllNegativeName[14:18],
-}
+var _AllNegativeIndex = [...]uint8{0, 7, 11, 14, 18}
 
 // String implements the Stringer interface.
 func (x AllNegative) String() string {
-	if str, ok := _AllNegativeMap[x]; ok {
-		return str
+	if x < AllNegativeUnknown || x > AllNegativeUgly {
+		return fmt.Sprintf("AllNegative(%d)", x)
 	}
-	return fmt.Sprintf("AllNegative(%d)", x)
+	x -= AllNegativeUnknown
+	return _AllNegativeName[_AllNegativeIndex[x]:_AllNegativeIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x AllNegative) IsValid() bool {
-	_, ok := _AllNegativeMap[x]
-	return ok
+	return x >= AllNegativeUnknown && x <= AllNegativeUgly
 }
 
-var _AllNegativeValue = map[string]AllNegative{
-	_AllNegativeName[0:7]:                    AllNegativeUnknown,
-	strings.ToLower(_AllNegativeName[0:7]):   AllNegativeUnknown,
-	_AllNegativeName[7:11]:                   AllNegativeGood,
-	strings.ToLower(_AllNegativeName[7:11]):  AllNegativeGood,
-	_AllNegativeName[11:14]:                  AllNegativeBad,
-	strings.ToLower(_AllNegativeName[11:14]): AllNegativeBad,
-	_AllNegativeName[14:18]:                  AllNegativeUgly,
-	strings.ToLower(_AllNegativeName[14:18]): AllNegativeUgly,
+var _AllNegativeValue = [...]struct {
+	name  string
+	value AllNegative
+}{
+	{_AllNegativeName[0:7], AllNegativeUnknown},
+	{"unknown", AllNegativeUnknown},
+	{_AllNegativeName[7:11], AllNegativeGood},
+	{"good", AllNegativeGood},
+	{_AllNegativeName[11:14], AllNegativeBad},
+	{"bad", AllNegativeBad},
+	{_AllNegativeName[14:18], AllNegativeUgly},
+	{"ugly", AllNegativeUgly},
 }
 
 // ParseAllNegative attempts to convert a string to a AllNegative.
 func ParseAllNegative(name string) (AllNegative, error) {
-	if x, ok := _AllNegativeValue[name]; ok {
-		return x, nil
+	for i := range _AllNegativeValue {
+		if _AllNegativeValue[i].name == name {
+			return _AllNegativeValue[i].value, nil
+		}
 	}
 	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
-	if x, ok := _AllNegativeValue[strings.ToLower(name)]; ok {
-		return x, nil
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _AllNegativeValue {
+			if _AllNegativeValue[i].name == lowerName {
+				return _AllNegativeValue[i].value, nil
+			}
+		}
 	}
 	return AllNegative(0), fmt.Errorf("%s is %w", name, ErrInvalidAllNegative)
 }
@@ -85,44 +89,49 @@ var ErrInvalidStatus = errors.New("not a valid Status")
 
 const _StatusName = "UnknownGoodBad"
 
-var _StatusMap = map[Status]string{
-	StatusUnknown: _StatusName[0:7],
-	StatusGood:    _StatusName[7:11],
-	StatusBad:     _StatusName[11:14],
-}
+var _StatusIndex = [...]uint8{0, 7, 11, 14}
 
 // String implements the Stringer interface.
 func (x Status) String() string {
-	if str, ok := _StatusMap[x]; ok {
-		return str
+	if x < StatusUnknown || x > StatusBad {
+		return fmt.Sprintf("Status(%d)", x)
 	}
-	return fmt.Sprintf("Status(%d)", x)
+	x -= StatusUnknown
+	return _StatusName[_StatusIndex[x]:_StatusIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Status) IsValid() bool {
-	_, ok := _StatusMap[x]
-	return ok
+	return x >= StatusUnknown && x <= StatusBad
 }
 
-var _StatusValue = map[string]Status{
-	_StatusName[0:7]:                    StatusUnknown,
-	strings.ToLower(_StatusName[0:7]):   StatusUnknown,
-	_StatusName[7:11]:                   StatusGood,
-	strings.ToLower(_StatusName[7:11]):  StatusGood,
-	_StatusName[11:14]:                  StatusBad,
-	strings.ToLower(_StatusName[11:14]): StatusBad,
+var _StatusValue = [...]struct {
+	name  string
+	value Status
+}{
+	{_StatusName[0:7], StatusUnknown},
+	{"unknown", StatusUnknown},
+	{_StatusName[7:11], StatusGood},
+	{"good", StatusGood},
+	{_StatusName[11:14], StatusBad},
+	{"bad", StatusBad},
 }
 
 // ParseStatus attempts to convert a string to a Status.
 func ParseStatus(name string) (Status, error) {
-	if x, ok := _StatusValue[name]; ok {
-		return x, nil
+	for i := range _StatusValue {
+		if _StatusValue[i].name == name {
+			return _StatusValue[i].value, nil
+		}
 	}
 	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
-	if x, ok := _StatusValue[strings.ToLower(name)]; ok {
-		return x, nil
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _StatusValue {
+			if _StatusValue[i].name == lowerName {
+				return _StatusValue[i].value, nil
+			}
+		}
 	}
 	return Status(0), fmt.Errorf("%s is %w", name, ErrInvalidStatus)
 }

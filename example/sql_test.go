@@ -28,7 +28,7 @@ func TestSQLExtras(t *testing.T) {
 	)
 
 	tests := map[string]struct {
-		input  interface{}
+		input  any
 		result NullProjectStatus
 	}{
 		"nil": {},

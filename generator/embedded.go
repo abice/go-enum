@@ -1,6 +1,3 @@
-//go:build go1.16
-// +build go1.16
-
 package generator
 
 import (
@@ -8,7 +5,7 @@ import (
 	"text/template"
 )
 
-//go:embed enum.tmpl enum_string.tmpl
+//go:embed enum.tmpl enum_string.tmpl go_enum_shared.tmpl
 var content embed.FS
 
 func (g *Generator) addEmbeddedTemplates() {

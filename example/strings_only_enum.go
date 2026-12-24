@@ -55,25 +55,42 @@ func (x StrState) String() string {
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x StrState) IsValid() bool {
-	_, err := ParseStrState(string(x))
-	return err == nil
+	for i := range _StrStateValue {
+		if _StrStateValue[i] == x {
+			return true
+		}
+	}
+	if lowerName := strings.ToLower(string(x)); lowerName != string(x) {
+		for i := range _StrStateValue {
+			if string(_StrStateValue[i]) == lowerName {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-var _StrStateValue = map[string]StrState{
-	"pending":   StrStatePending,
-	"running":   StrStateRunning,
-	"completed": StrStateCompleted,
-	"error":     StrStateFailed,
+var _StrStateValue = [...]StrState{
+	StrStatePending,
+	StrStateRunning,
+	StrStateCompleted,
+	StrStateFailed,
 }
 
 // ParseStrState attempts to convert a string to a StrState.
 func ParseStrState(name string) (StrState, error) {
-	if x, ok := _StrStateValue[name]; ok {
-		return x, nil
+	for i := range _StrStateValue {
+		if string(_StrStateValue[i]) == name {
+			return _StrStateValue[i], nil
+		}
 	}
 	// Case insensitive parse, do a separate lookup to prevent unnecessary cost of lowercasing a string if we don't need to.
-	if x, ok := _StrStateValue[strings.ToLower(name)]; ok {
-		return x, nil
+	if lowerName := strings.ToLower(name); lowerName != name {
+		for i := range _StrStateValue {
+			if string(_StrStateValue[i]) == lowerName {
+				return _StrStateValue[i], nil
+			}
+		}
 	}
 	return StrState(""), fmt.Errorf("%s is %w", name, ErrInvalidStrState)
 }
@@ -185,6 +202,7 @@ func NewNullStrState(val interface{}) (x NullStrState) {
 
 // Scan implements the Scanner interface.
 func (x *NullStrState) Scan(value interface{}) (err error) {
+	x.Set = true
 	if value == nil {
 		x.StrState, x.Valid = StrState(""), false
 		return

@@ -33,6 +33,7 @@ An enum generator for Go that creates type-safe enumerations with useful methods
 - [Command options](#command-options)
 - [Syntax](#syntax)
 - [Examples](#example)
+- [Custom templates](#custom-templates)
 
 ## Requirements
 
@@ -125,6 +126,10 @@ func (x *ImageType) UnmarshalText(text []byte) error
 
 If you find that the options given are not adequate for your use case, there is an option to add a custom template (`-t` flag) to the processing engine so that your custom code can be created!
 
+Enums whose enumerators share a value (including SQL integer mappings under `--sqlint`/`--sqlnullint`) or emit colliding serialized names are rejected, because the generated lookups require unique keys. If your template redefines the built-in `enum` or `enum_string` template, those lookup uniqueness checks are skipped for the enum types your template renders, since your template decides which lookups are generated.
+
+An enumerator without an explicit value is rejected as well when the value that follows the previous one is larger than the largest value the enum's type can hold, instead of emitting a constant that overflows the type or wrapping around to the smallest value. That largest value is the one of the declared type for `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `rune`, and `byte`. Every other type keeps the `int64`/`uint64` limit of the parsed values, which includes `int`, `uint`, and `uintptr`, whose width depends on the platform. A skipped enumerator (`_`) of a string enum is exempt, because it is left out of the SQL integer maps and needs no integer value; the values stay exhausted until an explicit integer resets them.
+
 ## Now with string typed enums
 
 ```go
@@ -149,6 +154,20 @@ If you would like to get integer values in sql, but strings elsewhere, you can a
 like always, and specify the `--sqlint` flag.  Those values will be then used to convey the int value to sql, while allowing you to use only strings elsewhere.
 This might be helpful for things like swagger docs where you want the same type being used on the api layer, as you do in the
 sql layer, and not have swagger assume that your enumerations are integers, but are in fact strings!
+
+For a string enum, `--sqlint` or `--sqlnullint` selects integer storage even when
+combined with `--sql` or `--sqlnullstr`. The `--sqlnullstr` wrapper still writes
+text (use `Null<Enum>Str` when both nullable flags are set). `--sqlint` alone
+does not add SQL methods to numeric enums.
+
+For string enums stored as integers, `Scan` tries the enum name first for strings and byte slices, then a decimal integer.
+It rejects non-finite values and numbers outside the `int64` range. It also rejects fractional floats so that
+truncation cannot silently select a different name. For example, after regenerating a string enum with `--sqlint`,
+scanning `1.5` returns `strconv.ErrRange` even if `1` is a valid ID.
+
+Integer-backed numeric enums keep their existing behavior for compatibility. They truncate floats toward zero
+before checking the range, so `-0.75` can still scan as `0`.
+Both string and numeric enums return an error for unsupported input types, so nullable enums stay invalid.
 
 ```go
 // swagger:enum StrState
@@ -356,6 +375,7 @@ GLOBAL OPTIONS:
    --forcelower                                               Forces a camel cased comment to generate lowercased names. (default: false)
    --forceupper                                               Forces a camel cased comment to generate uppercased names. (default: false)
    --nocomments                                               Removes auto generated comments.  If you add your own comments, these will still be created. (default: false)
+   --noparse                                                  Prevents generating the Parse method, or generates it as unexported if other methods depend on it. (default: false)
    --buildtag value, -b value [ --buildtag value, -b value ]  Adds build tags to a generated enum file.
    --output-suffix .go                                        Changes the default filename suffix of _enum to something else.  .go will be appended to the end of the string no matter what, so that `_test.go` cases can be accommodated
    --no-iota                                                  Disables the use of iota in generated enums. (default: false)
@@ -546,3 +566,50 @@ func (x *Color) UnmarshalText(text []byte) error {
  return nil
 }
 ```
+
+## Custom templates
+
+Pass one or more template files with `--template` / `-t` (see [`example/user_template.tmpl`](./example/user_template.tmpl)). Additional custom templates are executed once per enum in alphabetical order of template name. If a custom template overrides the built-in `header` template, it executes once per file instead and receives only the header context keys: `package`, `version`, `revision`, `buildDate`, `builtBy`, `buildTags`, and `jsonpkg`.
+
+Each per-enum execution receives the following context keys:
+
+#### Enum metadata
+
+- `enum` (`*generator.Enum`): Discovered enum metadata with exported fields `Name`, `Prefix`, `Type`, `Values` (`[]generator.EnumValue` with `RawName`, `Name`, `PrefixedName`, `ValueStr`, `ValueInt`, `Comment`), and `Comment`.
+- `name` (`string`): Enum type name.
+
+#### Generator option booleans
+
+These reflect the configured `GeneratorConfig` options (and corresponding CLI flags):
+
+- `lowercase` (reflects `GeneratorConfig.LowercaseLookup`, which the CLI enables when either `--lower` or `--nocase` is passed; templates should not treat it as the raw `--lower` flag alone)
+- `nocase`
+- `nocomments`
+- `noIota`
+- `marshal`
+- `sql`
+- `sqlint`
+- `sqlnullint`
+- `sqlnullstr`
+- `flag`
+- `names`
+- `ptr`
+- `values`
+- `mustparse`
+- `forcelower`
+- `forceupper`
+- `noparse`
+
+#### Per-enum computed values
+
+- `anySQLEnabled` (`bool`): `true` when SQL methods are generated **for the current enum** (equivalent to `sqlEnabled`). For numeric enums, this is `true` only when `--sql`, `--sqlnullstr`, or `--sqlnullint` is enabled; `--sqlint` applies only to `string` enums (so `anySQLEnabled` is `false` for numeric enums when only `--sqlint` is set, while the raw `sqlint` key still reflects the CLI flag).
+- `sqlEnabled` (`bool`): `true` when `Scan` and `Value` methods are generated for the current enum (same value as `anySQLEnabled`: `--sql`, `--sqlnullstr`, or `--sqlnullint` for any enum, plus `--sqlint` for `string` enums).
+- `sqlScanInt` (`bool`): `true` when `Scan` accepts integer values parsed from strings/IDs for the current enum (`--sqlnullint` for any enum, or `--sqlint` for `string` enums).
+- `sqlValueAsInt` (`bool`): `true` when `Value()` writes an integer rather than a string for the current enum. For `string` enums, this is `true` whenever `sqlScanInt` is `true` (`--sqlint` or `--sqlnullint` takes precedence over `--sql`/`--sqlnullstr`). For numeric enums, this is `true` only when `--sqlnullint` is enabled without `--sql` or `--sqlnullstr`.
+- `sqlNullEnabled` (`bool`): `true` when `Null<Enum>` is generated (`--sqlnullint` or `--sqlnullstr`).
+- `sqlNullValueAsInt` (`bool`): `true` when `Null<Enum>.Value()` writes an integer (`--sqlnullint`).
+- `sqlNullStrEnabled` (`bool`): `true` when the secondary text-writing wrapper `Null<Enum>Str` is generated (`--sqlnullint` and `--sqlnullstr` both enabled).
+- `generateParse` (`bool`): `true` when a parse function is generated for the current enum (omitted when `--noparse` is set and none of `--mustparse`, `--marshal`, `--flag`, or an applicable SQL option via `anySQLEnabled` requires it).
+- `parseIsPublic` (`bool`): `true` when the parse function is exported (`!noparse`).
+- `parseName` (`string`): `"Parse"` when exported, or `"parse"` when unexported (`--noparse` combined with a parse-dependent feature).
+- `generateError` (`bool`): `true` when `ErrInvalid<Enum>` is generated for the current enum (matches `generateParse`).

@@ -24,37 +24,37 @@ var ErrInvalidProduct = errors.New("not a valid Product")
 
 const _ProductName = "AnvilDynamiteGlue"
 
-var _ProductMap = map[Product]string{
-	AcmeIncProductAnvil:    _ProductName[0:5],
-	AcmeIncProductDynamite: _ProductName[5:13],
-	AcmeIncProductGlue:     _ProductName[13:17],
-}
+var _ProductIndex = [...]uint8{0, 5, 13, 17}
 
 // String implements the Stringer interface.
 func (x Product) String() string {
-	if str, ok := _ProductMap[x]; ok {
-		return str
+	if x < AcmeIncProductAnvil || x > AcmeIncProductGlue {
+		return fmt.Sprintf("Product(%d)", x)
 	}
-	return fmt.Sprintf("Product(%d)", x)
+	return _ProductName[_ProductIndex[x]:_ProductIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x Product) IsValid() bool {
-	_, ok := _ProductMap[x]
-	return ok
+	return x >= AcmeIncProductAnvil && x <= AcmeIncProductGlue
 }
 
-var _ProductValue = map[string]Product{
-	_ProductName[0:5]:   AcmeIncProductAnvil,
-	_ProductName[5:13]:  AcmeIncProductDynamite,
-	_ProductName[13:17]: AcmeIncProductGlue,
+var _ProductValue = [...]struct {
+	name  string
+	value Product
+}{
+	{_ProductName[0:5], AcmeIncProductAnvil},
+	{_ProductName[5:13], AcmeIncProductDynamite},
+	{_ProductName[13:17], AcmeIncProductGlue},
 }
 
 // ParseProduct attempts to convert a string to a Product.
 func ParseProduct(name string) (Product, error) {
-	if x, ok := _ProductValue[name]; ok {
-		return x, nil
+	for i := range _ProductValue {
+		if _ProductValue[i].name == name {
+			return _ProductValue[i].value, nil
+		}
 	}
 	return Product(0), fmt.Errorf("%s is %w", name, ErrInvalidProduct)
 }

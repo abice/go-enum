@@ -29,6 +29,11 @@ jobs:
       - name: Build
         run: make build
 
+      - name: Vet
+        run: |
+          go vet ./...
+          go vet --tags=example ./example/...
+
       - name: Test
         run: |
           make cover
@@ -57,3 +62,27 @@ jobs:
       - uses: shogo82148/actions-goveralls@v1
         with:
           parallel-finished: true
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: install go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          check-latest: true
+
+      - name: run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16
+          only-new-issues: true

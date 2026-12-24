@@ -22,35 +22,36 @@ var ErrInvalidForceLowerType = errors.New("not a valid ForceLowerType")
 
 const _ForceLowerTypeName = "dataswapbootnode"
 
-var _ForceLowerTypeMap = map[ForceLowerType]string{
-	ForceLowerTypeDataSwap: _ForceLowerTypeName[0:8],
-	ForceLowerTypeBootNode: _ForceLowerTypeName[8:16],
-}
+var _ForceLowerTypeIndex = [...]uint8{0, 8, 16}
 
 // String implements the Stringer interface.
 func (x ForceLowerType) String() string {
-	if str, ok := _ForceLowerTypeMap[x]; ok {
-		return str
+	if x < ForceLowerTypeDataSwap || x > ForceLowerTypeBootNode {
+		return fmt.Sprintf("ForceLowerType(%d)", x)
 	}
-	return fmt.Sprintf("ForceLowerType(%d)", x)
+	return _ForceLowerTypeName[_ForceLowerTypeIndex[x]:_ForceLowerTypeIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x ForceLowerType) IsValid() bool {
-	_, ok := _ForceLowerTypeMap[x]
-	return ok
+	return x >= ForceLowerTypeDataSwap && x <= ForceLowerTypeBootNode
 }
 
-var _ForceLowerTypeValue = map[string]ForceLowerType{
-	_ForceLowerTypeName[0:8]:  ForceLowerTypeDataSwap,
-	_ForceLowerTypeName[8:16]: ForceLowerTypeBootNode,
+var _ForceLowerTypeValue = [...]struct {
+	name  string
+	value ForceLowerType
+}{
+	{_ForceLowerTypeName[0:8], ForceLowerTypeDataSwap},
+	{_ForceLowerTypeName[8:16], ForceLowerTypeBootNode},
 }
 
 // ParseForceLowerType attempts to convert a string to a ForceLowerType.
 func ParseForceLowerType(name string) (ForceLowerType, error) {
-	if x, ok := _ForceLowerTypeValue[name]; ok {
-		return x, nil
+	for i := range _ForceLowerTypeValue {
+		if _ForceLowerTypeValue[i].name == name {
+			return _ForceLowerTypeValue[i].value, nil
+		}
 	}
 	return ForceLowerType(0), fmt.Errorf("%s is %w", name, ErrInvalidForceLowerType)
 }

@@ -33,5 +33,5 @@ func TestBuildTagGeneratedHeader(t *testing.T) {
 	require.NoError(t, err)
 	content := string(raw)
 	assert.Contains(t, content, "//go:build example")
-	assert.Contains(t, content, "// +build example")
+	assert.NotContains(t, content, "// +build")
 }

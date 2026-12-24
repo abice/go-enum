@@ -3,7 +3,17 @@ package generator
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/constant"
+	"go/importer"
 	"go/parser"
+	"go/token"
+	"go/types"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -13,8 +23,9 @@ import (
 )
 
 const (
-	testExample       = `example_test.go`
-	testExampleNoIota = `example_no_iota_test.go`
+	testExample         = `example_test.go`
+	testExampleNoIota   = `example_no_iota_test.go`
+	testExampleGenerics = `example_generics_test.go`
 )
 
 // TestNoStructInputFile
@@ -276,6 +287,87 @@ func TestCustomPrefixExampleFile(t *testing.T) {
 	}
 }
 
+func TestGenericsExampleFile(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithSQLDriver(),
+		WithCaseInsensitiveParse(),
+		WithNames(),
+		WithoutSnakeToCamel(),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
+func TestGenericsExampleFileMoreOptions(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithSQLDriver(),
+		WithCaseInsensitiveParse(),
+		WithNames(),
+		WithoutSnakeToCamel(),
+		WithMustParse(),
+		WithForceLower(),
+		WithTemplates(`../example/user_template.tmpl`),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
+func TestGenericsNoPrefixExampleFile(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithLowercaseVariant(),
+		WithNoPrefix(),
+		WithFlag(),
+		WithoutSnakeToCamel(),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
+func TestGenericsNoPrefixExampleFileWithSnakeToCamel(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithLowercaseVariant(),
+		WithNoPrefix(),
+		WithFlag(),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
+func TestGenericsCustomPrefixExampleFile(t *testing.T) {
+	g := NewGenerator(
+		WithMarshal(),
+		WithLowercaseVariant(),
+		WithNoPrefix(),
+		WithFlag(),
+		WithoutSnakeToCamel(),
+		WithPtr(),
+		WithSQLNullInt(),
+		WithSQLNullStr(),
+		WithPrefix("Custom_prefix_"),
+	)
+	imported, err := g.GenerateFromFile(testExampleGenerics)
+	require.Nil(t, err, "Error generating formatted code")
+
+	outputLines := strings.Split(string(imported), "\n")
+	cupaloy.SnapshotT(t, outputLines)
+}
+
 func TestAliasParsing(t *testing.T) {
 	tests := map[string]struct {
 		input        []string
@@ -395,6 +487,1081 @@ func TestIntInvalidParsing(t *testing.T) {
 	assert.Empty(t, string(output))
 	if false { // Debugging statement
 		fmt.Println(string(output))
+	}
+}
+
+// typeCheckGenerated type-checks the input together with the generated output.
+// This is what reports the duplicate constant keys in the generated map literals.
+func typeCheckGenerated(t *testing.T, input string, output []byte) error {
+	t.Helper()
+
+	_, err := checkGenerated(input, output, nil)
+	return err
+}
+
+// generatedConstants type-checks the input together with the generated output
+// and returns the value of every constant the generated code declares, by name.
+func generatedConstants(t *testing.T, input string, output []byte) map[string]constant.Value {
+	t.Helper()
+
+	info := &types.Info{Defs: make(map[*ast.Ident]types.Object)}
+	gen, err := checkGenerated(input, output, info)
+	require.NoError(t, err)
+
+	constants := make(map[string]constant.Value)
+	for _, decl := range gen.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			for _, name := range spec.(*ast.ValueSpec).Names {
+				if c, ok := info.Defs[name].(*types.Const); ok {
+					constants[name.Name] = c.Val()
+				}
+			}
+		}
+	}
+	return constants
+}
+
+// generatedSQLIntValues type-checks the input together with the generated
+// output and returns the entries of sqlInt<Enum>Value, the map from every
+// non-skipped enumerator to its SQL integer value, by enumerator name.
+func generatedSQLIntValues(t *testing.T, input string, output []byte, enum string) map[string]int64 {
+	t.Helper()
+
+	info := &types.Info{Types: make(map[ast.Expr]types.TypeAndValue)}
+	gen, err := checkGenerated(input, output, info)
+	require.NoError(t, err)
+
+	values := make(map[string]int64)
+	for _, decl := range gen.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "sqlInt"+enum+"Value" {
+				continue
+			}
+			require.Len(t, vs.Values, 1)
+			lit, ok := vs.Values[0].(*ast.CompositeLit)
+			require.True(t, ok, "sqlInt%sValue is not a map literal", enum)
+			for _, elt := range lit.Elts {
+				entry, ok := elt.(*ast.KeyValueExpr)
+				require.True(t, ok, "sqlInt%sValue has an entry without a key", enum)
+				name, ok := entry.Key.(*ast.Ident)
+				require.True(t, ok, "sqlInt%sValue is not keyed by enumerator", enum)
+				tv, ok := info.Types[entry.Value]
+				require.True(t, ok && tv.Value != nil, "SQL integer value of %s is not a constant", name.Name)
+				v, exact := constant.Int64Val(tv.Value)
+				require.True(t, exact, "SQL integer value of %s does not fit in an int64", name.Name)
+				values[name.Name] = v
+			}
+		}
+	}
+	return values
+}
+
+// checkGenerated type-checks the input together with the generated output and
+// returns the parsed generated file.
+func checkGenerated(input string, output []byte, info *types.Info) (*ast.File, error) {
+	fset := token.NewFileSet()
+	src, err := parser.ParseFile(fset, "input.go", input, 0)
+	if err != nil {
+		return nil, err
+	}
+	gen, err := parser.ParseFile(fset, "generated.go", output, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	_, err = conf.Check("test", fset, []*ast.File{src, gen}, info)
+	return gen, err
+}
+
+// TestDuplicateEnumValues verifies that enums whose non-skipped enumerators
+// share a value or collide on serialized names are rejected. Their lookups
+// would otherwise fail to compile or silently shadow entries.
+func TestDuplicateEnumValues(t *testing.T) {
+	tests := []struct {
+		name       string
+		input      string
+		options    []Option
+		err        string
+		isDupValue bool
+	}{
+		{
+			name:       "numeric explicit duplicates",
+			input:      `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			err:        `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+			isDupValue: true,
+		},
+		{
+			name:       "numeric implicit collides with explicit",
+			input:      `package test` + "\n// ENUM(A=1, B, C=2)\ntype Animal int\n",
+			err:        `enum Animal: enumerators AnimalB and AnimalC share value 2`,
+			isDupValue: true,
+		},
+		{
+			name:       "numeric same value spelled differently",
+			input:      `package test` + "\n// ENUM(A=1, B=0x1)\ntype Animal int\n",
+			err:        `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+			isDupValue: true,
+		},
+		{
+			name:       "numeric negative duplicates",
+			input:      `package test` + "\n// ENUM(A=-1, B=-1)\ntype Animal int\n",
+			err:        `enum Animal: enumerators AnimalA and AnimalB share value -1`,
+			isDupValue: true,
+		},
+		{
+			name:       "unsigned duplicates",
+			input:      `package test` + "\n// ENUM(A=5, B=5)\ntype Animal uint8\n",
+			err:        `enum Animal: enumerators AnimalA and AnimalB share value 5`,
+			isDupValue: true,
+		},
+		{
+			name:       "float32 values round to the same key",
+			input:      `package test` + "\n// ENUM(A=16777216, B=16777217)\ntype Level float32\n",
+			err:        `enum Level: enumerators LevelA and LevelB share float32 value 1.6777216e+07`,
+			isDupValue: true,
+		},
+		{
+			name:       "float64 values round to the same key",
+			input:      `package test` + "\n// ENUM(A=9007199254740992, B=9007199254740993)\ntype Level float64\n",
+			err:        `enum Level: enumerators LevelA and LevelB share float64 value 9.007199254740992e+15`,
+			isDupValue: true,
+		},
+		{
+			name:       "float32 values round to the same key at the int64 boundary",
+			input:      `package test` + "\n// ENUM(A=9223372036854775806, B=9223372036854775807)\ntype Level float32\n",
+			err:        `enum Level: enumerators LevelA and LevelB share float32 value 9.223372e+18`,
+			isDupValue: true,
+		},
+		{
+			name:       "float64 values round to the same key at the int64 boundary",
+			input:      `package test` + "\n// ENUM(A=9223372036854775806, B=9223372036854775807)\ntype Level float64\n",
+			err:        `enum Level: enumerators LevelA and LevelB share float64 value 9.223372036854776e+18`,
+			isDupValue: true,
+		},
+		{
+			name:       "numeric duplicates without iota",
+			input:      `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			options:    []Option{WithNoIota()},
+			err:        `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+			isDupValue: true,
+		},
+		{
+			name:       "numeric duplicates with noparse",
+			input:      `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			options:    []Option{WithNoParse()},
+			err:        `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+			isDupValue: true,
+		},
+		{
+			name:  "string duplicates",
+			input: `package test` + "\n// ENUM(A=\"active\", B=\"active\")\ntype Status string\n",
+			err:   `enum "Status" has duplicate serialized name "active" for values StatusA and StatusB`,
+		},
+		{
+			name:  "string quoted and unquoted duplicates",
+			input: `package test` + "\n// ENUM(A=\"active\", B=active)\ntype Status string\n",
+			err:   `enum "Status" has duplicate serialized name "active" for values StatusA and StatusB`,
+		},
+		{
+			name:  "string single and double quoted duplicates",
+			input: `package test` + "\n// ENUM(A='active', B=\"active\")\ntype Status string\n",
+			err:   `enum "Status" has duplicate serialized name "active" for values StatusA and StatusB`,
+		},
+		{
+			name:  "string empty duplicates",
+			input: `package test` + "\n// ENUM(A=\"\", B=\"\")\ntype Status string\n",
+			err:   `enum "Status" has duplicate serialized name "" for values StatusA and StatusB`,
+		},
+		{
+			name:    "string value collides with lowercase variant",
+			input:   `package test` + "\n// ENUM(ACTIVE, active)\ntype Status string\n",
+			options: []Option{WithLowercaseVariant()},
+			err:     `enum "Status" has colliding case-insensitive name "active" for values StatusACTIVE and StatusActive`,
+		},
+		{
+			name:    "string value collides with later lowercase variant",
+			input:   `package test` + "\n// ENUM(active, ACTIVE)\ntype Status string\n",
+			options: []Option{WithLowercaseVariant()},
+			err:     `enum "Status" has colliding case-insensitive name "active" for values StatusActive and StatusACTIVE`,
+		},
+		{
+			name:    "string values with the same lowercase form",
+			input:   `package test` + "\n// ENUM(Active, ACTIVE)\ntype Status string\n",
+			options: []Option{WithCaseInsensitiveParse()},
+			err:     `enum "Status" has colliding case-insensitive name "active" for values StatusActive and StatusACTIVE`,
+		},
+		{
+			name:       "string sqlint implicit collides with explicit",
+			input:      `package test` + "\n// ENUM(A=1, B, C=2)\ntype Status string\n",
+			options:    []Option{WithSQLInt()},
+			err:        `enum Status: enumerators StatusB and StatusC share SQL integer value 2`,
+			isDupValue: true,
+		},
+		{
+			name:       "string sqlint duplicates with noparse",
+			input:      `package test` + "\n// ENUM(A=1, B, C=2)\ntype Status string\n",
+			options:    []Option{WithNoParse(), WithSQLInt()},
+			err:        `enum Status: enumerators StatusB and StatusC share SQL integer value 2`,
+			isDupValue: true,
+		},
+		{
+			name:       "string sqlnullint explicit duplicates",
+			input:      `package test` + "\n// ENUM(A=3, B=3)\ntype Status string\n",
+			options:    []Option{WithSQLNullInt()},
+			err:        `enum Status: enumerators StatusA and StatusB share SQL integer value 3`,
+			isDupValue: true,
+		},
+		{
+			name:       "string sqlnullint duplicates with noparse",
+			input:      `package test` + "\n// ENUM(A=3, B=3)\ntype Status string\n",
+			options:    []Option{WithNoParse(), WithSQLNullInt()},
+			err:        `enum Status: enumerators StatusA and StatusB share SQL integer value 3`,
+			isDupValue: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestDuplicateEnumValues", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.Error(t, err)
+			if tt.isDupValue {
+				require.ErrorIs(t, err, errDuplicateEnumValue)
+			}
+			require.ErrorContains(t, err, tt.err)
+			assert.Nil(t, output, "no source should be generated for an enum with duplicate values")
+		})
+	}
+}
+
+// TestUniqueEnumValues verifies that the duplicate check does not reject enums
+// whose generated lookup maps have unique keys.
+func TestUniqueEnumValues(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		options []Option
+	}{
+		{
+			name:  "numeric explicit values",
+			input: `package test` + "\n// ENUM(A=1, B=2)\ntype Animal int\n",
+		},
+		{
+			name:  "numeric implicit values",
+			input: `package test` + "\n// ENUM(A=1, B, C=3)\ntype Animal int\n",
+		},
+		{
+			name:  "numeric duplicate with skipped enumerator",
+			input: `package test` + "\n// ENUM(A=1, _=1, B)\ntype Animal int\n",
+		},
+		{
+			name:  "numeric duplicate of skipped enumerator",
+			input: `package test` + "\n// ENUM(_, A=0)\ntype Animal int\n",
+		},
+		{
+			name:  "float32 values that stay distinct",
+			input: `package test` + "\n// ENUM(A=16777216, B=16777218)\ntype Level float32\n",
+		},
+		{
+			name:  "float64 values that stay distinct",
+			input: `package test` + "\n// ENUM(A=9007199254740992, B=9007199254740994)\ntype Level float64\n",
+		},
+		{
+			// 2^24+1 is halfway between 2^24 and 2^24+2, and rounds to the
+			// even neighbor 2^24, not to 2^24+2.
+			name:  "float32 values that a tie rounds apart",
+			input: `package test` + "\n// ENUM(A=16777217, B=16777218)\ntype Level float32\n",
+		},
+		{
+			// 2^53+1 is halfway between 2^53 and 2^53+2, and rounds to the
+			// even neighbor 2^53, not to 2^53+2.
+			name:  "float64 values that a tie rounds apart",
+			input: `package test` + "\n// ENUM(A=9007199254740993, B=9007199254740994)\ntype Level float64\n",
+		},
+		{
+			name:  "string values",
+			input: `package test` + "\n// ENUM(A=\"active\", B=\"inactive\")\ntype Status string\n",
+		},
+		{
+			name:  "string values differing only in case",
+			input: `package test` + "\n// ENUM(ACTIVE, active)\ntype Status string\n",
+		},
+		{
+			name:    "string values with distinct lowercase forms",
+			input:   `package test` + "\n// ENUM(ACTIVE, Inactive)\ntype Status string\n",
+			options: []Option{WithLowercaseVariant()},
+		},
+		{
+			name:    "string lowercase values with lowercase lookups",
+			input:   `package test` + "\n// ENUM(active, inactive)\ntype Status string\n",
+			options: []Option{WithLowercaseVariant()},
+		},
+		{
+			name:    "string sqlint unique integers",
+			input:   `package test` + "\n// ENUM(A=1, B, C=3)\ntype Status string\n",
+			options: []Option{WithSQLInt(), WithSQLNullInt()},
+		},
+		{
+			name:  "string duplicate integers without sqlint",
+			input: `package test` + "\n// ENUM(A=1, B, C=2)\ntype Status string\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestUniqueEnumValues", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotEmpty(t, output)
+			require.NoError(t, typeCheckGenerated(t, tt.input, output))
+		})
+	}
+}
+
+// TestBoundaryEnumConstants verifies that the constants emitted at the
+// boundaries of the range of the parsed values are the parsed values, and
+// that they are accepted as unique. Subtracting the enumerator index used to
+// wrap around there, which silently gave float enums the wrong value and made
+// the constants of integer enums overflow.
+func TestBoundaryEnumConstants(t *testing.T) {
+	tests := []struct {
+		name     string
+		enumType string
+		decl     string
+		want     map[string]any // int64 for an integer enum, float64 for a float enum
+	}{
+		{
+			name:     "signed integer at the int64 boundaries",
+			enumType: "int64",
+			decl:     `ENUM(A=0, B=-9223372036854775808, C=9223372036854775807)`,
+			want: map[string]any{
+				"LevelA": int64(0),
+				"LevelB": int64(math.MinInt64),
+				"LevelC": int64(math.MaxInt64),
+			},
+		},
+		{
+			name:     "float32 at the int64 boundaries",
+			enumType: "float32",
+			decl:     `ENUM(A=0, B=-9223372036854775808, C=9223372036854775807)`,
+			want: map[string]any{
+				"LevelA": float64(0),
+				"LevelB": -0x1p63,
+				"LevelC": 0x1p63, // 2^63-1 rounds up to 2^63
+			},
+		},
+		{
+			name:     "float64 at the int64 boundaries",
+			enumType: "float64",
+			decl:     `ENUM(A=0, B=-9223372036854775808, C=9223372036854775807)`,
+			want: map[string]any{
+				"LevelA": float64(0),
+				"LevelB": -0x1p63,
+				"LevelC": 0x1p63, // 2^63-1 rounds up to 2^63
+			},
+		},
+		{
+			name:     "unsigned value below its index",
+			enumType: "uint8",
+			decl:     `ENUM(A, _=0, B=1)`,
+			want: map[string]any{
+				"LevelA": int64(0),
+				"LevelB": int64(1),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := "package test\n// " + tt.decl + "\ntype Level " + tt.enumType + "\n"
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "TestBoundaryEnumConstants", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+
+			constants := generatedConstants(t, input, output)
+			for name, want := range tt.want {
+				assertEnumConstant(t, constants, name, want)
+			}
+		})
+	}
+}
+
+// assertEnumConstant asserts that the generated constant has the wanted
+// value: an int64 or uint64 for an integer enum, a float64 for a float enum.
+func assertEnumConstant(t *testing.T, constants map[string]constant.Value, name string, want any) {
+	t.Helper()
+
+	got, ok := constants[name]
+	require.True(t, ok, "constant %s is not declared", name)
+	switch want := want.(type) {
+	case int64:
+		require.Equal(t, constant.Int, got.Kind(), "%s = %s is not an integer constant", name, got)
+		v, exact := constant.Int64Val(got)
+		require.True(t, exact, "%s = %s does not fit in an int64", name, got)
+		assert.Equal(t, want, v)
+	case uint64:
+		require.Equal(t, constant.Int, got.Kind(), "%s = %s is not an integer constant", name, got)
+		v, exact := constant.Uint64Val(got)
+		require.True(t, exact, "%s = %s does not fit in a uint64", name, got)
+		assert.Equal(t, want, v)
+	case float64:
+		require.Equal(t, constant.Float, got.Kind(), "%s = %s is not a float constant", name, got)
+		v, _ := constant.Float64Val(got)
+		assert.Equal(t, want, v)
+	}
+}
+
+// TestOffset verifies the offset that is added to iota, which has to stay
+// exact when it does not fit in the type of the parsed value.
+func TestOffset(t *testing.T) {
+	tests := []struct {
+		name     string
+		index    int
+		enumType string
+		value    any
+		want     string
+	}{
+		{name: "signed", index: 1, enumType: "int64", value: int64(5), want: "4"},
+		{name: "signed negative", index: 2, enumType: "int", value: int64(-5), want: "-7"},
+		{name: "signed below the int64 range", index: 1, enumType: "float64", value: int64(math.MinInt64), want: "-9223372036854775809"},
+		{name: "unsigned", index: 2, enumType: "uint8", value: uint64(5), want: "3"},
+		{name: "unsigned below zero", index: 2, enumType: "uint8", value: uint64(1), want: "-1"},
+		{name: "unsigned above the int64 range", index: 1, enumType: "uint64", value: uint64(math.MaxUint64), want: "18446744073709551614"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, Offset(tt.index, tt.enumType, EnumValue{ValueInt: tt.value}))
+		})
+	}
+}
+
+// TestImplicitEnumValueOverflow verifies that an enumerator without an
+// explicit value is rejected when the value that follows the previous
+// enumerator ran past the largest value an enumerator of the enum type can
+// hold: the declared width of a predeclared integer type, or the int64 or
+// uint64 the parsed values are stored in for any other type. The parser used
+// to wrap around there or to emit a constant that overflows the enum type,
+// which does not compile.
+func TestImplicitEnumValueOverflow(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		options []Option
+		err     string
+	}{
+		{
+			name:  "signed implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Level int64\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:  "unsigned implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=18446744073709551615, B)\ntype Level uint64\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 18446744073709551615, the largest value of uint64`,
+		},
+		{
+			name:  "int8 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=127, B)\ntype Level int8\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:  "uint8 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=255, B)\ntype Level uint8\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 255, the largest value of uint8`,
+		},
+		{
+			name:  "byte implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=255, B)\ntype Level byte\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 255, the largest value of byte`,
+		},
+		{
+			name:  "int16 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=32767, B)\ntype Level int16\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 32767, the largest value of int16`,
+		},
+		{
+			name:  "uint16 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=65535, B)\ntype Level uint16\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 65535, the largest value of uint16`,
+		},
+		{
+			name:  "int32 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=2147483647, B)\ntype Level int32\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 2147483647, the largest value of int32`,
+		},
+		{
+			name:  "rune implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=2147483647, B)\ntype Level rune\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 2147483647, the largest value of rune`,
+		},
+		{
+			name:  "uint32 implicit value after the largest value",
+			input: `package test` + "\n// ENUM(A=4294967295, B)\ntype Level uint32\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 4294967295, the largest value of uint32`,
+		},
+		{
+			name:  "int8 implicit value after an explicit value past the largest value",
+			input: `package test` + "\n// ENUM(A=200, B)\ntype Level int8\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:  "int8 first of several implicit values",
+			input: `package test` + "\n// ENUM(A=127, B, C)\ntype Level int8\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:  "int8 implicit skip after the largest value",
+			input: `package test` + "\n// ENUM(A=127, _)\ntype Level int8\n",
+			err:   `enum Level: enumerator _ has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			// The skipped enumerator of a numeric enum emits a constant of
+			// the enum type, which would overflow it.
+			name:  "int8 implicit skip before an explicit value",
+			input: `package test` + "\n// ENUM(A=127, _, B=5)\ntype Level int8\n",
+			err:   `enum Level: enumerator _ has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:    "int8 without iota",
+			input:   `package test` + "\n// ENUM(A=127, B)\ntype Level int8\n",
+			options: []Option{WithNoIota()},
+			err:     `enum Level: enumerator LevelB has no explicit value and cannot follow 127, the largest value of int8`,
+		},
+		{
+			name:  "unsigned platform sized type",
+			input: `package test` + "\n// ENUM(A=18446744073709551615, B)\ntype Level uint\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 18446744073709551615, the largest value of uint64`,
+		},
+		{
+			name:  "float enum",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Level float64\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "without iota",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Level int64\n",
+			options: []Option{WithNoIota()},
+			err:     `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:  "first of several implicit values",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, B, C)\ntype Level int64\n",
+			err:   `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:  "implicit skip after the largest value",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, _)\ntype Level int64\n",
+			err:   `enum Level: enumerator _ has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			// The skipped enumerator of a numeric enum emits a constant of
+			// the enum type, which would take the wrapped value.
+			name:  "implicit skip before an explicit value",
+			input: `package test` + "\n// ENUM(A=9223372036854775807, _, B=5)\ntype Level int64\n",
+			err:   `enum Level: enumerator _ has no explicit value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "string enum with sqlint",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Status string\n",
+			options: []Option{WithSQLInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "string enum with sqlnullint and an explicit string value",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B=\"b\")\ntype Status string\n",
+			options: []Option{WithSQLNullInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			// The skipped enumerator leaves the SQL integer values exhausted.
+			name:    "string enum with sqlint implicit value after a skipped enumerator",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, _, B)\ntype Status string\n",
+			options: []Option{WithSQLInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "string enum with sqlnullint implicit value after several skipped enumerators",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, _, _, B)\ntype Status string\n",
+			options: []Option{WithSQLNullInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+		{
+			name:    "string enum with sqlint explicit string value after a skipped enumerator with an explicit string value",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, _=\"x\", B=\"b\")\ntype Status string\n",
+			options: []Option{WithSQLInt()},
+			err:     `enum Status: enumerator StatusB has no explicit SQL integer value and cannot follow 9223372036854775807, the largest value of int64`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestImplicitEnumValueOverflow", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errEnumValueOverflow)
+			// The wrapped value is unique, so this is not a duplicate.
+			require.NotErrorIs(t, err, errDuplicateEnumValue)
+			require.ErrorContains(t, err, tt.err)
+			assert.Nil(t, output, "no source should be generated for an enum with an overflowing implicit value")
+		})
+	}
+}
+
+// TestImplicitEnumValueAtLimit verifies that the overflow check does not
+// reject enums whose enumerators all have a value.
+func TestImplicitEnumValueAtLimit(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		options  []Option
+		constant string
+		want     any // int64 or uint64, when constant is set
+	}{
+		{
+			name:     "largest signed value is the last enumerator",
+			input:    `package test` + "\n// ENUM(A=0, B=9223372036854775807)\ntype Level int64\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt64),
+		},
+		{
+			name:     "implicit signed value reaches the largest value",
+			input:    `package test` + "\n// ENUM(A=9223372036854775806, B)\ntype Level int64\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt64),
+		},
+		{
+			name:     "implicit unsigned value reaches the largest value",
+			input:    `package test` + "\n// ENUM(A=18446744073709551614, B)\ntype Level uint64\n",
+			constant: "LevelB",
+			want:     uint64(math.MaxUint64),
+		},
+		{
+			name:     "implicit value reaches the largest int8 value",
+			input:    `package test` + "\n// ENUM(A=126, B)\ntype Level int8\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt8),
+		},
+		{
+			name:     "implicit value reaches the largest uint8 value",
+			input:    `package test` + "\n// ENUM(A=254, B)\ntype Level uint8\n",
+			constant: "LevelB",
+			want:     uint64(math.MaxUint8),
+		},
+		{
+			name:     "implicit value reaches the largest byte value",
+			input:    `package test` + "\n// ENUM(A=254, B)\ntype Level byte\n",
+			constant: "LevelB",
+			want:     int64(math.MaxUint8),
+		},
+		{
+			name:     "implicit value reaches the largest int16 value",
+			input:    `package test` + "\n// ENUM(A=32766, B)\ntype Level int16\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt16),
+		},
+		{
+			name:     "implicit value reaches the largest uint16 value",
+			input:    `package test` + "\n// ENUM(A=65534, B)\ntype Level uint16\n",
+			constant: "LevelB",
+			want:     uint64(math.MaxUint16),
+		},
+		{
+			name:     "implicit value reaches the largest int32 value",
+			input:    `package test` + "\n// ENUM(A=2147483646, B)\ntype Level int32\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt32),
+		},
+		{
+			name:     "implicit value reaches the largest rune value",
+			input:    `package test` + "\n// ENUM(A=2147483646, B)\ntype Level rune\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt32),
+		},
+		{
+			name:     "implicit value reaches the largest uint32 value",
+			input:    `package test` + "\n// ENUM(A=4294967294, B)\ntype Level uint32\n",
+			constant: "LevelB",
+			want:     uint64(math.MaxUint32),
+		},
+		{
+			name:     "largest int8 value is the last enumerator",
+			input:    `package test` + "\n// ENUM(A=0, B=127)\ntype Level int8\n",
+			constant: "LevelB",
+			want:     int64(math.MaxInt8),
+		},
+		{
+			name:     "explicit value after the largest int8 value",
+			input:    `package test` + "\n// ENUM(A=127, B=5)\ntype Level int8\n",
+			constant: "LevelB",
+			want:     int64(5),
+		},
+		{
+			name:     "explicit skip after the largest int8 value",
+			input:    `package test` + "\n// ENUM(A=127, _=5, B)\ntype Level int8\n",
+			constant: "LevelB",
+			want:     int64(6),
+		},
+		{
+			name:     "implicit value reaches the largest uint8 value without iota",
+			input:    `package test` + "\n// ENUM(A=254, B)\ntype Level uint8\n",
+			options:  []Option{WithNoIota()},
+			constant: "LevelB",
+			want:     uint64(math.MaxUint8),
+		},
+		{
+			name:     "explicit value after the largest value",
+			input:    `package test` + "\n// ENUM(A=9223372036854775807, B=5)\ntype Level int64\n",
+			constant: "LevelB",
+			want:     int64(5),
+		},
+		{
+			name:     "explicit skip after the largest value",
+			input:    `package test` + "\n// ENUM(A=9223372036854775807, _=5, B)\ntype Level int64\n",
+			constant: "LevelB",
+			want:     int64(6),
+		},
+		{
+			name:    "string enum without an SQL integer mapping",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B)\ntype Status string\n",
+			options: []Option{WithSQLDriver()},
+		},
+		{
+			name:    "string enum with an explicit SQL integer after the largest value",
+			input:   `package test` + "\n// ENUM(A=9223372036854775807, B=5)\ntype Status string\n",
+			options: []Option{WithSQLInt()},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestImplicitEnumValueAtLimit", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotEmpty(t, output)
+			require.NoError(t, typeCheckGenerated(t, tt.input, output))
+
+			if tt.constant != "" {
+				assertEnumConstant(t, generatedConstants(t, tt.input, output), tt.constant, tt.want)
+			}
+		})
+	}
+}
+
+// TestSkippedStringEnumValueAtLimit verifies that a skipped enumerator of a
+// string enum is accepted when the SQL integer values ran out. It emits only
+// a string constant and is left out of the SQL integer maps, so it needs no
+// integer value of its own. It consumes none either: the SQL integer values
+// stay exhausted until an explicit integer resets them.
+func TestSkippedStringEnumValueAtLimit(t *testing.T) {
+	tests := []struct {
+		name    string
+		decl    string
+		options []Option
+		ints    map[string]int64 // entries of sqlIntStatusValue
+	}{
+		{
+			name:    "skipped enumerator before an explicit integer",
+			decl:    `ENUM(A=9223372036854775807, _, B=5)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 5},
+		},
+		{
+			name:    "skipped enumerator before an explicit integer with sqlnullint",
+			decl:    `ENUM(A=9223372036854775807, _, B=5)`,
+			options: []Option{WithSQLNullInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 5},
+		},
+		{
+			name:    "trailing skipped enumerator",
+			decl:    `ENUM(A=9223372036854775807, _)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64},
+		},
+		{
+			name:    "several skipped enumerators",
+			decl:    `ENUM(A=9223372036854775807, _, _, B=5)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 5},
+		},
+		{
+			name:    "skipped enumerator with an explicit string value",
+			decl:    `ENUM(A=9223372036854775807, _="x", B=5)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 5},
+		},
+		{
+			name:    "skipped enumerator with an explicit integer resets the sequence",
+			decl:    `ENUM(A=9223372036854775807, _=5, B)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64, "StatusB": 6},
+		},
+		{
+			name:    "skipped enumerator takes the largest value",
+			decl:    `ENUM(A=9223372036854775806, _, B=5)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": math.MaxInt64 - 1, "StatusB": 5},
+		},
+		{
+			// A skipped enumerator keeps consuming values while there are
+			// some left.
+			name:    "skipped enumerator before an implicit integer",
+			decl:    `ENUM(A=1, _, B)`,
+			options: []Option{WithSQLInt()},
+			ints:    map[string]int64{"StatusA": 1, "StatusB": 3},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := "package test\n// " + tt.decl + "\ntype Status string\n"
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestSkippedStringEnumValueAtLimit", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotEmpty(t, output)
+			require.NoError(t, typeCheckGenerated(t, input, output))
+
+			assert.Equal(t, tt.ints, generatedSQLIntValues(t, input, output, "Status"))
+		})
+	}
+}
+
+// TestImplicitEnumValueOverflowFailsGeneration verifies that an overflowing
+// implicit value in one enum fails the whole file rather than silently
+// dropping that enum.
+func TestImplicitEnumValueOverflowFailsGeneration(t *testing.T) {
+	input := `package test
+
+// ENUM(A, B)
+type Color int
+
+// ENUM(A=9223372036854775807, B)
+type Level int64
+`
+	g := NewGenerator()
+	f, err := parser.ParseFile(g.fileSet, "TestImplicitEnumValueOverflowFailsGeneration", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.ErrorIs(t, err, errEnumValueOverflow)
+	require.ErrorContains(t, err, `enum Level: enumerator LevelB has no explicit value and cannot follow 9223372036854775807, the largest value of int64`)
+	assert.Nil(t, output)
+}
+
+// TestImplicitEnumValueOverflowWithCustomTemplate verifies that the overflow
+// check does not depend on the built-in templates: an enumerator that has no
+// value left to take is rejected whatever template renders the enum.
+func TestImplicitEnumValueOverflowWithCustomTemplate(t *testing.T) {
+	enumPath := filepath.Join(t.TempDir(), "enum.tmpl")
+	require.NoError(t, os.WriteFile(enumPath, []byte(`{{define "enum"}}const (
+{{- range .enum.Values}}
+	{{.PrefixedName}} {{$.enum.Name}} = {{directVal $.enum.Type .}}
+{{- end}}
+)
+{{end}}`), 0o600))
+
+	input := `package test` + "\n// ENUM(A=18446744073709551615, B)\ntype Level uint64\n"
+	g := NewGenerator(WithTemplates(enumPath))
+	f, err := parser.ParseFile(g.fileSet, "TestImplicitEnumValueOverflowWithCustomTemplate", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.ErrorIs(t, err, errEnumValueOverflow)
+	require.ErrorContains(t, err, `enum Level: enumerator LevelB has no explicit value and cannot follow 18446744073709551615, the largest value of uint64`)
+	assert.Nil(t, output)
+}
+
+// TestDuplicateEnumValuesFailsGeneration verifies that a duplicate value in one
+// enum fails the whole file rather than silently dropping that enum.
+func TestDuplicateEnumValuesFailsGeneration(t *testing.T) {
+	tests := []struct {
+		name       string
+		input      string
+		options    []Option
+		err        string
+		isDupValue bool
+	}{
+		{
+			name: "valid numeric with duplicate string value",
+			input: `package test
+
+// ENUM(A, B)
+type Color int
+
+// ENUM(A="active", B="active")
+type Status string
+`,
+			err: `enum "Status" has duplicate serialized name "active" for values StatusA and StatusB`,
+		},
+		{
+			name: "mixed sqlint valid numeric with duplicate string SQL integer",
+			input: `package test
+
+// ENUM(A=1, B=2)
+type Color int
+
+// ENUM(A=1, B, C=2)
+type Status string
+`,
+			options:    []Option{WithSQLInt()},
+			err:        `enum Status: enumerators StatusB and StatusC share SQL integer value 2`,
+			isDupValue: true,
+		},
+		{
+			name: "mixed sqlint duplicate numeric with valid string",
+			input: `package test
+
+// ENUM(A=1, B=1)
+type Color int
+
+// ENUM(A=1, B=2)
+type Status string
+`,
+			options:    []Option{WithSQLInt()},
+			err:        `enum Color: enumerators ColorA and ColorB share value 1`,
+			isDupValue: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestDuplicateEnumValuesFailsGeneration", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.Error(t, err)
+			if tt.isDupValue {
+				require.ErrorIs(t, err, errDuplicateEnumValue)
+			}
+			require.ErrorContains(t, err, tt.err)
+			assert.Nil(t, output)
+		})
+	}
+}
+
+// TestDuplicateEnumValuesWithCustomTemplate verifies that the uniqueness
+// requirement of the built-in lookup maps is only enforced while the built-in
+// templates are the ones rendering the enums. A user template that redefines
+// "enum" or "enum_string" decides for itself which keys it emits.
+func TestDuplicateEnumValuesWithCustomTemplate(t *testing.T) {
+	dir := t.TempDir()
+	consts := `const (
+{{- range .enum.Values}}
+	{{.PrefixedName}} {{$.enum.Name}} = {{directVal $.enum.Type .}}
+{{- end}}
+)
+`
+	enumPath := filepath.Join(dir, "enum.tmpl")
+	require.NoError(t, os.WriteFile(enumPath, []byte(`{{define "enum"}}`+consts+`{{end}}`), 0o600))
+	enumStringPath := filepath.Join(dir, "enum_string.tmpl")
+	require.NoError(t, os.WriteFile(enumStringPath, []byte(`{{define "enum_string"}}`+consts+`{{end}}`), 0o600))
+	additionalPath := filepath.Join(dir, "additional.tmpl")
+	require.NoError(t, os.WriteFile(additionalPath, []byte("// {{.enum.Name}}\n"), 0o600))
+
+	tests := []struct {
+		name       string
+		input      string
+		options    []Option
+		contains   []string
+		err        string
+		isDupValue bool
+	}{
+		{
+			name:     "redefined numeric template",
+			input:    `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			options:  []Option{WithTemplates(enumPath)},
+			contains: []string{"AnimalA Animal = 1", "AnimalB Animal = 1"},
+		},
+		{
+			name:     "redefined numeric template with forcelower duplicate names",
+			input:    `package test` + "\n// ENUM(İ, I)\ntype Animal int\n",
+			options:  []Option{WithTemplates(enumPath), WithForceLower()},
+			contains: []string{"Animalİ Animal = 0", "AnimalI Animal = 1"},
+		},
+		{
+			name:     "redefined string template",
+			input:    `package test` + "\n// ENUM(A=\"active\", B=\"active\")\ntype Status string\n",
+			options:  []Option{WithTemplates(enumStringPath)},
+			contains: []string{`StatusA Status = "active"`, `StatusB Status = "active"`},
+		},
+		{
+			name:     "redefined string template with sqlint duplicate integers",
+			input:    `package test` + "\n// ENUM(A=1, B=1)\ntype Status string\n",
+			options:  []Option{WithTemplates(enumStringPath), WithSQLInt()},
+			contains: []string{`StatusA Status = "A"`, `StatusB Status = "B"`},
+		},
+		{
+			name:    "redefined numeric template keeps string validation",
+			input:   `package test` + "\n// ENUM(A=\"active\", B=\"active\")\ntype Status string\n",
+			options: []Option{WithTemplates(enumPath)},
+			err:     `enum "Status" has duplicate serialized name "active" for values StatusA and StatusB`,
+		},
+		{
+			name:    "redefined numeric template keeps string lowercase validation",
+			input:   `package test` + "\n// ENUM(ACTIVE, active)\ntype Status string\n",
+			options: []Option{WithTemplates(enumPath), WithLowercaseVariant()},
+			err:     `enum "Status" has colliding case-insensitive name "active" for values StatusACTIVE and StatusActive`,
+		},
+		{
+			name:       "additional template keeps validation",
+			input:      `package test` + "\n// ENUM(A=1, B=1)\ntype Animal int\n",
+			options:    []Option{WithTemplates(additionalPath)},
+			err:        `enum Animal: enumerators AnimalA and AnimalB share value 1`,
+			isDupValue: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGenerator(tt.options...)
+			f, err := parser.ParseFile(g.fileSet, "TestDuplicateEnumValuesWithCustomTemplate", tt.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			if tt.err != "" {
+				require.Error(t, err)
+				if tt.isDupValue {
+					require.ErrorIs(t, err, errDuplicateEnumValue)
+				}
+				require.ErrorContains(t, err, tt.err)
+				assert.Nil(t, output, "no source should be generated for an enum with duplicate values")
+				return
+			}
+
+			require.NoError(t, err)
+			for _, want := range tt.contains {
+				assert.Contains(t, string(output), want)
+			}
+			require.NoError(t, typeCheckGenerated(t, tt.input, output))
+		})
 	}
 }
 
@@ -745,7 +1912,7 @@ type Greek string
 	// Should not contain Parse method
 	assert.NotContains(t, outputStr, "func ParseGreek")
 	assert.NotContains(t, outputStr, "func parseGreek")
-	// String enum IsValid still needs its lookup map.
+	// String enum IsValid still needs its lookup table.
 	assert.Contains(t, outputStr, "var _GreekValue")
 
 	// Should still contain other methods
@@ -809,6 +1976,264 @@ type Number int
 	assert.Contains(t, outputStr, "func (x *Number) Scan(")
 	// The Scan method should reference parseNumber somewhere
 	assert.Regexp(t, `parseNumber\([^)]+\)`, outputStr)
+}
+
+// TestNoParseWithSQLIntOmitsNumericParse tests that --sqlint, which only adds SQL
+// methods to string enums, does not keep the parse code of numeric enums.
+func TestNoParseWithSQLIntOmitsNumericParse(t *testing.T) {
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+
+// ENUM(alpha, beta, gamma)
+type Greek string
+`
+	g := NewGenerator(WithNoParse(), WithSQLInt())
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	require.NotNil(t, output)
+
+	outputStr := string(output)
+
+	// The numeric enum has no SQL methods, so nothing needs its parser.
+	assert.NotContains(t, outputStr, "func ParseNumber(")
+	assert.NotContains(t, outputStr, "func parseNumber(")
+	assert.NotContains(t, outputStr, "var _NumberValue")
+	assert.NotContains(t, outputStr, "ErrInvalidNumber")
+	assert.NotContains(t, outputStr, "errNumberNilPtr")
+	assert.NotContains(t, outputStr, "func (x *Number) Scan(")
+	assert.NotContains(t, outputStr, "func (x Number) Value(")
+	assert.Contains(t, outputStr, "func (x Number) String()")
+	assert.Contains(t, outputStr, "func (x Number) IsValid()")
+
+	// The string enum keeps its SQL integer methods and the unexported parser they use.
+	assert.NotContains(t, outputStr, "func ParseGreek(")
+	assert.Contains(t, outputStr, "func parseGreek(")
+	assert.Contains(t, outputStr, "var _GreekValue")
+	assert.Contains(t, outputStr, "var errGreekNilPtr")
+	assert.Contains(t, outputStr, "func (x *Greek) Scan(")
+	assert.Contains(t, outputStr, "func (x Greek) Value(")
+	assert.Contains(t, outputStr, "ErrInvalidGreek")
+}
+
+// TestNoParseWithSQLIntNumericOnly verifies an isolated numeric enum file with
+// --noparse --sqlint emits clean imports and omits all parse and SQL artifacts.
+func TestNoParseWithSQLIntNumericOnly(t *testing.T) {
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+`
+	g := NewGenerator(WithNoParse(), WithSQLInt())
+	f, err := parser.ParseFile(g.fileSet, "number.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	require.NotNil(t, output)
+
+	outputStr := string(output)
+	assert.NotContains(t, outputStr, "func ParseNumber(")
+	assert.NotContains(t, outputStr, "func parseNumber(")
+	assert.NotContains(t, outputStr, "var _NumberValue")
+	assert.NotContains(t, outputStr, "ErrInvalidNumber")
+	assert.NotContains(t, outputStr, "errNumberNilPtr")
+	assert.NotContains(t, outputStr, "func (x *Number) Scan(")
+	assert.NotContains(t, outputStr, "func (x Number) Value(")
+	assert.Contains(t, outputStr, "func (x Number) String()")
+	assert.Contains(t, outputStr, "func (x Number) IsValid()")
+
+	parsed, err := parser.ParseFile(token.NewFileSet(), "number_enum.go", output, 0)
+	require.NoError(t, err)
+	var importsList []string
+	for _, imp := range parsed.Imports {
+		importsList = append(importsList, imp.Path.Value)
+	}
+	assert.Equal(t, []string{`"fmt"`}, importsList)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n\ngo 1.26\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "number.go"), []byte(input), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "number_enum.go"), output, 0o600))
+
+	cmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GOWORK=off")
+	res, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", res)
+}
+
+// TestNoParseWithSQLAndOtherFlagsNumeric tests interacting flag combinations on a numeric enum.
+func TestNoParseWithSQLAndOtherFlagsNumeric(t *testing.T) {
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+`
+	cases := []struct {
+		name        string
+		opts        []Option
+		contains    []string
+		notContains []string
+	}{
+		{
+			name: "noparse and sqlnullint",
+			opts: []Option{WithNoParse(), WithSQLNullInt()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+				"type NullNumber struct",
+			},
+			notContains: []string{"func ParseNumber("},
+		},
+		{
+			name: "noparse and sqlnullstr",
+			opts: []Option{WithNoParse(), WithSQLNullStr()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+				"type NullNumber struct",
+			},
+			notContains: []string{"func ParseNumber("},
+		},
+		{
+			name: "noparse sqlint and sql",
+			opts: []Option{WithNoParse(), WithSQLInt(), WithSQLDriver()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+			},
+			notContains: []string{"func ParseNumber("},
+		},
+		{
+			name: "noparse sqlint and marshal",
+			opts: []Option{WithNoParse(), WithSQLInt(), WithMarshal()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) UnmarshalText(",
+			},
+			notContains: []string{
+				"func ParseNumber(",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+				"errNumberNilPtr",
+			},
+		},
+		{
+			name: "noparse sqlint and flag",
+			opts: []Option{WithNoParse(), WithSQLInt(), WithFlag()},
+			contains: []string{
+				"func parseNumber(",
+				"var _NumberValue",
+				"ErrInvalidNumber",
+				"func (x *Number) Set(",
+			},
+			notContains: []string{
+				"func ParseNumber(",
+				"func (x *Number) Scan(",
+				"func (x Number) Value(",
+				"errNumberNilPtr",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotNil(t, output)
+
+			outputStr := string(output)
+			for _, want := range tc.contains {
+				assert.Contains(t, outputStr, want)
+			}
+			for _, forbid := range tc.notContains {
+				assert.NotContains(t, outputStr, forbid)
+			}
+		})
+	}
+}
+
+// TestAnySQLEnabledPerEnumTemplateData verifies custom templates see per-enum anySQLEnabled values.
+func TestAnySQLEnabledPerEnumTemplateData(t *testing.T) {
+	dir := t.TempDir()
+	tmplPath := filepath.Join(dir, "sql_flag.tmpl")
+	require.NoError(t, os.WriteFile(tmplPath, []byte("const {{.enum.Name}}HasSQL = {{.anySQLEnabled}}\n"), 0o600))
+
+	input := `package test
+
+// ENUM(one, two, three)
+type Number int
+
+// ENUM(alpha, beta, gamma)
+type Greek string
+`
+	cases := []struct {
+		name     string
+		opts     []Option
+		numSQL   string
+		greekSQL string
+	}{
+		{
+			name:     "sqlint only",
+			opts:     []Option{WithSQLInt()},
+			numSQL:   "false",
+			greekSQL: "true",
+		},
+		{
+			name:     "noparse and sqlint",
+			opts:     []Option{WithNoParse(), WithSQLInt()},
+			numSQL:   "false",
+			greekSQL: "true",
+		},
+		{
+			name:     "sql driver",
+			opts:     []Option{WithSQLDriver()},
+			numSQL:   "true",
+			greekSQL: "true",
+		},
+		{
+			name:     "sqlnullint",
+			opts:     []Option{WithSQLNullInt()},
+			numSQL:   "true",
+			greekSQL: "true",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := append([]Option{WithTemplates(tmplPath)}, tc.opts...)
+			g := NewGenerator(opts...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			outputStr := string(output)
+
+			assert.Contains(t, outputStr, "const NumberHasSQL = "+tc.numSQL)
+			assert.Contains(t, outputStr, "const GreekHasSQL = "+tc.greekSQL)
+		})
+	}
 }
 
 // TestNoParseWithFlagCreatesUnexported tests that NoParse with Flag creates unexported parse
@@ -1045,4 +2470,502 @@ func TestStringSingleQuotedWithWhitespaceOnly(t *testing.T) {
 	output, err := g.Generate(f)
 	assert.Nil(t, err, "Error generating formatted code")
 	assert.Contains(t, string(output), "CharEmpty Char = \" \"")
+}
+
+func collectParityDecls(t *testing.T, src []byte) ([]string, bool) {
+	t.Helper()
+
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "generated.go", src, 0)
+	require.NoError(t, err)
+
+	formatFieldList := func(fl *ast.FieldList) string {
+		if fl == nil {
+			return ""
+		}
+		var parts []string
+		for _, field := range fl.List {
+			typ := types.ExprString(field.Type)
+			count := len(field.Names)
+			if count == 0 {
+				count = 1
+			}
+			for range count {
+				parts = append(parts, typ)
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
+
+	var decls []string
+	hasUnexportedParse := false
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.ValueSpec:
+					for _, name := range s.Names {
+						if ast.IsExported(name.Name) {
+							decls = append(decls, fmt.Sprintf("%s %s", d.Tok, name.Name))
+						}
+					}
+				case *ast.TypeSpec:
+					if !ast.IsExported(s.Name.Name) {
+						continue
+					}
+					if st, ok := s.Type.(*ast.StructType); ok {
+						var fields []string
+						for _, field := range st.Fields.List {
+							typ := types.ExprString(field.Type)
+							if len(field.Names) == 0 {
+								fields = append(fields, typ)
+								continue
+							}
+							for _, name := range field.Names {
+								fields = append(fields, fmt.Sprintf("%s %s", name.Name, typ))
+							}
+						}
+						decls = append(decls, fmt.Sprintf("type %s struct{%s}", s.Name.Name, strings.Join(fields, "; ")))
+					} else {
+						decls = append(decls, fmt.Sprintf("type %s %s", s.Name.Name, types.ExprString(s.Type)))
+					}
+				}
+			}
+		case *ast.FuncDecl:
+			if d.Name.Name == "parseStatus" {
+				hasUnexportedParse = true
+			}
+			if !ast.IsExported(d.Name.Name) {
+				continue
+			}
+			recv := ""
+			if d.Recv != nil && len(d.Recv.List) > 0 {
+				recv = "(" + types.ExprString(d.Recv.List[0].Type) + ") "
+			}
+			sig := fmt.Sprintf("func %s%s(%s)", recv, d.Name.Name, formatFieldList(d.Type.Params))
+			if d.Type.Results != nil && len(d.Type.Results.List) > 0 {
+				res := formatFieldList(d.Type.Results)
+				if strings.Contains(res, ",") {
+					sig += " (" + res + ")"
+				} else {
+					sig += " " + res
+				}
+			}
+			decls = append(decls, sig)
+		}
+	}
+	sort.Strings(decls)
+	return decls, hasUnexportedParse
+}
+
+func nullScanSetsSetField(t *testing.T, src []byte, nullTypeName string) bool {
+	t.Helper()
+
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "generated.go", src, 0)
+	require.NoError(t, err)
+
+	foundScan := false
+	setsSetField := false
+	for _, decl := range f.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != "Scan" || fd.Recv == nil || len(fd.Recv.List) != 1 {
+			continue
+		}
+		if types.ExprString(fd.Recv.List[0].Type) != "*"+nullTypeName {
+			continue
+		}
+		foundScan = true
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for i, lhs := range assign.Lhs {
+				sel, ok := lhs.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Set" {
+					continue
+				}
+				if i < len(assign.Rhs) {
+					if ident, ok := assign.Rhs[i].(*ast.Ident); ok && ident.Name == "true" {
+						setsSetField = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	require.True(t, foundScan, "expected %s.Scan method in generated output", nullTypeName)
+	return setsSetField
+}
+
+func TestNumericAndStringEnumParity(t *testing.T) {
+	numInput := `package parity
+
+// ENUM(pending, running, completed)
+type Status int
+`
+	strInput := `package parity
+
+// ENUM(pending, running, completed)
+type Status string
+`
+
+	cases := []struct {
+		name              string
+		options           []Option
+		expectNull        bool
+		expectNullScanSet bool
+		expectUnexported  bool
+	}{
+		{
+			name: "all_sqlstr_features",
+			options: []Option{
+				WithMarshal(),
+				WithSQLDriver(),
+				WithSQLNullStr(),
+				WithFlag(),
+				WithPtr(),
+				WithNames(),
+				WithValues(),
+				WithMustParse(),
+				WithCaseInsensitiveParse(),
+			},
+			expectNull:        true,
+			expectNullScanSet: true,
+		},
+		{
+			name:              "sqlnullstr_with_marshal",
+			options:           []Option{WithSQLNullStr(), WithMarshal()},
+			expectNull:        true,
+			expectNullScanSet: true,
+		},
+		{
+			name:              "sqlnullint_with_marshal",
+			options:           []Option{WithSQLNullInt(), WithMarshal()},
+			expectNull:        true,
+			expectNullScanSet: true,
+		},
+		{
+			name:              "sqlnullstr_without_marshal",
+			options:           []Option{WithSQLNullStr()},
+			expectNull:        true,
+			expectNullScanSet: false,
+		},
+		{
+			name:              "sqlnullint_without_marshal",
+			options:           []Option{WithSQLNullInt()},
+			expectNull:        true,
+			expectNullScanSet: false,
+		},
+		{
+			name:              "noparse_with_marshal_sql_flag",
+			options:           []Option{WithNoParse(), WithMarshal(), WithSQLDriver(), WithSQLNullStr(), WithFlag(), WithPtr(), WithNames(), WithValues()},
+			expectNull:        true,
+			expectNullScanSet: true,
+			expectUnexported:  true,
+		},
+		{
+			name:    "noparse_only",
+			options: []Option{WithNoParse()},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			numGen := NewGenerator(tc.options...)
+			numFile, err := parser.ParseFile(numGen.fileSet, "num.go", numInput, parser.ParseComments)
+			require.NoError(t, err)
+			numOut, err := numGen.Generate(numFile)
+			require.NoError(t, err)
+
+			strGen := NewGenerator(tc.options...)
+			strFile, err := parser.ParseFile(strGen.fileSet, "str.go", strInput, parser.ParseComments)
+			require.NoError(t, err)
+			strOut, err := strGen.Generate(strFile)
+			require.NoError(t, err)
+
+			numDecls, numUnexportedParse := collectParityDecls(t, numOut)
+			strDecls, strUnexportedParse := collectParityDecls(t, strOut)
+			require.Equal(t, numDecls, strDecls)
+			assert.Equal(t, tc.expectUnexported, numUnexportedParse)
+			assert.Equal(t, tc.expectUnexported, strUnexportedParse)
+
+			if tc.expectNull {
+				assert.Equal(t, tc.expectNullScanSet, nullScanSetsSetField(t, numOut, "NullStatus"))
+				assert.Equal(t, tc.expectNullScanSet, nullScanSetsSetField(t, strOut, "NullStatus"))
+			}
+		})
+	}
+
+	t.Run("null_str_wrapper_parity", func(t *testing.T) {
+		opts := []Option{WithMarshal(), WithSQLNullInt(), WithSQLNullStr()}
+		numGen := NewGenerator(opts...)
+		numFile, err := parser.ParseFile(numGen.fileSet, "num.go", numInput, parser.ParseComments)
+		require.NoError(t, err)
+		numOut, err := numGen.Generate(numFile)
+		require.NoError(t, err)
+
+		strGen := NewGenerator(opts...)
+		strFile, err := parser.ParseFile(strGen.fileSet, "str.go", strInput, parser.ParseComments)
+		require.NoError(t, err)
+		strOut, err := strGen.Generate(strFile)
+		require.NoError(t, err)
+
+		numDecls, _ := collectParityDecls(t, numOut)
+		strDecls, _ := collectParityDecls(t, strOut)
+		for _, expected := range []string{
+			"type NullStatusStr struct{NullStatus}",
+			"func NewNullStatusStr(any) NullStatusStr",
+			"func (NullStatusStr) Value() (driver.Value, error)",
+			"func (NullStatus) MarshalJSON() ([]byte, error)",
+			"func (*NullStatus) UnmarshalJSON([]byte) error",
+			"func (NullStatusStr) MarshalJSON() ([]byte, error)",
+			"func (*NullStatusStr) UnmarshalJSON([]byte) error",
+		} {
+			assert.Contains(t, numDecls, expected)
+			assert.Contains(t, strDecls, expected)
+		}
+		assert.True(t, nullScanSetsSetField(t, numOut, "NullStatus"))
+		assert.True(t, nullScanSetsSetField(t, strOut, "NullStatus"))
+	})
+}
+
+func TestNumericAndStringEnumNullScanParity(t *testing.T) {
+	specs := []struct {
+		name    string
+		src     string
+		options []Option
+	}{
+		{
+			name: "num_marshal",
+			src: `package parity
+// ENUM(pending, running, completed)
+type NumMarshal int
+`,
+			options: []Option{WithMarshal(), WithSQLNullStr(), WithSQLNullInt()},
+		},
+		{
+			name: "str_nullstr_marshal",
+			src: `package parity
+// ENUM(pending, running, completed)
+type StrNullOnly string
+`,
+			options: []Option{WithMarshal(), WithSQLNullStr()},
+		},
+		{
+			name: "str_nullint_marshal",
+			src: `package parity
+// ENUM(pending=1, running=2, completed=3)
+type StrNullIntOnly string
+`,
+			options: []Option{WithMarshal(), WithSQLNullInt()},
+		},
+		{
+			name: "num_nomarshal",
+			src: `package parity
+// ENUM(pending, running, completed)
+type NumNoMarshal int
+`,
+			options: []Option{WithSQLNullStr()},
+		},
+		{
+			name: "str_nomarshal",
+			src: `package parity
+// ENUM(pending, running, completed)
+type StrNoMarshal string
+`,
+			options: []Option{WithSQLNullStr()},
+		},
+	}
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module parity\n\ngo 1.26.0\n"), 0600))
+
+	for _, spec := range specs {
+		g := NewGenerator(spec.options...)
+		f, err := parser.ParseFile(g.fileSet, spec.name+".go", spec.src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+
+		require.NoError(t, os.WriteFile(filepath.Join(dir, spec.name+".go"), []byte(spec.src), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, spec.name+"_enum.go"), out, 0600))
+	}
+
+	runtimeTest := `package parity
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+)
+
+func TestNullScanSetParity(t *testing.T) {
+	t.Run("NumMarshal", func(t *testing.T) {
+		var nilVal NullNumMarshal
+		if err := nilVal.Scan(nil); err != nil || !nilVal.Set || nilVal.Valid {
+			t.Fatalf("Scan(nil) = %+v, err=%v", nilVal, err)
+		}
+		var validVal NullNumMarshal
+		if err := validVal.Scan("pending"); err != nil || !validVal.Set || !validVal.Valid || validVal.NumMarshal != NumMarshalPending {
+			t.Fatalf("Scan(pending) = %+v, err=%v", validVal, err)
+		}
+		var invalidVal NullNumMarshal
+		if err := invalidVal.Scan("bogus"); err == nil || !invalidVal.Set || invalidVal.Valid {
+			t.Fatalf("Scan(bogus) = %+v, err=%v", invalidVal, err)
+		}
+		var strNilVal NullNumMarshalStr
+		if err := strNilVal.Scan(nil); err != nil || !strNilVal.Set || strNilVal.Valid {
+			t.Fatalf("NullNumMarshalStr.Scan(nil) = %+v, err=%v", strNilVal, err)
+		}
+		var strValidVal NullNumMarshalStr
+		if err := strValidVal.Scan("pending"); err != nil || !strValidVal.Set || !strValidVal.Valid || strValidVal.NumMarshal != NumMarshalPending {
+			t.Fatalf("NullNumMarshalStr.Scan(pending) = %+v, err=%v", strValidVal, err)
+		}
+
+		var _ json.Marshaler = NullNumMarshalStr{}
+		var _ json.Unmarshaler = (*NullNumMarshalStr)(nil)
+
+		ctorNil := NewNullNumMarshalStr(nil)
+		if !ctorNil.Set || ctorNil.Valid {
+			t.Fatalf("NewNullNumMarshalStr(nil) = %+v", ctorNil)
+		}
+		if marshaled, err := json.Marshal(ctorNil); err != nil || string(marshaled) != "null" {
+			t.Fatalf("json.Marshal(NewNullNumMarshalStr(nil)) = %q, err=%v", marshaled, err)
+		}
+
+		ctorValid := NewNullNumMarshalStr("pending")
+		if !ctorValid.Set || !ctorValid.Valid || ctorValid.NumMarshal != NumMarshalPending {
+			t.Fatalf("NewNullNumMarshalStr(pending) = %+v", ctorValid)
+		}
+		if marshaled, err := json.Marshal(ctorValid); err != nil || string(marshaled) != ` + "`\"pending\"`" + ` {
+			t.Fatalf("json.Marshal(NewNullNumMarshalStr(pending)) = %q, err=%v", marshaled, err)
+		}
+
+		var strPayload struct {
+			S NullNumMarshalStr ` + "`json:\"s\"`" + `
+		}
+		if err := json.Unmarshal([]byte(` + "`{}`" + `), &strPayload); err != nil || strPayload.S.Set || strPayload.S.Valid {
+			t.Fatalf("Unmarshal({}) = %+v, err=%v", strPayload, err)
+		}
+		if err := json.Unmarshal([]byte(` + "`{\"s\":null}`" + `), &strPayload); err != nil || !strPayload.S.Set || strPayload.S.Valid {
+			t.Fatalf("Unmarshal(null) = %+v, err=%v", strPayload, err)
+		}
+		if err := json.Unmarshal([]byte(` + "`{\"s\":\"running\"}`" + `), &strPayload); err != nil || !strPayload.S.Set || !strPayload.S.Valid || strPayload.S.NumMarshal != NumMarshalRunning {
+			t.Fatalf("Unmarshal(running) = %+v, err=%v", strPayload, err)
+		}
+	})
+
+	t.Run("StrNullOnly_and_StrNullIntOnly", func(t *testing.T) {
+		var a NullStrNullOnly
+		if err := a.Scan(nil); err != nil || !a.Set || a.Valid {
+			t.Fatalf("NullStrNullOnly.Scan(nil) = %+v, err=%v", a, err)
+		}
+		var b NullStrNullOnly
+		if err := b.Scan("pending"); err != nil || !b.Set || !b.Valid || b.StrNullOnly != StrNullOnlyPending {
+			t.Fatalf("NullStrNullOnly.Scan(pending) = %+v, err=%v", b, err)
+		}
+		var bBad NullStrNullOnly
+		if err := bBad.Scan("bogus"); err == nil || !bBad.Set || bBad.Valid {
+			t.Fatalf("NullStrNullOnly.Scan(bogus) = %+v, err=%v", bBad, err)
+		}
+
+		var c NullStrNullIntOnly
+		if err := c.Scan(nil); err != nil || !c.Set || c.Valid {
+			t.Fatalf("NullStrNullIntOnly.Scan(nil) = %+v, err=%v", c, err)
+		}
+		var d NullStrNullIntOnly
+		if err := d.Scan("pending"); err != nil || !d.Set || !d.Valid || d.StrNullIntOnly != StrNullIntOnlyPending {
+			t.Fatalf("NullStrNullIntOnly.Scan(pending) = %+v, err=%v", d, err)
+		}
+		var dInt NullStrNullIntOnly
+		if err := dInt.Scan(int64(2)); err != nil || !dInt.Set || !dInt.Valid || dInt.StrNullIntOnly != StrNullIntOnlyRunning {
+			t.Fatalf("NullStrNullIntOnly.Scan(2) = %+v, err=%v", dInt, err)
+		}
+
+		var payload struct {
+			S NullStrNullOnly ` + "`json:\"s\"`" + `
+		}
+		if err := json.Unmarshal([]byte(` + "`{}`" + `), &payload); err != nil || payload.S.Set {
+			t.Fatalf("Unmarshal({}) = %+v, err=%v", payload, err)
+		}
+		if err := json.Unmarshal([]byte(` + "`{\"s\":null}`" + `), &payload); err != nil || !payload.S.Set || payload.S.Valid {
+			t.Fatalf("Unmarshal(null) = %+v, err=%v", payload, err)
+		}
+		if err := json.Unmarshal([]byte(` + "`{\"s\":\"running\"}`" + `), &payload); err != nil || !payload.S.Set || !payload.S.Valid || payload.S.StrNullOnly != StrNullOnlyRunning {
+			t.Fatalf("Unmarshal(running) = %+v, err=%v", payload, err)
+		}
+	})
+
+	t.Run("NoMarshal_has_no_Set_field", func(t *testing.T) {
+		if _, ok := reflect.TypeOf(NullNumNoMarshal{}).FieldByName("Set"); ok {
+			t.Fatal("NullNumNoMarshal unexpectedly has Set field")
+		}
+		if _, ok := reflect.TypeOf(NullStrNoMarshal{}).FieldByName("Set"); ok {
+			t.Fatal("NullStrNoMarshal unexpectedly has Set field")
+		}
+	})
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "parity_test.go"), []byte(runtimeTest), 0600))
+
+	cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GOWORK=off")
+	result, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", result)
+}
+
+func TestUserTemplateNamedSharedTmpl(t *testing.T) {
+	dir := t.TempDir()
+	sharedPath := filepath.Join(dir, "shared.tmpl")
+	tmplSrc := "func {{.enum.Name}}SharedHelper() string { return \"ok\" }\n"
+	require.NoError(t, os.WriteFile(sharedPath, []byte(tmplSrc), 0o600))
+
+	input := `package test
+
+// ENUM(pending, completed)
+type Status int
+`
+	g := NewGenerator(WithTemplates(sharedPath))
+	f, err := parser.ParseFile(g.fileSet, "status.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	assert.Contains(t, string(output), "func StatusSharedHelper() string")
+}
+
+func TestUserTemplateNoSharedBlockCollision(t *testing.T) {
+	dir := t.TempDir()
+	tmplPath := filepath.Join(dir, "collision.tmpl")
+	tmplSrc := `{{- define "names"}}func {{.enum.Name}}CustomNames() string { return "custom-names" }
+{{end -}}
+{{- define "values"}}func {{.enum.Name}}CustomValues() string { return "custom-values" }
+{{end -}}
+{{- define "flag"}}func {{.enum.Name}}CustomFlag() string { return "custom-flag" }
+{{end -}}`
+	require.NoError(t, os.WriteFile(tmplPath, []byte(tmplSrc), 0o600))
+
+	input := `package test
+
+// ENUM(pending, completed)
+type Status int
+`
+	g := NewGenerator(WithNames(), WithValues(), WithFlag(), WithTemplates(tmplPath))
+	f, err := parser.ParseFile(g.fileSet, "status.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	outStr := string(output)
+
+	assert.Contains(t, outStr, "func StatusNames() []string")
+	assert.Contains(t, outStr, "func StatusValues() []Status")
+	assert.Contains(t, outStr, "func (x *Status) Set(val string) error")
+	assert.Contains(t, outStr, "func StatusCustomNames() string")
+	assert.Contains(t, outStr, "func StatusCustomValues() string")
+	assert.Contains(t, outStr, "func StatusCustomFlag() string")
 }

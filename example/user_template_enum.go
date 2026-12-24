@@ -24,37 +24,37 @@ var ErrInvalidOceanColor = errors.New("not a valid OceanColor")
 
 const _OceanColorName = "CeruleanBlueGreen"
 
-var _OceanColorMap = map[OceanColor]string{
-	OceanColorCerulean: _OceanColorName[0:8],
-	OceanColorBlue:     _OceanColorName[8:12],
-	OceanColorGreen:    _OceanColorName[12:17],
-}
+var _OceanColorIndex = [...]uint8{0, 8, 12, 17}
 
 // String implements the Stringer interface.
 func (x OceanColor) String() string {
-	if str, ok := _OceanColorMap[x]; ok {
-		return str
+	if x < OceanColorCerulean || x > OceanColorGreen {
+		return fmt.Sprintf("OceanColor(%d)", x)
 	}
-	return fmt.Sprintf("OceanColor(%d)", x)
+	return _OceanColorName[_OceanColorIndex[x]:_OceanColorIndex[x+1]]
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
 func (x OceanColor) IsValid() bool {
-	_, ok := _OceanColorMap[x]
-	return ok
+	return x >= OceanColorCerulean && x <= OceanColorGreen
 }
 
-var _OceanColorValue = map[string]OceanColor{
-	_OceanColorName[0:8]:   OceanColorCerulean,
-	_OceanColorName[8:12]:  OceanColorBlue,
-	_OceanColorName[12:17]: OceanColorGreen,
+var _OceanColorValue = [...]struct {
+	name  string
+	value OceanColor
+}{
+	{_OceanColorName[0:8], OceanColorCerulean},
+	{_OceanColorName[8:12], OceanColorBlue},
+	{_OceanColorName[12:17], OceanColorGreen},
 }
 
 // ParseOceanColor attempts to convert a string to a OceanColor.
 func ParseOceanColor(name string) (OceanColor, error) {
-	if x, ok := _OceanColorValue[name]; ok {
-		return x, nil
+	for i := range _OceanColorValue {
+		if _OceanColorValue[i].name == name {
+			return _OceanColorValue[i].value, nil
+		}
 	}
 	return OceanColor(0), fmt.Errorf("%s is %w", name, ErrInvalidOceanColor)
 }
