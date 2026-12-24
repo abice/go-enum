@@ -30,6 +30,7 @@ An enum generator for Go that creates type-safe enumerations with useful methods
 - [Docker image](#docker-image)
 - [Installation](#installation)
 - [Adding it to your project](#adding-it-to-your-project)
+- [Using with coding agents](#using-with-coding-agents)
 - [Command options](#command-options)
 - [Syntax](#syntax)
 - [Examples](#example)
@@ -41,7 +42,7 @@ An enum generator for Go that creates type-safe enumerations with useful methods
 
 ## Quick Start
 
-1. Install go-enum as a project tool (recommended; requires Go 1.26.0+):
+1. Install `go-enum` as a project tool in `go.mod` (recommended; requires Go 1.26.0+):
 
    ```shell
    go get -tool github.com/abice/go-enum@latest
@@ -53,23 +54,29 @@ An enum generator for Go that creates type-safe enumerations with useful methods
    go install github.com/abice/go-enum@latest
    ```
 
-2. Create a Go file with an enum declaration:
+2. Create a Go file with a `//go:generate` directive and an enum declaration:
 
    ```go
+   //go:generate go tool go-enum --marshal
+
    package main
-   
+
    // ENUM(red, green, blue)
    type Color int
    ```
 
+   (`go generate` sets `$GOFILE` automatically, so `-f` is optional; use `//go:generate go-enum --marshal` if using a globally installed binary.)
+
 3. Generate the enum:
 
    ```shell
-   # Using go tool (recommended)
-   go tool go-enum -f your_file.go
-   
-   # Or using a globally installed binary
-   go-enum -f your_file.go
+   go generate ./...
+   ```
+
+   Or invoke the tool directly without `//go:generate`:
+
+   ```shell
+   go tool go-enum -f your_file.go --marshal
    ```
 
 4. Use your generated enum:
@@ -77,7 +84,7 @@ An enum generator for Go that creates type-safe enumerations with useful methods
    ```go
    color := ColorRed
    fmt.Println(color.String()) // prints "red"
-   
+
    parsed, err := ParseColor("green")
    if err == nil {
        fmt.Println(parsed) // prints "green"
@@ -234,10 +241,17 @@ This will add a tool dependency to your `go.mod` file:
 tool github.com/abice/go-enum
 ```
 
-You can then run the tool using:
+You can then run it via `//go:generate` (recommended) or directly:
+
+```go
+//go:generate go tool go-enum --marshal
+```
 
 ```shell
-go tool go-enum [options]
+go generate ./...
+
+# Or invoke directly:
+go tool go-enum -f your_file.go [options]
 ```
 
 ### Using `go install`
@@ -336,6 +350,18 @@ With a standalone `go-enum` binary:
 # The generator statement for go enum files using go-enum binary
 %_enum.go: %.go $(GOENUM) Makefile
  $(GOENUM) -f $*.go $(GO_ENUM_FLAGS)
+```
+
+## Using with coding agents
+
+Paste this snippet into your project's `AGENTS.md` or `CLAUDE.md` (see [`llms.txt`](./llms.txt) for a compact reference of flags, recipes, and generated method signatures):
+
+```markdown
+- Use `go-enum` for Go enums: add `//go:generate go tool go-enum ...` and an `// ENUM(...)` comment above a named integer or `string` type.
+- If `go-enum` is not yet a tool dependency in `go.mod`, add it with `go get -tool github.com/abice/go-enum@latest`.
+- Run `go generate ./...` after adding or modifying any `ENUM(...)` declaration or `//go:generate` flags.
+- Never hand-edit generated `*_enum.go` files; update the source declaration and re-run `go generate ./...`.
+- Use the generated API (`Parse<Enum>`, `String()`, `IsValid()`, `ErrInvalid<Enum>`, and flag-enabled helpers) rather than writing manual switches or guessing names like `<Enum>FromString`.
 ```
 
 ## Command options

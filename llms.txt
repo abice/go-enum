@@ -1,0 +1,176 @@
+# go-enum
+
+> Code generator for type-safe Go enums from `// ENUM(...)` comments on named integer, float, or `string` types. Requires Go 1.26.0+.
+
+## Setup & Workflow
+
+- Install as a `go.mod` tool dependency (recommended): `go get -tool github.com/abice/go-enum@latest`
+- Add a directive to any Go file declaring enums: `//go:generate go tool go-enum [flags]`
+  - `--file` / `-f` defaults to `$GOFILE` (set automatically by `go generate`), so `-f` is optional in `//go:generate`. Accepts explicit paths or `*` globs and may be repeated.
+- Regenerate with: `go generate ./...`
+- Output filename defaults to `<input>_enum.go` (`<input>_enum_test.go` for `*_test.go`); override suffix with `--output-suffix` (`.go` is always appended).
+- Never hand-edit generated `*_enum.go` files; edit the source `ENUM(...)` comment or `//go:generate` flags and re-run `go generate ./...`.
+
+## `ENUM(...)` Comment Syntax
+
+Attach a doc comment containing `ENUM(...)` directly above a named `type X <underlying>` declaration (`int`, `int8`..`int64`, `uint`, `uint8`..`uint64`, `byte`, `rune`, `uintptr`, `float32`, `float64`, or `string`):
+
+```go
+// ENUM(
+// _,           // skipped placeholder (excluded from lookups, IsValid, Names, Values)
+// pending,
+// active = 10, // explicit integer value; subsequent values auto-increment (11, 12, ...)
+// closed       // inline // comment becomes a doc comment on the generated constant
+// )
+type Status int
+```
+
+Rules:
+- Supports `//` line comments or `/* ... */` block comments, single-line or multi-line, separated by commas and/or newlines.
+- Default constant names are `<Enum><TitleCamelValue>` (e.g. `my_val` -> `StatusMyVal`). Customize with `--noprefix`, `--prefix`, `--nocamel`, `--alias` / `-a`, and `--initialism`.
+- For `string` enums (`type X string`):
+  - Default string value is the raw enumerator name (`pending` -> `XPending X = "pending"`).
+  - Custom string value: `failed=error`. Wrap in `"..."` or `'...'` to preserve whitespace or force a numeric-looking string (`athena="20"`).
+  - SQL integer ID mapping: an unquoted integer (`athena=20`) sets the SQL `int64` ID (for `--sqlint`/`--sqlnullint`) while keeping string value `"athena"`; subsequent entries auto-increment.
+- Validation (built-in templates): rejects duplicate values (including string SQL int IDs), duplicate emitted names (and case-folded collisions under `--lower`/`--nocase`), implicit value overflow past the declared integer type's maximum, and (when `--initialism` is enabled) constant identifier collisions within the same input file.
+
+## Common CLI Flags
+
+- `--file, -f <path>` — input file(s) or `*` globs (repeatable; env `$GOFILE`, required)
+- `--marshal` — `MarshalText`, `UnmarshalText`, `AppendText` (used by `encoding/json`); also `MarshalJSON`/`UnmarshalJSON` and `Set bool` on `Null<Enum>`/`Null<Enum>Str`
+- `--jsonpkg <pkg>` — custom JSON package import for `Null<Enum>` JSON methods (default `encoding/json`)
+- `--sql` — `Scan` and `Value` (writes string)
+- `--sqlint` — `string` enums only: `Scan` and `Value` storing integer IDs in SQL (no effect on numeric enums alone)
+- `--sqlnullstr` — `Scan`/`Value` plus `Null<Enum>` writing string (`Null<Enum>Str` when combined with `--sqlnullint`)
+- `--sqlnullint` — `Scan`/`Value` plus `Null<Enum>` writing `int64`
+- `--nocase` — case-insensitive parsing (also enables `--lower`)
+- `--lower` — adds lowercase lookup entries for parsing
+- `--forcelower` / `--forceupper` — lowercase/uppercase serialized names (numeric enums only)
+- `--names` — `<Enum>Names() []string` and lists valid names in `ErrInvalid<Enum>`
+- `--values` — `<Enum>Values() []<Enum>`
+- `--mustparse` — `MustParse<Enum>(name string) <Enum>` (panics on invalid; incompatible with `--noparse`)
+- `--noparse` — omits exported `Parse<Enum>` (emits unexported `parse<Enum>` if required by `--marshal`, `--sql`, or `--flag`)
+- `--ptr` — `(x <Enum>) Ptr() *<Enum>`
+- `--flag` — `Set`, `Get`, `Type` (`flag.Value`, `flag.Getter`, `pflag.Value`)
+- `--noprefix` / `--prefix <str>` — drop `<Enum>` prefix or prepend `<str>` (combine both to replace prefix)
+- `--nocamel` — preserve `snake_case` in constant names
+- `--alias, -a <k:v,...>` — map non-alphanumeric chars in constant names (e.g. `-a "+:Plus,#:Sharp"`)
+- `--initialism <LIST>` — keep uppercase ASCII initialisms in generated const names (e.g. `--initialism HTTP,URL,ID`; repeatable, const identifiers only, leaves string values unchanged)
+- `--no-iota` — explicit numeric constant values instead of `iota`
+- `--nocomments` — omit auto-generated constant doc comments (keeps inline user comments)
+- `--buildtag, -b <tag>` — add `//go:build <tag>` lines (repeatable)
+- `--output-suffix <sfx>` — replace `_enum` filename suffix (`.go` always appended)
+- `--template, -t <path>` — extra Go `text/template` file(s), executed alphabetically per enum
+
+## Flag Recipes
+
+1. JSON + nullable SQL text (numeric enum):
+```go
+//go:generate go tool go-enum --marshal --sql --sqlnullstr --names
+// ENUM(pending, processing, completed, failed)
+type OrderStatus int
+```
+
+2. String-backed enum with custom wire value + listing/pointer helpers:
+```go
+//go:generate go tool go-enum --marshal --names --values --ptr
+// ENUM(pending, running, completed, failed=error)
+type JobState string
+```
+
+3. String-backed enum in Go/JSON, stored as integers in SQL:
+```go
+//go:generate go tool go-enum --marshal --sqlint --sqlnullint --names
+// ENUM(_, draft=1, published=2, archived=10)
+type ArticleState string
+```
+
+4. Case-insensitive parsing + CLI `flag`/`pflag` support:
+```go
+//go:generate go tool go-enum --marshal --nocase --flag --names --values
+// ENUM(debug, info, warn, error)
+type LogLevel int
+```
+
+5. Lowercase wire names + `MustParse` for tests/static config:
+```go
+//go:generate go tool go-enum --marshal --forcelower --mustparse --values
+// ENUM(Red, Green, Blue)
+type Color int
+```
+
+## Exact Generated API (for enum type `X`)
+
+Verified against `generator/enum.tmpl`, `generator/enum_string.tmpl`, and `generator/go_enum_shared.tmpl`:
+
+```go
+// Always generated:
+func (x X) String() string            // fmt.Stringer; invalid numeric -> "X(<val>)", string -> string(x)
+func (x X) IsValid() bool             // true iff x is a declared non-skipped value
+
+// Default (omitted when --noparse is set with no parse-dependent flags):
+var ErrInvalidX error                 // sentinel error; check with errors.Is(err, ErrInvalidX)
+func ParseX(name string) (X, error)   // wraps ErrInvalidX; unexported parseX if --noparse + marshal/sql/flag
+
+// --mustparse (incompatible with --noparse):
+func MustParseX(name string) X
+
+// --names (package-level function, NOT a method; also lists valid names in ErrInvalidX):
+func XNames() []string
+
+// --values (package-level function, NOT a method):
+func XValues() []X
+
+// --ptr:
+func (x X) Ptr() *X
+
+// --marshal (encoding/json uses TextMarshaler/TextUnmarshaler automatically):
+func (x X) MarshalText() ([]byte, error)
+func (x *X) UnmarshalText(text []byte) error
+func (x X) AppendText(b []byte) ([]byte, error)
+
+// --flag (flag.Value, flag.Getter, github.com/spf13/pflag.Value):
+func (x *X) Set(val string) error
+func (x *X) Get() any
+func (x *X) Type() string
+
+// --sql, --sqlnullstr, --sqlnullint, or (--sqlint on string enums):
+func (x *X) Scan(value any) (err error)
+func (x X) Value() (driver.Value, error)
+
+// --sqlnullint or --sqlnullstr:
+type NullX struct {
+	X     X
+	Valid bool
+	Set   bool // only present when --marshal is also set
+}
+func NewNullX(val any) (x NullX)
+func (x *NullX) Scan(value any) (err error)
+func (x NullX) Value() (driver.Value, error)
+// Emitted on NullX when --marshal is also set:
+func (n NullX) MarshalJSON() ([]byte, error)
+func (n *NullX) UnmarshalJSON(b []byte) error
+
+// --sqlnullint AND --sqlnullstr together (NullX writes int64; NullXStr writes string):
+type NullXStr struct { NullX }
+func NewNullXStr(val any) NullXStr
+func (x NullXStr) Value() (driver.Value, error)
+// Emitted on NullXStr when --marshal is also set:
+func (n NullXStr) MarshalJSON() ([]byte, error)
+func (n *NullXStr) UnmarshalJSON(b []byte) error
+```
+
+## Common Pitfalls (Do Not Hallucinate)
+
+- Parse function is `ParseX(s)` (and `MustParseX(s)` with `--mustparse`), NOT `XFromString`, `FromString`, or `Parse`.
+- Listing functions are package-level `XNames()` and `XValues()`, NOT methods `x.Names()` or `x.Values()`.
+- `--marshal` generates `MarshalText`/`UnmarshalText`/`AppendText` on `X`, NOT `MarshalJSON`/`UnmarshalJSON` on `X` (`MarshalJSON`/`UnmarshalJSON` are generated on `NullX`/`NullXStr`).
+- `--sqlint` applies only to `string` enums. On numeric enums, `--sqlnullint` alone makes both `X.Value()` and `NullX.Value()` write `int64`; combining `--sqlnullint` with `--sql` or `--sqlnullstr` keeps `X.Value()` writing strings while `NullX.Value()` writes `int64`.
+- `--forcelower` and `--forceupper` apply only to numeric enums; for `string` enums, write the desired casing directly in `ENUM(...)`.
+- `--noparse` and `--mustparse` are incompatible and return an error.
+
+## Further Docs
+
+- `README.md`: full guide, custom `--template` context contract, and full `--help` output
+- `doc.go`: package documentation (`go doc github.com/abice/go-enum`)
+- `example/`: runnable examples and tests for every flag combination
