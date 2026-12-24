@@ -1721,6 +1721,7 @@ func TestNewGeneratorWithConfig(t *testing.T) {
 		JSONPkg:         "custom/json",
 		Prefix:          "TestPrefix",
 		BuildTags:       []string{"tag1", "tag2"},
+		Initialisms:     []string{"HTTP", "URL"},
 		NoComments:      true,
 		Values:          true,
 	}
@@ -1736,6 +1737,7 @@ func TestNewGeneratorWithConfig(t *testing.T) {
 	assert.Equal(t, config.JSONPkg, g.JSONPkg)
 	assert.Equal(t, config.Prefix, g.Prefix)
 	assert.Equal(t, config.BuildTags, g.BuildTags)
+	assert.Equal(t, config.Initialisms, g.Initialisms)
 	assert.Equal(t, config.NoComments, g.NoComments)
 	assert.Equal(t, config.Values, g.Values)
 
@@ -1828,6 +1830,7 @@ func TestAllOptionsIntegration(t *testing.T) {
 		WithJsonPkg("custom/json"),
 		WithNoComments(),
 		WithBuildTags("integration", "test"),
+		WithInitialisms("HTTP", "URL"),
 	)
 
 	assert.True(t, g.SQLInt)
@@ -1835,6 +1838,7 @@ func TestAllOptionsIntegration(t *testing.T) {
 	assert.Equal(t, "custom/json", g.JSONPkg)
 	assert.True(t, g.NoComments)
 	assert.Equal(t, []string{"integration", "test"}, g.BuildTags)
+	assert.Equal(t, []string{"HTTP", "URL"}, g.Initialisms)
 }
 
 // TestGeneratorConfigWithTemplates tests NewGeneratorWithConfig with templates
@@ -2440,6 +2444,552 @@ type Greek string
 	// Should contain error variable because lookupSqlInt and Value use it
 	assert.Contains(t, outputStr, "var ErrInvalidGreek")
 	assert.Contains(t, outputStr, "lookupSqlIntGreek")
+}
+
+// TestInitialismParsing verifies CLI initialism parsing, trimming, deduplication, and validation.
+func TestInitialismParsing(t *testing.T) {
+	tests := map[string]struct {
+		input  []string
+		result []string
+		err    string
+	}{
+		"no initialisms": {
+			result: nil,
+		},
+		"single entry": {
+			input:  []string{"HTTP"},
+			result: []string{"HTTP"},
+		},
+		"comma separated": {
+			input:  []string{"HTTP,URL,ID"},
+			result: []string{"HTTP", "URL", "ID"},
+		},
+		"multiple flags": {
+			input:  []string{"HTTP", "URL,ID", "API"},
+			result: []string{"HTTP", "URL", "ID", "API"},
+		},
+		"deduplication": {
+			input:  []string{"HTTP,HTTP,URL"},
+			result: []string{"HTTP", "URL"},
+		},
+		"whitespace trimmed": {
+			input:  []string{" HTTP , URL "},
+			result: []string{"HTTP", "URL"},
+		},
+		"all empty entries": {
+			input:  []string{"", " , "},
+			result: nil,
+		},
+		"invalid lowercase": {
+			input: []string{"Http"},
+			err:   `invalid initialism "Http": must be all uppercase ASCII letters`,
+		},
+		"invalid number": {
+			input: []string{"H2"},
+			err:   `invalid initialism "H2": must be all uppercase ASCII letters`,
+		},
+		"invalid underscore": {
+			input: []string{"HTTP_URL"},
+			err:   `invalid initialism "HTTP_URL": must be all uppercase ASCII letters`,
+		},
+		"invalid non-ascii uppercase": {
+			input: []string{"Ü"},
+			err:   `invalid initialism "Ü": must be all uppercase ASCII letters`,
+		},
+		"empty entries ignored": {
+			input:  []string{"HTTP,,URL"},
+			result: []string{"HTTP", "URL"},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			result, err := ParseInitialisms(tc.input)
+			if tc.err != "" {
+				require.Error(t, err)
+				require.EqualError(t, err, tc.err)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, tc.result, result)
+			}
+		})
+	}
+}
+
+// TestWithInitialisms verifies that WithInitialisms sets and appends entries on GeneratorConfig.
+func TestWithInitialisms(t *testing.T) {
+	config := &GeneratorConfig{}
+	option := WithInitialisms("HTTP", "URL")
+	option(config)
+	assert.Equal(t, []string{"HTTP", "URL"}, config.Initialisms)
+
+	// Test appending
+	option2 := WithInitialisms("API")
+	option2(config)
+	assert.Equal(t, []string{"HTTP", "URL", "API"}, config.Initialisms)
+}
+
+// TestInitialismsProgrammaticValidation verifies programmatic initialism normalization and validation
+// across both WithInitialisms and GeneratorConfig construction, including files with no enums.
+func TestInitialismsProgrammaticValidation(t *testing.T) {
+	enumInput := `package test
+
+// ENUM(http)
+type Method int
+`
+	emptyInput := `package test
+
+type Plain int
+`
+	constructors := map[string]func([]string) *Generator{
+		"options": func(initialisms []string) *Generator {
+			return NewGenerator(WithInitialisms(initialisms...))
+		},
+		"config": func(initialisms []string) *Generator {
+			return NewGeneratorWithConfig(GeneratorConfig{
+				Initialisms: initialisms,
+			})
+		},
+	}
+
+	invalidCases := map[string]struct {
+		initialisms []string
+		err         string
+	}{
+		"digit": {
+			initialisms: []string{"H2"},
+			err:         `invalid initialism "H2": must be ASCII letters`,
+		},
+		"comma": {
+			initialisms: []string{"HTTP,URL"},
+			err:         `invalid initialism "HTTP,URL": must be ASCII letters`,
+		},
+		"underscore": {
+			initialisms: []string{"HTTP_URL"},
+			err:         `invalid initialism "HTTP_URL": must be ASCII letters`,
+		},
+		"punctuation": {
+			initialisms: []string{"HTTP!"},
+			err:         `invalid initialism "HTTP!": must be ASCII letters`,
+		},
+		"non-ascii": {
+			initialisms: []string{"ß"},
+			err:         `invalid initialism "ß": must be ASCII letters`,
+		},
+	}
+
+	for constructorName, constructor := range constructors {
+		t.Run(constructorName, func(t *testing.T) {
+			t.Run("valid trimmed and empty entries", func(t *testing.T) {
+				g := constructor([]string{"  http  ", "", "   "})
+				f, err := parser.ParseFile(g.fileSet, "test.go", enumInput, parser.ParseComments)
+				require.NoError(t, err)
+
+				output, err := g.Generate(f)
+				require.NoError(t, err)
+				assert.Contains(t, string(output), "MethodHTTP")
+				_, err = checkGenerated(enumInput, output, nil)
+				require.NoError(t, err)
+			})
+
+			for name, tc := range invalidCases {
+				t.Run("invalid "+name+" with enum", func(t *testing.T) {
+					g := constructor(tc.initialisms)
+					f, err := parser.ParseFile(g.fileSet, "test.go", enumInput, parser.ParseComments)
+					require.NoError(t, err)
+
+					output, err := g.Generate(f)
+					require.EqualError(t, err, tc.err)
+					assert.Nil(t, output)
+				})
+
+				t.Run("invalid "+name+" without enum", func(t *testing.T) {
+					g := constructor(tc.initialisms)
+					f, err := parser.ParseFile(g.fileSet, "test.go", emptyInput, parser.ParseComments)
+					require.NoError(t, err)
+
+					output, err := g.Generate(f)
+					require.EqualError(t, err, tc.err)
+					assert.Nil(t, output)
+				})
+			}
+		})
+	}
+}
+
+// TestInitialismsInGeneration verifies initialisms are uppercased in generated const names
+// without altering enum string values, and that generated code compiles cleanly.
+func TestInitialismsInGeneration(t *testing.T) {
+	input := `package test
+
+// ENUM(
+//   get_http_url,
+//   post_api_request,
+//   fetch_html_id,
+// )
+type Method int
+`
+	g := NewGenerator(WithInitialisms("HTTP", "URL", "API", "ID", "HTML"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	// Verify initialisms are fully uppercased in const names
+	assert.Contains(t, outputStr, "MethodGetHTTPURL")
+	assert.Contains(t, outputStr, "MethodPostAPIRequest")
+	assert.Contains(t, outputStr, "MethodFetchHTMLID")
+	// Verify string values are NOT affected (stored in _MethodName concatenation)
+	assert.Contains(t, outputStr, "get_http_urlpost_api_requestfetch_html_id")
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsKfeaturesStyle verifies consecutive and standalone initialisms match cleanly.
+func TestInitialismsKfeaturesStyle(t *testing.T) {
+	input := `package test
+
+// ENUM(
+//   bpf_lsm,
+//   btf,
+//   bpf_tracing,
+//   ima,
+// )
+type Feature int
+`
+	g := NewGenerator(WithInitialisms("BPF", "LSM", "BTF", "IMA"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	assert.Contains(t, outputStr, "FeatureBPFLSM")
+	assert.Contains(t, outputStr, "FeatureBTF")
+	assert.Contains(t, outputStr, "FeatureBPFTracing")
+	assert.Contains(t, outputStr, "FeatureIMA")
+}
+
+// TestInitialismsWithLeaveSnakeCase verifies how initialism rewriting interacts with --nocamel.
+func TestInitialismsWithLeaveSnakeCase(t *testing.T) {
+	input := `package test
+
+// ENUM(get_http_url, http_url, get_Http_url)
+type Method int
+`
+	g := NewGenerator(WithoutSnakeToCamel(), WithInitialisms("HTTP", "URL"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	// With nocamel, snakeToCamelCase is skipped. cases.Title only uppercases
+	// the first rune of the entire rawName, so lowercase underscore-separated
+	// segments after the first remain lowercase and are not matched, while the
+	// first segment and already title-cased segments still match.
+	assert.Contains(t, outputStr, "MethodGet_http_url")
+	assert.Contains(t, outputStr, "MethodHTTP_url")
+	assert.Contains(t, outputStr, "MethodGet_HTTP_url")
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsWithNoPrefix verifies initialism casing and normalization with --noprefix
+// across both WithInitialisms and GeneratorConfig construction.
+func TestInitialismsWithNoPrefix(t *testing.T) {
+	input := `package test
+
+// ENUM(http, http_url)
+type Method int
+`
+	constructors := map[string]func([]string) *Generator{
+		"options": func(initialisms []string) *Generator {
+			return NewGenerator(WithNoPrefix(), WithInitialisms(initialisms...))
+		},
+		"config": func(initialisms []string) *Generator {
+			return NewGeneratorWithConfig(GeneratorConfig{
+				NoPrefix:    true,
+				Initialisms: initialisms,
+			})
+		},
+	}
+	cases := map[string][]string{
+		"uppercase":            {"HTTP", "URL"},
+		"lowercase":            {"http", "url"},
+		"mixed case":           {"hTtP", "uRl"},
+		"duplicates":           {"HTTP", "http", "URL", "url"},
+		"whitespace and empty": {"  http  ", "", "   ", "\turl\n"},
+	}
+
+	for constructorName, constructor := range constructors {
+		t.Run(constructorName, func(t *testing.T) {
+			for name, initialisms := range cases {
+				t.Run(name, func(t *testing.T) {
+					g := constructor(initialisms)
+					f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+					require.NoError(t, err)
+
+					output, err := g.Generate(f)
+					require.NoError(t, err)
+
+					outputStr := string(output)
+					assert.Regexp(t, `(?m)^\s*HTTP\s+Method = iota$`, outputStr)
+					assert.Regexp(t, `(?m)^\s*HTTPURL$`, outputStr)
+					assert.Contains(t, outputStr, `"httphttp_url"`)
+					_, err = checkGenerated(input, output, nil)
+					require.NoError(t, err)
+				})
+			}
+		})
+	}
+}
+
+// TestInitialismsWithStringEnum verifies initialisms rewrite const names while leaving string enum values intact.
+func TestInitialismsWithStringEnum(t *testing.T) {
+	input := `package test
+
+// ENUM(http_api, rest_url)
+type Endpoint string
+`
+	g := NewGenerator(WithInitialisms("HTTP", "API", "URL", "REST"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	assert.Contains(t, outputStr, "EndpointHTTPAPI")
+	assert.Contains(t, outputStr, "EndpointRESTURL")
+	// String values unchanged
+	assert.Contains(t, outputStr, `"http_api"`)
+	assert.Contains(t, outputStr, `"rest_url"`)
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsFullIdentifierAndFlagInteractions verifies initialism rewriting on type-derived
+// and custom prefixes and across mixed numeric/string enums with interacting generator flags.
+func TestInitialismsFullIdentifierAndFlagInteractions(t *testing.T) {
+	t.Run("type-derived prefix", func(t *testing.T) {
+		input := `package test
+
+// ENUM(created)
+type UserId int
+`
+		g := NewGenerator(WithInitialisms("ID"))
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "UserIDCreated")
+		_, err = checkGenerated(input, output, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("custom prefix replaces type prefix", func(t *testing.T) {
+		input := `package test
+
+// ENUM(http_id)
+type Route int
+`
+		g := NewGenerator(WithNoPrefix(), WithPrefix("api_v2_"), WithInitialisms("API", "HTTP", "ID"))
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "APIV2HTTPID")
+		_, err = checkGenerated(input, output, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("mixed enums with interacting flags", func(t *testing.T) {
+		input := `package test
+
+// ENUM(get_http_url, get_api_id)
+type Method int
+
+// ENUM(http_api_id, user_id)
+type Endpoint string
+`
+		g := NewGenerator(
+			WithForceLower(),
+			WithMarshal(),
+			WithSQLDriver(),
+			WithSQLInt(),
+			WithNoParse(),
+			WithNames(),
+			WithValues(),
+			WithNoIota(),
+			WithInitialisms("HTTP", "API", "ID"),
+		)
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+
+		outputStr := string(output)
+		assert.Contains(t, outputStr, "MethodGetHTTPUrl")
+		assert.Contains(t, outputStr, "MethodGetAPIID")
+		assert.Contains(t, outputStr, `"get_http_urlget_api_id"`)
+		assert.Contains(t, outputStr, "EndpointHTTPAPIID")
+		assert.Contains(t, outputStr, "EndpointUserID")
+		assert.Contains(t, outputStr, `"http_api_id"`)
+		assert.Contains(t, outputStr, `"user_id"`)
+		_, err = checkGenerated(input, output, nil)
+		require.NoError(t, err)
+	})
+}
+
+// TestInitialismOrdering verifies overlapping initialisms resolve by exact token match.
+func TestInitialismOrdering(t *testing.T) {
+	input := `package test
+
+// ENUM(ide, id_value)
+type Thing int
+`
+	// ID and IDE overlap should resolve by exact token match.
+	g := NewGenerator(WithInitialisms("ID", "IDE"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	assert.Contains(t, outputStr, "ThingIDE")
+	assert.Contains(t, outputStr, "ThingIDValue")
+}
+
+// TestInitialismsDoNotReplaceSubstringsInsideTokens verifies non-matching superstrings are left untouched.
+func TestInitialismsDoNotReplaceSubstringsInsideTokens(t *testing.T) {
+	input := `package test
+
+// ENUM(apiary, ideology, id_value, api_id)
+type Thing int
+`
+	g := NewGenerator(WithInitialisms("API", "IDE", "ID"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	assert.Contains(t, outputStr, "ThingApiary")
+	assert.Contains(t, outputStr, "ThingIdeology")
+	assert.Contains(t, outputStr, "ThingIDValue")
+	assert.Contains(t, outputStr, "ThingAPIID")
+	assert.NotContains(t, outputStr, "ThingAPIary")
+	assert.NotContains(t, outputStr, "ThingIDEology")
+}
+
+// TestShouldSplitToken verifies token boundary rules used by splitIdentifierTokens.
+func TestShouldSplitToken(t *testing.T) {
+	tests := map[string]struct {
+		value    string
+		index    int
+		expected bool
+	}{
+		"current rune underscore": {
+			value:    "A_B",
+			index:    1,
+			expected: true,
+		},
+		"previous rune underscore": {
+			value:    "A_B",
+			index:    2,
+			expected: true,
+		},
+		"digit to letter": {
+			value:    "2A",
+			index:    1,
+			expected: true,
+		},
+		"letter to digit": {
+			value:    "A2",
+			index:    1,
+			expected: true,
+		},
+		"lower to upper": {
+			value:    "aB",
+			index:    1,
+			expected: true,
+		},
+		"upper run before trailing lower": {
+			value:    "HTTPServer",
+			index:    4, // P|S where next is lower e
+			expected: true,
+		},
+		"upper run at end": {
+			value:    "HTTP",
+			index:    3,
+			expected: false,
+		},
+		"upper to lower": {
+			value:    "Ab",
+			index:    1,
+			expected: false,
+		},
+		"digit to digit": {
+			value:    "22",
+			index:    1,
+			expected: false,
+		},
+		"lower to lower": {
+			value:    "ab",
+			index:    1,
+			expected: false,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			runes := []rune(tc.value)
+			require.GreaterOrEqual(t, tc.index, 1)
+			require.Less(t, tc.index, len(runes))
+			assert.Equal(t, tc.expected, shouldSplitToken(runes, tc.index))
+		})
+	}
+}
+
+// TestSplitIdentifierTokens verifies identifier tokenization across underscore, digit, and camelCase boundaries.
+func TestSplitIdentifierTokens(t *testing.T) {
+	tests := map[string]struct {
+		value    string
+		expected []string
+	}{
+		"empty string": {
+			value:    "",
+			expected: nil,
+		},
+		"underscore boundaries": {
+			value:    "API_ID",
+			expected: []string{"API", "_", "ID"},
+		},
+		"digit boundaries": {
+			value:    "V2API3ID",
+			expected: []string{"V", "2", "API", "3", "ID"},
+		},
+		"camel boundaries": {
+			value:    "MyHTTPServer",
+			expected: []string{"My", "HTTP", "Server"},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, splitIdentifierTokens(tc.value))
+		})
+	}
 }
 
 func TestStringDoubleQuotedWithWhitespaceOnly(t *testing.T) {

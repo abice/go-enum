@@ -23,6 +23,7 @@ type GeneratorConfig struct {
 	ForceUpper        bool              `json:"force_upper"`
 	NoComments        bool              `json:"no_comments"`
 	NoParse           bool              `json:"no_parse"`
+	Initialisms       []string          `json:"initialisms"`
 	BuildTags         []string          `json:"build_tags"`
 	ReplacementNames  map[string]string `json:"replacement_names"`
 	TemplateFileNames []string          `json:"template_file_names"`
@@ -210,5 +211,15 @@ func WithTemplates(filenames ...string) Option {
 func WithNoParse() Option {
 	return func(g *GeneratorConfig) {
 		g.NoParse = true
+	}
+}
+
+// WithInitialisms configures initialisms whose matching identifier tokens should be
+// fully uppercased in generated const names (e.g., "HTTP" produces "HTTP" instead of "Http").
+// Programmatic entries are trimmed and normalized to uppercase ASCII letters; empty entries
+// are ignored and entries containing non-ASCII-letter characters fail generation.
+func WithInitialisms(initialisms ...string) Option {
+	return func(g *GeneratorConfig) {
+		g.Initialisms = append(g.Initialisms, initialisms...)
 	}
 }

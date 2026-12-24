@@ -33,11 +33,13 @@ type Generator struct {
 	BuildDate string
 	BuiltBy   string
 	GeneratorConfig
-	t                 *template.Template
-	knownTemplates    map[string]*template.Template
-	builtinTemplates  map[string]*template.Template
-	fileSet           *token.FileSet
-	userTemplateNames []string
+	t                      *template.Template
+	knownTemplates         map[string]*template.Template
+	builtinTemplates       map[string]*template.Template
+	fileSet                *token.FileSet
+	userTemplateNames      []string
+	initialismReplacements map[string]string
+	initialismErr          error
 }
 
 // Enum holds data for a discovered enum in the parsed source
@@ -86,6 +88,8 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 		userTemplateNames: make([]string, 0),
 		GeneratorConfig:   config,
 	}
+
+	g.initialismReplacements, g.initialismErr = buildInitialismReplacements(config.Initialisms)
 
 	funcs := sprig.TxtFuncMap()
 
@@ -187,6 +191,134 @@ func ParseAliases(aliases []string) (map[string]string, error) {
 	return aliasMap, nil
 }
 
+// ParseInitialisms parses and validates initialism entries from CLI input.
+// Each entry can be comma-separated. Initialisms must be all uppercase ASCII letters.
+func ParseInitialisms(entries []string) ([]string, error) {
+	seen := make(map[string]struct{})
+	var result []string
+
+	for _, entry := range entries {
+		for part := range strings.SplitSeq(entry, ",") {
+			initialism := strings.TrimSpace(part)
+			if initialism == "" {
+				continue
+			}
+			for _, r := range initialism {
+				if r < 'A' || r > 'Z' {
+					return nil, fmt.Errorf("invalid initialism %q: must be all uppercase ASCII letters", initialism)
+				}
+			}
+			if _, ok := seen[initialism]; !ok {
+				seen[initialism] = struct{}{}
+				result = append(result, initialism)
+			}
+		}
+	}
+
+	return result, nil
+}
+
+// buildInitialismReplacements trims, validates, and normalizes programmatic initialism entries
+// into a map from title-cased identifier token (e.g., "Http") to uppercase form (e.g., "HTTP").
+// Empty entries are ignored, and entries containing non-ASCII-letter characters return an error.
+func buildInitialismReplacements(initialisms []string) (map[string]string, error) {
+	if len(initialisms) == 0 {
+		return nil, nil
+	}
+
+	replacements := make(map[string]string, len(initialisms))
+	for _, raw := range initialisms {
+		initialism := strings.TrimSpace(raw)
+		if initialism == "" {
+			continue
+		}
+		for _, r := range initialism {
+			if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
+				return nil, fmt.Errorf("invalid initialism %q: must be ASCII letters", initialism)
+			}
+		}
+		upper := strings.ToUpper(initialism)
+		titleKey := upper[:1] + strings.ToLower(upper[1:])
+		replacements[titleKey] = upper
+	}
+
+	if len(replacements) == 0 {
+		return nil, nil
+	}
+	return replacements, nil
+}
+
+// applyInitialisms rewrites identifier tokens that match configured initialisms.
+// For example, with initialism "HTTP", token "Http" becomes "HTTP".
+func (g *Generator) applyInitialisms(name string) string {
+	if len(g.initialismReplacements) == 0 {
+		return name
+	}
+
+	tokens := splitIdentifierTokens(name)
+	if len(tokens) == 0 {
+		return name
+	}
+
+	var builder strings.Builder
+	builder.Grow(len(name))
+	for _, token := range tokens {
+		if replacement, ok := g.initialismReplacements[token]; ok {
+			builder.WriteString(replacement)
+			continue
+		}
+		builder.WriteString(token)
+	}
+
+	return builder.String()
+}
+
+// splitIdentifierTokens splits an identifier into tokens at underscore boundaries,
+// digit/non-digit transitions, camelCase transitions, and uppercase runs before lowercase runes.
+func splitIdentifierTokens(value string) []string {
+	if value == "" {
+		return nil
+	}
+
+	runes := []rune(value)
+	start := 0
+	tokens := make([]string, 0, len(runes))
+
+	for i := 1; i < len(runes); i++ {
+		if shouldSplitToken(runes, i) {
+			tokens = append(tokens, string(runes[start:i]))
+			start = i
+		}
+	}
+
+	tokens = append(tokens, string(runes[start:]))
+	return tokens
+}
+
+// shouldSplitToken reports whether a token boundary occurs immediately before runes[index].
+func shouldSplitToken(runes []rune, index int) bool {
+	prev := runes[index-1]
+	curr := runes[index]
+
+	if prev == '_' || curr == '_' {
+		return true
+	}
+	if unicode.IsDigit(prev) && !unicode.IsDigit(curr) {
+		return true
+	}
+	if !unicode.IsDigit(prev) && unicode.IsDigit(curr) {
+		return true
+	}
+	if unicode.IsLower(prev) && unicode.IsUpper(curr) {
+		return true
+	}
+	if unicode.IsUpper(prev) && unicode.IsUpper(curr) && index+1 < len(runes) && unicode.IsLower(runes[index+1]) {
+		return true
+	}
+
+	return false
+}
+
 // GenerateFromFile is responsible for orchestrating the Code generation.  It results in a byte array
 // that can be written to any file desired.  It has already had goimports run on the code before being returned.
 func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
@@ -199,6 +331,10 @@ func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 
 // Generate does the heavy lifting for the code generation starting from the parsed AST file.
 func (g *Generator) Generate(f *ast.File) ([]byte, error) {
+	if g.initialismErr != nil {
+		return nil, g.initialismErr
+	}
+
 	enums := g.inspect(f)
 	if len(enums) <= 0 {
 		return nil, nil
@@ -449,6 +585,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 				if !g.LeaveSnakeCase {
 					prefixedName = snakeToCamelCase(prefixedName)
 				}
+				prefixedName = g.applyInitialisms(prefixedName)
 			}
 
 			// The value that follows the previous enumerator ran past the
