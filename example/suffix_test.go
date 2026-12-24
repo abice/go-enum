@@ -1,7 +1,4 @@
-//go:generate ../bin/go-enum -b example --output-suffix .enum.gen
-
-//go:build example
-// +build example
+//go:generate ../bin/go-enum --output-suffix .enum.gen
 
 package example
 

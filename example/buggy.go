@@ -1,7 +1,4 @@
-//go:build example
-// +build example
-
-//go:generate ../bin/go-enum  -b example --no-iota
+//go:generate ../bin/go-enum --no-iota
 package example
 
 // ENUM(

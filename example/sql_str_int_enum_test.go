@@ -1,6 +1,3 @@
-//go:build example
-// +build example
-
 package example
 
 import (
@@ -297,18 +294,18 @@ func TestExampleSQLStrIntOnly(t *testing.T) {
 		driverctrl.Finish()
 	}()
 
+	driverName := registerMockDriver(t, driver)
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			require.NotNil(t, tc.setupMock)
 			require.NotNil(t, tc.tester)
 
-			sql.Register(t.Name(), driver)
 			mocks, finish := WithMockSQL(t)
 			defer finish()
 
 			driver.EXPECT().Open(dataSourceName).Return(mocks.Conn, nil)
 
-			conn, err := sql.Open(t.Name(), dataSourceName)
+			conn, err := sql.Open(driverName, dataSourceName)
 			require.NoError(t, err, "failed opening mock db")
 
 			tc.setupMock(t, mocks)

@@ -6,7 +6,6 @@
 {{if .builtBy}}// Built By: {{ .builtBy }}{{end}}
 {{ range $idx, $tag := .buildTags }}
 //go:build {{$tag}}
-// +build {{$tag}}
 {{- end }}
 
 package {{.package}}

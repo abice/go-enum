@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum  --nocase -b example
+//go:generate ../bin/go-enum  --nocase
 
 package example
 

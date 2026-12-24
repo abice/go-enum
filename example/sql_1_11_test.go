@@ -1,11 +1,8 @@
-//go:build example
-// +build example
-
 //go:generate ../bin/mockgen -destination sql_mock_test.go -package example database/sql/driver Conn,Driver,Stmt,Result,Rows
 
 /*
 This example shows the conversion of enumerations between GO and SQL database.
-You can run this example with the command: `go test -tags example github.com/abice/go-enum/example -v -run ^ExampleSQL$`
+You can run this example with the command: `go test github.com/abice/go-enum/example -v -run ^TestExampleSQL$`
 Don't forget to change the constant "dataSourceName" if necessary and apply the sql query.
 
 SQL query to create a database and fill the initial data:
@@ -24,6 +21,7 @@ import (
 	"database/sql"
 	driver "database/sql/driver"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	gomock "github.com/golang/mock/gomock"
@@ -96,6 +94,15 @@ func WithMockSQL(t testing.TB) (*MockSQL, func()) {
 	return mocks, func() {
 		ctrl.Finish()
 	}
+}
+
+var mockDriverSeq atomic.Uint64
+
+func registerMockDriver(t testing.TB, drv driver.Driver) string {
+	t.Helper()
+	name := fmt.Sprintf("%s-%d", t.Name(), mockDriverSeq.Add(1))
+	sql.Register(name, drv)
+	return name
 }
 
 func TestExampleSQL(t *testing.T) {
@@ -465,7 +472,7 @@ func TestExampleSQL(t *testing.T) {
 		driverctrl.Finish()
 	}()
 
-	sql.Register("mock", driver)
+	driverName := registerMockDriver(t, driver)
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			require.NotNil(t, tc.setupMock)
@@ -476,7 +483,7 @@ func TestExampleSQL(t *testing.T) {
 
 			driver.EXPECT().Open(dataSourceName).Return(mocks.Conn, nil)
 
-			conn, err := sql.Open("mock", dataSourceName)
+			conn, err := sql.Open(driverName, dataSourceName)
 			require.NoError(t, err, "failed opening mock db")
 
 			tc.setupMock(t, mocks)

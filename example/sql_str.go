@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum  --sql --sqlnullstr -b example
+//go:generate ../bin/go-enum  --sql --sqlnullstr
 
 package example
 

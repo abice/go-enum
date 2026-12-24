@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum -f=$GOFILE --sqlint --sqlnullint --names -b example
+//go:generate ../bin/go-enum -f=$GOFILE --sqlint --sqlnullint --names
 
 package example
 

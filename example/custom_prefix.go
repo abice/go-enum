@@ -1,4 +1,4 @@
-//go:generate ../bin/go-enum  --prefix=AcmeInc -b example
+//go:generate ../bin/go-enum  --prefix=AcmeInc
 
 package example
 
