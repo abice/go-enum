@@ -3,6 +3,8 @@ package generator
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/token"
 	"math/big"
 	"strings"
 )
@@ -135,18 +137,108 @@ type identifierOrigin struct {
 	rawName  string
 }
 
-// validateUniqueIdentifiers rejects files in which two or more non-skipped
-// enumerators across enums rendered by built-in templates produce the same
-// constant identifier.
-func (g *Generator) validateUniqueIdentifiers(enums []*Enum) error {
+// collectFileDeclNames gathers top-level type, const, var, and non-method function
+// names declared in f so constant identifiers can be checked for collisions.
+func collectFileDeclNames(f *ast.File) map[string]string {
+	decls := make(map[string]string)
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if s.Name != nil && s.Name.Name != skipHolder {
+						decls[s.Name.Name] = "type declaration"
+					}
+				case *ast.ValueSpec:
+					kind := "var declaration"
+					if d.Tok == token.CONST {
+						kind = "const declaration"
+					}
+					for _, ident := range s.Names {
+						if ident != nil && ident.Name != skipHolder {
+							decls[ident.Name] = kind
+						}
+					}
+				}
+			}
+		case *ast.FuncDecl:
+			if d.Recv == nil && d.Name != nil && d.Name.Name != skipHolder {
+				decls[d.Name.Name] = "func declaration"
+			}
+		}
+	}
+	return decls
+}
+
+// collectGeneratedHelperNames returns the package-level helper identifiers
+// emitted by the built-in templates for item based on the active flags.
+func (g *Generator) collectGeneratedHelperNames(item preparedEnum) []string {
+	n := item.enum.Name
+	var names []string
+	if item.generateError {
+		names = append(names, "ErrInvalid"+n)
+	}
+	if g.Names {
+		names = append(names, n+"Names")
+	}
+	if g.Values {
+		names = append(names, n+"Values")
+	}
+	if item.generateParse {
+		names = append(names, item.parseName+n)
+	}
+	if g.MustParse {
+		names = append(names, "MustParse"+n)
+	}
+	if item.sqlMode.enabled {
+		names = append(names, "err"+n+"NilPtr")
+		if item.enum.Type == "string" && item.sqlMode.scanInt {
+			names = append(names, "sqlInt"+n+"Map", "sqlInt"+n+"Value", "lookupSqlInt"+n)
+		}
+	}
+	if item.sqlMode.nullEnabled {
+		names = append(names, "Null"+n, "NewNull"+n)
+	}
+	if item.sqlMode.nullStrEnabled {
+		names = append(names, "Null"+n+"Str", "NewNull"+n+"Str")
+	}
+	return names
+}
+
+// validateUniqueIdentifiers rejects input files in which non-skipped enum
+// constants rendered by built-in templates collide with each other, with
+// top-level declarations in the same input file, or with enabled generated
+// package-level helpers.
+func (g *Generator) validateUniqueIdentifiers(f *ast.File, prepared []preparedEnum) error {
+	fileDecls := collectFileDeclNames(f)
+	generatedHelpers := make(map[string]string)
+	for _, item := range prepared {
+		if !g.usesBuiltinTemplate(item.enum.Type) {
+			continue
+		}
+		for _, helper := range g.collectGeneratedHelperNames(item) {
+			generatedHelpers[helper] = item.enum.Name
+		}
+	}
+
 	seen := make(map[string]identifierOrigin)
-	for _, enum := range enums {
+	for _, item := range prepared {
+		enum := item.enum
 		if !g.usesBuiltinTemplate(enum.Type) {
 			continue
 		}
 		for _, val := range enum.Values {
 			if val.Name == skipHolder {
 				continue
+			}
+			if kind, dup := fileDecls[val.PrefixedName]; dup {
+				return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with existing %s %q",
+					errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, kind, val.PrefixedName)
+			}
+			if helperEnum, dup := generatedHelpers[val.PrefixedName]; dup {
+				return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q for enum %q",
+					errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, helperEnum)
 			}
 			if prev, dup := seen[val.PrefixedName]; dup {
 				if prev.enumName == enum.Name {

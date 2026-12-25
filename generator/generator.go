@@ -325,6 +325,16 @@ func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 	return g.Generate(f)
 }
 
+type preparedEnum struct {
+	name          string
+	enum          *Enum
+	sqlMode       enumSQLMode
+	generateParse bool
+	parseName     string
+	generateError bool
+	data          map[string]any
+}
+
 // Generate does the heavy lifting for the code generation starting from the parsed AST file.
 func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	initialismReplacements, err := buildInitialismReplacements(g.Initialisms)
@@ -344,13 +354,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	}
 	sort.Strings(keys)
 
-	type preparedEnum struct {
-		name string
-		enum *Enum
-		data map[string]any
-	}
 	prepared := make([]preparedEnum, 0, len(keys))
-	parsedEnums := make([]*Enum, 0, len(keys))
 
 	for _, name := range keys {
 		ts := enums[name]
@@ -419,11 +423,14 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		}
 
 		prepared = append(prepared, preparedEnum{
-			name: name,
-			enum: enum,
-			data: data,
+			name:          name,
+			enum:          enum,
+			sqlMode:       sqlMode,
+			generateParse: generateParse,
+			parseName:     parseName,
+			generateError: generateError,
+			data:          data,
 		})
-		parsedEnums = append(parsedEnums, enum)
 	}
 
 	if len(prepared) < 1 {
@@ -432,7 +439,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	}
 
 	if len(initialismReplacements) > 0 {
-		if err := g.validateUniqueIdentifiers(parsedEnums); err != nil {
+		if err := g.validateUniqueIdentifiers(f, prepared); err != nil {
 			return nil, err
 		}
 	}

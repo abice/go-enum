@@ -52,6 +52,9 @@
 // Programmatically, configure generator.GeneratorConfig.Initialisms or pass
 // generator.WithInitialisms. Programmatic entries are evaluated during
 // generation: whitespace is trimmed, empty entries are ignored, ASCII letters
-// are normalized to uppercase, and non-ASCII-letter entries or duplicate
-// constant identifiers introduced by initialism rewriting fail generation.
+// are normalized to uppercase, and non-ASCII-letter entries fail generation.
+// When initialisms are enabled, built-in templates reject constant identifier
+// collisions within the same input file (including collisions across enums,
+// with input-file package-level declarations, or with enabled generated
+// helpers); cross-file collisions within the same package are not checked.
 package main

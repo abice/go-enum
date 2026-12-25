@@ -2686,6 +2686,66 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
 			errContains: []string{`"A"`, `"B"`, `"HTTP"`},
 		},
+		"numeric collides with enum type": {
+			input:       "package test\n\n// ENUM(http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"type declaration", `"HTTP"`},
+		},
+		"string collides with enum type": {
+			input:       "package test\n\n// ENUM(http)\ntype HTTP string\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"type declaration", `"HTTP"`},
+		},
+		"numeric collides with generated Parse helper": {
+			input:       "package test\n\n// ENUM(parse_http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"ParseHTTP"`},
+		},
+		"string collides with generated Parse helper": {
+			input:       "package test\n\n// ENUM(parse_http)\ntype HTTP string\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"ParseHTTP"`},
+		},
+		"numeric collides with generated MustParse helper": {
+			input:       "package test\n\n// ENUM(must_parse_http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithMustParse(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"MustParseHTTP"`},
+		},
+		"numeric collides with generated ErrInvalid helper": {
+			input:       "package test\n\n// ENUM(err_invalid_http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"ErrInvalidHTTP"`},
+		},
+		"numeric collides with generated Names helper even with prefix": {
+			input:       "package test\n\n// ENUM(names)\ntype HTTP int\n",
+			options:     []Option{WithNames(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"HTTPNames"`},
+		},
+		"numeric collides with generated Null helper": {
+			input:       "package test\n\n// ENUM(null_http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithSQLNullStr(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"NullHTTP"`},
+		},
+		"numeric collides with unexported parse helper": {
+			input:       "package test\n\n// ENUM(http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithPrefix("parse"), WithoutSnakeToCamel(), WithNoParse(), WithMarshal(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"parseHTTP"`},
+		},
+		"cross-enum constant collides with another enum's generated helper": {
+			input:       "package test\n\n// ENUM(parse_http)\ntype Alpha int\n\n// ENUM(get)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"ParseHTTP"`, `"HTTP"`},
+		},
+		"string collides with handwritten package-level const in input file": {
+			input:       "package test\n\nconst ProtocolHTTP = \"x\"\n\n// ENUM(http)\ntype Protocol string\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"const declaration", `"ProtocolHTTP"`},
+		},
+		"numeric collides with handwritten package-level func in input file": {
+			input:       "package test\n\nfunc MethodHTTP() {}\n\n// ENUM(http)\ntype Method int\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"func declaration", `"MethodHTTP"`},
+		},
 	}
 
 	for name, tc := range collisionCases {
@@ -2715,6 +2775,15 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 		output, err := g.Generate(f)
 		require.NoError(t, err)
 		assert.Contains(t, string(output), "// custom Method")
+
+		helperInput := "package test\n\n// ENUM(http, parse_http)\ntype HTTP int\n"
+		g2 := NewGenerator(WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(tmplPath))
+		f2, err := parser.ParseFile(g2.fileSet, "test.go", helperInput, parser.ParseComments)
+		require.NoError(t, err)
+
+		output2, err := g2.Generate(f2)
+		require.NoError(t, err)
+		assert.Contains(t, string(output2), "// custom HTTP")
 	})
 
 	nonCollidingCases := map[string]struct {
@@ -2739,6 +2808,26 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			input:   "package test\n\n// ENUM(created)\ntype UserId int\n\n// ENUM(deleted)\ntype UserID int\n",
 			options: []Option{WithInitialisms("ID")},
 			wants:   []string{"UserIDCreated", "UserIDDeleted"},
+		},
+		"numeric parse_http allowed when noparse disables Parse helper": {
+			input:   "package test\n\n// ENUM(parse_http)\ntype HTTP int\n",
+			options: []Option{WithNoPrefix(), WithNoParse(), WithInitialisms("HTTP")},
+			wants:   []string{"ParseHTTP"},
+		},
+		"numeric http and parse_http without initialisms": {
+			input:   "package test\n\n// ENUM(http, parse_http)\ntype HTTP int\n",
+			options: []Option{WithNoPrefix()},
+			wants:   []string{"Http", "ParseHttp"},
+		},
+		"string http and parse_http without initialisms": {
+			input:   "package test\n\n// ENUM(http, parse_http)\ntype HTTP string\n",
+			options: []Option{WithNoPrefix()},
+			wants:   []string{"Http", "ParseHttp"},
+		},
+		"method declaration does not collide with constant": {
+			input:   "package test\n\n// ENUM(get)\ntype HTTP int\n\nfunc (HTTP) Get() {}\n",
+			options: []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			wants:   []string{"Get"},
 		},
 	}
 
