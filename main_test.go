@@ -187,6 +187,7 @@ func TestRootTStruct(t *testing.T) {
 	assert.False(t, argv.Ptr)
 	assert.Empty(t, argv.TemplateFileNames.Value())
 	assert.Empty(t, argv.Aliases.Value())
+	assert.Empty(t, argv.Initialisms.Value())
 	assert.Empty(t, argv.BuildTags.Value())
 	assert.False(t, argv.MustParse)
 	assert.False(t, argv.ForceLower)
@@ -215,7 +216,7 @@ func TestCliApp(t *testing.T) {
 			name:        "help flag",
 			args:        []string{"go-enum", "--help"},
 			wantErr:     false,
-			outContains: []string{"go-enum", "--noparse", "--no-iota"},
+			outContains: []string{"go-enum", "--noparse", "--no-iota", "--initialism"},
 		},
 		{
 			name:        "version flag",
@@ -374,6 +375,8 @@ type Color int
 			"--template", "template2.tmpl",
 			"--alias", "key1:value1",
 			"--alias", "key2:value2",
+			"--initialism", "HTTP,URL",
+			"--initialism", "ID",
 			"--buildtag", "tag1",
 			"--buildtag", "tag2",
 		}
@@ -386,6 +389,7 @@ type Color int
 		assert.Equal(t, "_custom", argv.OutputSuffix)
 		assert.Equal(t, []string{"template1.tmpl", "template2.tmpl"}, argv.TemplateFileNames.Value())
 		assert.Equal(t, []string{"key1:value1", "key2:value2"}, argv.Aliases.Value())
+		assert.Equal(t, []string{"HTTP", "URL", "ID"}, argv.Initialisms.Value())
 		assert.Equal(t, []string{"tag1", "tag2"}, argv.BuildTags.Value())
 
 		generated, err := os.ReadFile(filepath.Join(tmpDir, "test_custom.go"))
@@ -621,6 +625,7 @@ func TestCliAppConfiguration(t *testing.T) {
 		"sqlnullstr",
 		"template", "t",
 		"alias", "a",
+		"initialism",
 		"mustparse",
 		"forcelower",
 		"forceupper",
@@ -746,6 +751,7 @@ func TestRootTStructFieldTypes(t *testing.T) {
 	assert.IsType(t, cli.StringSlice{}, argv.FileNames)
 	assert.IsType(t, cli.StringSlice{}, argv.TemplateFileNames)
 	assert.IsType(t, cli.StringSlice{}, argv.Aliases)
+	assert.IsType(t, cli.StringSlice{}, argv.Initialisms)
 	assert.IsType(t, cli.StringSlice{}, argv.BuildTags)
 
 	// Test bool fields
@@ -1786,4 +1792,94 @@ type Number int
 	assert.Contains(t, outputStr, "NumberTwo Number = 2")
 	assert.Contains(t, outputStr, "NumberFive Number = 5")
 	assert.Contains(t, outputStr, "func ParseNumber(")
+}
+
+// TestInitialismFlag verifies repeatable and comma-separated --initialism values and invalid input rejection through the real CLI app.
+func TestInitialismFlag(t *testing.T) {
+	source := `package test
+
+// ENUM(get_http_url, fetch_id)
+type Method int
+
+// ENUM(http_url, user_id)
+type Endpoint string
+`
+
+	t.Run("valid repeatable and comma-separated values", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		testFile := filepath.Join(tmpDir, "test.go")
+		require.NoError(t, os.WriteFile(testFile, []byte(source), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		require.NoError(t, app.Run([]string{
+			"go-enum",
+			"--file", testFile,
+			"--initialism", "HTTP,URL",
+			"--initialism", "ID",
+		}))
+		assert.Equal(t, []string{"HTTP", "URL", "ID"}, argv.Initialisms.Value())
+
+		output, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
+		require.NoError(t, err)
+		outputStr := string(output)
+
+		assert.Contains(t, outputStr, "MethodGetHTTPURL")
+		assert.Contains(t, outputStr, "MethodFetchID")
+		assert.Contains(t, outputStr, `"get_http_urlfetch_id"`)
+		assert.Contains(t, outputStr, "EndpointHTTPURL")
+		assert.Contains(t, outputStr, "EndpointUserID")
+		assert.Contains(t, outputStr, `"http_url"`)
+		assert.Contains(t, outputStr, `"user_id"`)
+	})
+
+	for name, badValue := range map[string]string{
+		"mixed case": "Http",
+		"digit":      "H2",
+	} {
+		t.Run("invalid "+name, func(t *testing.T) {
+			unsetEnvForTest(t, "GOFILE")
+			tmpDir := t.TempDir()
+			testFile := filepath.Join(tmpDir, "test.go")
+			require.NoError(t, os.WriteFile(testFile, []byte(source), 0o644))
+
+			var argv rootT
+			app, _, _ := newTestApp(&argv, nil)
+			err := app.Run([]string{
+				"go-enum",
+				"--file", testFile,
+				"--initialism", badValue,
+			})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "invalid initialism")
+			_, statErr := os.Stat(filepath.Join(tmpDir, "test_enum.go"))
+			assert.True(t, os.IsNotExist(statErr), "output file should not be created for invalid initialism")
+		})
+	}
+
+	t.Run("identifier collision does not overwrite existing output", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		testFile := filepath.Join(tmpDir, "test.go")
+		outFile := filepath.Join(tmpDir, "test_enum.go")
+		sentinel := "// existing generated output\n"
+		collisionSource := "package test\n\n// ENUM(http, HTTP)\ntype Method int\n"
+		require.NoError(t, os.WriteFile(testFile, []byte(collisionSource), 0o644))
+		require.NoError(t, os.WriteFile(outFile, []byte(sentinel), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{
+			"go-enum",
+			"--file", testFile,
+			"--initialism", "HTTP",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "duplicate enum identifier")
+
+		got, readErr := os.ReadFile(outFile)
+		require.NoError(t, readErr)
+		assert.Equal(t, sentinel, string(got))
+	})
 }

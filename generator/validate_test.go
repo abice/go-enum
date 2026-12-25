@@ -2,6 +2,7 @@ package generator
 
 import (
 	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -499,3 +500,129 @@ var _Custom{{.enum.Name}}Names = {{ namify .enum }}
 	}
 }
 
+// TestCollectUnboundSelectorQualifiers verifies lexical-scope tracking across
+// Go declarations, signatures, control flow, and selectors so only unbound
+// exported package qualifiers are returned.
+func TestCollectUnboundSelectorQualifiers(t *testing.T) {
+	cases := map[string]struct {
+		src  string
+		want map[string]bool
+	}{
+		"method receiver shadows body only": {
+			src:  "package p\nfunc (HTTP worker) probe() { _ = HTTP.Field }\n",
+			want: map[string]bool{},
+		},
+		"method receiver does not shadow param or result": {
+			src:  "package p\nfunc (HTTP worker) probe(x HTTP.Request) HTTP.Cookie { _ = HTTP.Field }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"method receiver does not shadow param type": {
+			src:  "package p\nfunc (HTTP worker) probe(x HTTP.Request) { _ = HTTP.Field }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"func lit shadows body but not signature": {
+			src:  "package p\nvar _ = func(x HTTP.Cookie) (HTTP int) { _ = HTTP.Field; return 0 }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"func lit shadows body only": {
+			src:  "package p\nvar _ = func(HTTP struct{ Field int }) { _ = HTTP.Field }\n",
+			want: map[string]bool{},
+		},
+		"generic func type params": {
+			src:  "package p\nfunc f[T HTTP.Handler](x T) {}\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"generic type spec": {
+			src:  "package p\ntype Box[HTTP any] struct{ X HTTP }\n",
+			want: map[string]bool{},
+		},
+		"local var RHS before binding": {
+			src:  "package p\nfunc f() { var HTTP = HTTP.DefaultClient; _ = HTTP.Field }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"local var shadows subsequent use": {
+			src:  "package p\nfunc f() { var HTTP struct{ Field int }; _ = HTTP.Field }\n",
+			want: map[string]bool{},
+		},
+		"local const shadows subsequent use": {
+			src:  "package p\nfunc f() { const HTTP = 1; _ = HTTP.Field }\n",
+			want: map[string]bool{},
+		},
+		"local type shadows subsequent use": {
+			src:  "package p\nfunc f() { type HTTP struct{ Field int }; _ = HTTP.Field }\n",
+			want: map[string]bool{},
+		},
+		"assign RHS before define": {
+			src:  "package p\nfunc f() { HTTP := HTTP.MethodGet; _ = HTTP.Field }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"assign non-define LHS selector": {
+			src:  "package p\nfunc f() { HTTP.DefaultClient = nil }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"if init shadows cond body and else": {
+			src:  "package p\nfunc f() { if HTTP := s(); HTTP.A { _ = HTTP.B } else { _ = HTTP.C } }\n",
+			want: map[string]bool{},
+		},
+		"for init shadows cond post and body": {
+			src:  "package p\nfunc f() { for HTTP := s(); HTTP.A; HTTP.B() { _ = HTTP.C } }\n",
+			want: map[string]bool{},
+		},
+		"range RHS before define": {
+			src:  "package p\nfunc f() { for HTTP := range HTTP.Items { _ = HTTP.A } }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"range non-define LHS selector": {
+			src:  "package p\nfunc f(items []int) { for HTTP.A = range items {} }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"range shadows value in body": {
+			src:  "package p\nfunc f(items []s) { for _, HTTP := range items { _ = HTTP.A } }\n",
+			want: map[string]bool{},
+		},
+		"switch init shadows tag and case": {
+			src:  "package p\nfunc f() { switch HTTP := s(); HTTP.A { case HTTP.B: _ = HTTP.C } }\n",
+			want: map[string]bool{},
+		},
+		"case-local binding does not leak to next case": {
+			src:  "package p\nfunc f(x int) { switch x { case 1: HTTP := s(); _ = HTTP.A; case 2: _ = HTTP.B } }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"type switch guard unbound in case list": {
+			src:  "package p\nfunc f(x any) { switch HTTP := x.(type) { case HTTP.Handler: _ = HTTP.MethodGet } }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"type switch guard shadows body only": {
+			src:  "package p\nfunc f(x any) { switch HTTP := x.(type) { case s: _ = HTTP.A } }\n",
+			want: map[string]bool{},
+		},
+		"type switch without assign": {
+			src:  "package p\nfunc f(x any) { switch x.(type) { case HTTP.Handler: } }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"select comm shadows body only": {
+			src:  "package p\nfunc f(ch chan s) { select { case HTTP := <-ch: _ = HTTP.A } }\n",
+			want: map[string]bool{},
+		},
+		"select comm RHS before bind": {
+			src:  "package p\nfunc f() { select { case HTTP := <-HTTP.Ch: _ = HTTP.A } }\n",
+			want: map[string]bool{"HTTP": true},
+		},
+		"chained selector uses root qualifier": {
+			src:  "package p\nvar _ = a.HTTP.MethodGet\n",
+			want: map[string]bool{"a": true},
+		},
+		"unexported selector ignored": {
+			src:  "package p\nvar _ = HTTP.lower\n",
+			want: map[string]bool{},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, err := parser.ParseFile(token.NewFileSet(), "test.go", tc.src, 0)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, collectUnboundSelectorQualifiers(f))
+		})
+	}
+}

@@ -187,6 +187,134 @@ func ParseAliases(aliases []string) (map[string]string, error) {
 	return aliasMap, nil
 }
 
+// ParseInitialisms parses and validates initialism entries from CLI input.
+// Each entry can be comma-separated. Initialisms must be all uppercase ASCII letters.
+func ParseInitialisms(entries []string) ([]string, error) {
+	seen := make(map[string]struct{})
+	var result []string
+
+	for _, entry := range entries {
+		for part := range strings.SplitSeq(entry, ",") {
+			initialism := strings.TrimSpace(part)
+			if initialism == "" {
+				continue
+			}
+			for _, r := range initialism {
+				if r < 'A' || r > 'Z' {
+					return nil, fmt.Errorf("invalid initialism %q: must be all uppercase ASCII letters", initialism)
+				}
+			}
+			if _, ok := seen[initialism]; !ok {
+				seen[initialism] = struct{}{}
+				result = append(result, initialism)
+			}
+		}
+	}
+
+	return result, nil
+}
+
+// buildInitialismReplacements trims, validates, and normalizes programmatic initialism entries
+// into a map from title-cased identifier token (e.g., "Http") to uppercase form (e.g., "HTTP").
+// Empty entries are ignored, and entries containing non-ASCII-letter characters return an error.
+func buildInitialismReplacements(initialisms []string) (map[string]string, error) {
+	if len(initialisms) == 0 {
+		return nil, nil
+	}
+
+	replacements := make(map[string]string, len(initialisms))
+	for _, raw := range initialisms {
+		initialism := strings.TrimSpace(raw)
+		if initialism == "" {
+			continue
+		}
+		for _, r := range initialism {
+			if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
+				return nil, fmt.Errorf("invalid initialism %q: must be ASCII letters", initialism)
+			}
+		}
+		upper := strings.ToUpper(initialism)
+		titleKey := upper[:1] + strings.ToLower(upper[1:])
+		replacements[titleKey] = upper
+	}
+
+	if len(replacements) == 0 {
+		return nil, nil
+	}
+	return replacements, nil
+}
+
+// applyInitialisms rewrites identifier tokens that match configured initialisms.
+// For example, with initialism "HTTP", token "Http" becomes "HTTP".
+func applyInitialisms(name string, replacements map[string]string) string {
+	if len(replacements) == 0 {
+		return name
+	}
+
+	tokens := splitIdentifierTokens(name)
+	if len(tokens) == 0 {
+		return name
+	}
+
+	var builder strings.Builder
+	builder.Grow(len(name))
+	for _, token := range tokens {
+		if replacement, ok := replacements[token]; ok {
+			builder.WriteString(replacement)
+			continue
+		}
+		builder.WriteString(token)
+	}
+
+	return builder.String()
+}
+
+// splitIdentifierTokens splits an identifier into tokens at underscore boundaries,
+// digit/non-digit transitions, camelCase transitions, and uppercase runs before lowercase runes.
+func splitIdentifierTokens(value string) []string {
+	if value == "" {
+		return nil
+	}
+
+	runes := []rune(value)
+	start := 0
+	tokens := make([]string, 0, len(runes))
+
+	for i := 1; i < len(runes); i++ {
+		if shouldSplitToken(runes, i) {
+			tokens = append(tokens, string(runes[start:i]))
+			start = i
+		}
+	}
+
+	tokens = append(tokens, string(runes[start:]))
+	return tokens
+}
+
+// shouldSplitToken reports whether a token boundary occurs immediately before runes[index].
+func shouldSplitToken(runes []rune, index int) bool {
+	prev := runes[index-1]
+	curr := runes[index]
+
+	if prev == '_' || curr == '_' {
+		return true
+	}
+	if unicode.IsDigit(prev) && !unicode.IsDigit(curr) {
+		return true
+	}
+	if !unicode.IsDigit(prev) && unicode.IsDigit(curr) {
+		return true
+	}
+	if (unicode.IsLower(prev) || unicode.IsTitle(prev)) && (unicode.IsUpper(curr) || unicode.IsTitle(curr)) {
+		return true
+	}
+	if unicode.IsUpper(prev) && (unicode.IsTitle(curr) || (unicode.IsUpper(curr) && index+1 < len(runes) && unicode.IsLower(runes[index+1]))) {
+		return true
+	}
+
+	return false
+}
+
 // GenerateFromFile is responsible for orchestrating the Code generation.  It results in a byte array
 // that can be written to any file desired.  It has already had goimports run on the code before being returned.
 func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
@@ -197,8 +325,19 @@ func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 	return g.Generate(f)
 }
 
+type preparedEnum struct {
+	name string
+	enum *Enum
+	data map[string]any
+}
+
 // Generate does the heavy lifting for the code generation starting from the parsed AST file.
 func (g *Generator) Generate(f *ast.File) ([]byte, error) {
+	initialismReplacements, err := buildInitialismReplacements(g.Initialisms)
+	if err != nil {
+		return nil, err
+	}
+
 	enums := g.inspect(f)
 	if len(enums) <= 0 {
 		return nil, nil
@@ -207,7 +346,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	pkg := f.Name.Name
 
 	vBuff := bytes.NewBuffer([]byte{})
-	err := g.t.ExecuteTemplate(vBuff, "header", map[string]any{
+	err = g.t.ExecuteTemplate(vBuff, "header", map[string]any{
 		"package":   pkg,
 		"version":   g.Version,
 		"revision":  g.Revision,
@@ -219,6 +358,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed writing header: %w", err)
 	}
+	headerEnd := vBuff.Len()
 
 	// Make the output more consistent by iterating over sorted keys of map
 	var keys []string
@@ -227,12 +367,13 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	}
 	sort.Strings(keys)
 
-	var created int
+	prepared := make([]preparedEnum, 0, len(keys))
+
 	for _, name := range keys {
 		ts := enums[name]
 
 		// Parse the enum doc statement
-		enum, pErr := g.parseEnum(ts)
+		enum, pErr := g.parseEnum(ts, initialismReplacements)
 		if pErr != nil {
 			// Overflowing implicit values cannot be skipped like the other parse
 			// errors: the enum would silently go missing from the output.
@@ -256,8 +397,6 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		if err := g.validateEnum(enum, generateParse); err != nil {
 			return nil, err
 		}
-
-		created++
 
 		// Determine if error variable is needed
 		generateError := generateParse
@@ -296,22 +435,51 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"sqlNullStrEnabled": sqlMode.nullStrEnabled,
 		}
 
-		err = g.t.ExecuteTemplate(vBuff, enumTemplateName(enum.Type), data)
-		if err != nil {
-			return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q: %w", name, err)
-		}
+		prepared = append(prepared, preparedEnum{
+			name: name,
+			enum: enum,
+			data: data,
+		})
+	}
 
-		for _, userTemplateName := range g.userTemplateNames {
-			err = g.t.ExecuteTemplate(vBuff, userTemplateName, data)
-			if err != nil {
-				return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q, template: %v: %w", name, userTemplateName, err)
-			}
+	if len(prepared) < 1 {
+		// Don't save anything if we didn't actually generate any successful enums.
+		return nil, nil
+	}
+
+	if len(initialismReplacements) > 0 {
+		if err := g.validateConstantIdentifiers(f, prepared); err != nil {
+			return nil, err
 		}
 	}
 
-	if created < 1 {
-		// Don't save anything if we didn't actually generate any successful enums.
-		return nil, nil
+	var itemRanges []renderedRange
+	if len(initialismReplacements) > 0 {
+		itemRanges = make([]renderedRange, len(prepared))
+	}
+
+	for i, item := range prepared {
+		start := vBuff.Len()
+		err = g.t.ExecuteTemplate(vBuff, enumTemplateName(item.enum.Type), item.data)
+		if err != nil {
+			return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q: %w", item.name, err)
+		}
+
+		for _, userTemplateName := range g.userTemplateNames {
+			err = g.t.ExecuteTemplate(vBuff, userTemplateName, item.data)
+			if err != nil {
+				return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q, template: %v: %w", item.name, userTemplateName, err)
+			}
+		}
+		if len(initialismReplacements) > 0 {
+			itemRanges[i] = renderedRange{start: start, end: vBuff.Len()}
+		}
+	}
+
+	if len(initialismReplacements) > 0 {
+		if err := g.validateRenderedHelperCollisions(prepared, vBuff.Bytes(), headerEnd, itemRanges); err != nil {
+			return nil, err
+		}
 	}
 
 	formatted, err := imports.Process(pkg, vBuff.Bytes(), nil)
@@ -336,7 +504,7 @@ func (g *Generator) parseFile(fileName string) (*ast.File, error) {
 }
 
 // parseEnum looks for the ENUM(x,y,z) formatted documentation from the type definition
-func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
+func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[string]string) (*Enum, error) {
 	if ts.Doc == nil {
 		return nil, errors.New("no doc on enum")
 	}
@@ -449,6 +617,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 				if !g.LeaveSnakeCase {
 					prefixedName = snakeToCamelCase(prefixedName)
 				}
+				prefixedName = applyInitialisms(prefixedName, initialismReplacements)
 			}
 
 			// The value that follows the previous enumerator ran past the

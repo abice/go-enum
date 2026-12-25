@@ -3,6 +3,9 @@ package generator
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math/big"
 	"strings"
 )
@@ -123,5 +126,494 @@ func checkDuplicateEnumValues(enum *Enum, kind string, key func(EnumValue) any) 
 		}
 		seen[k] = ev.PrefixedName
 	}
+	return nil
+}
+
+// errDuplicateEnumIdentifier marks validation errors raised when two or more
+// non-skipped enumerators produce the same constant identifier.
+var errDuplicateEnumIdentifier = errors.New("duplicate enum identifier")
+
+type identifierOrigin struct {
+	enumName string
+	rawName  string
+}
+
+// collectFileDeclNames gathers top-level type, const, var, non-method function,
+// and explicit import alias names declared in f so constant identifiers can be
+// checked for collisions.
+func collectFileDeclNames(f *ast.File) map[string]string {
+	decls := make(map[string]string)
+	for _, imp := range f.Imports {
+		if imp.Name != nil && imp.Name.Name != skipHolder && imp.Name.Name != "." {
+			decls[imp.Name.Name] = "import declaration"
+		}
+	}
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if s.Name != nil && s.Name.Name != skipHolder {
+						decls[s.Name.Name] = "type declaration"
+					}
+				case *ast.ValueSpec:
+					kind := "var declaration"
+					if d.Tok == token.CONST {
+						kind = "const declaration"
+					}
+					for _, ident := range s.Names {
+						if ident != nil && ident.Name != skipHolder {
+							decls[ident.Name] = kind
+						}
+					}
+				}
+			}
+		case *ast.FuncDecl:
+			if d.Recv == nil && d.Name != nil && d.Name.Name != skipHolder {
+				decls[d.Name.Name] = "func declaration"
+			}
+		}
+	}
+	return decls
+}
+
+// renderedRange tracks the byte span of a single prepared enum's rendered output
+// within the combined generation buffer.
+type renderedRange struct {
+	start int
+	end   int
+}
+
+// validateConstantIdentifiers rejects input files in which non-skipped enum
+// constants rendered by built-in templates collide with top-level declarations
+// in the same input file or with each other.
+func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []preparedEnum) error {
+	fileDecls := collectFileDeclNames(f)
+	seen := make(map[string]identifierOrigin)
+	for _, item := range prepared {
+		enum := item.enum
+		if !g.usesBuiltinTemplate(enum.Type) {
+			continue
+		}
+		for _, val := range enum.Values {
+			if val.Name == skipHolder || val.PrefixedName == skipHolder {
+				continue
+			}
+			if kind, dup := fileDecls[val.PrefixedName]; dup {
+				return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with existing %s %q",
+					errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, kind, val.PrefixedName)
+			}
+			if prev, dup := seen[val.PrefixedName]; dup {
+				if prev.enumName == enum.Name {
+					return fmt.Errorf("%w: enum %q produces duplicate constant identifier %q for values %q and %q",
+						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, prev.rawName, val.RawName)
+				}
+				return fmt.Errorf("%w: enums %q and %q both produce constant identifier %q (values %q and %q)",
+					errDuplicateEnumIdentifier, prev.enumName, enum.Name, val.PrefixedName, prev.rawName, val.RawName)
+			}
+			seen[val.PrefixedName] = identifierOrigin{
+				enumName: enum.Name,
+				rawName:  val.RawName,
+			}
+		}
+	}
+	return nil
+}
+
+// findRenderedItemIndex returns the index of the prepared enum whose rendered
+// byte range contains offset, or -1 if offset falls outside all item ranges.
+func findRenderedItemIndex(offset int, itemRanges []renderedRange) int {
+	for i, r := range itemRanges {
+		if offset >= r.start && offset < r.end {
+			return i
+		}
+	}
+	return -1
+}
+
+// localScope tracks locally declared identifier names across nested lexical blocks.
+type localScope struct {
+	parent *localScope
+	names  map[string]bool
+}
+
+// child returns a new nested scope inheriting bindings from s.
+func (s *localScope) child() *localScope {
+	return &localScope{parent: s}
+}
+
+// has reports whether name is bound in s or any enclosing local scope.
+func (s *localScope) has(name string) bool {
+	for cur := s; cur != nil; cur = cur.parent {
+		if cur.names[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// bind records ident.Name in s unless ident is nil or the blank identifier.
+func (s *localScope) bind(ident *ast.Ident) {
+	if ident == nil || ident.Name == skipHolder {
+		return
+	}
+	if s.names == nil {
+		s.names = make(map[string]bool)
+	}
+	s.names[ident.Name] = true
+}
+
+// bindFieldList records all non-blank field names declared in fl into s.
+func (s *localScope) bindFieldList(fl *ast.FieldList) {
+	if fl == nil {
+		return
+	}
+	for _, field := range fl.List {
+		for _, name := range field.Names {
+			s.bind(name)
+		}
+	}
+}
+
+// walkFieldListTypes walks each field's type expression in fl using scope.
+func walkFieldListTypes(fl *ast.FieldList, scope *localScope, walk func(ast.Node, *localScope)) {
+	if fl == nil {
+		return
+	}
+	for _, field := range fl.List {
+		walk(field.Type, scope)
+	}
+}
+
+// collectUnboundSelectorQualifiers returns the set of identifier names used as
+// the qualifier of an exported selector expression (e.g., pkg.Exported) in f
+// when that qualifier is not shadowed by an enclosing local binding.
+func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
+	quals := make(map[string]bool)
+	var walk func(node ast.Node, scope *localScope)
+	walk = func(node ast.Node, scope *localScope) {
+		if node == nil {
+			return
+		}
+		ast.Inspect(node, func(n ast.Node) bool {
+			if n == nil {
+				return false
+			}
+			switch v := n.(type) {
+			case *ast.SelectorExpr:
+				if ident, ok := v.X.(*ast.Ident); ok {
+					if ast.IsExported(v.Sel.Name) && !scope.has(ident.Name) {
+						quals[ident.Name] = true
+					}
+					return false
+				}
+				walk(v.X, scope)
+				return false
+			case *ast.FuncDecl:
+				fnScope := scope.child()
+				if v.Type != nil && v.Type.TypeParams != nil {
+					fnScope.bindFieldList(v.Type.TypeParams)
+					walkFieldListTypes(v.Type.TypeParams, fnScope, walk)
+				}
+				walkFieldListTypes(v.Recv, fnScope, walk)
+				if v.Type != nil {
+					walkFieldListTypes(v.Type.Params, fnScope, walk)
+					walkFieldListTypes(v.Type.Results, fnScope, walk)
+					fnScope.bindFieldList(v.Type.Params)
+					fnScope.bindFieldList(v.Type.Results)
+				}
+				fnScope.bindFieldList(v.Recv)
+				if v.Body != nil {
+					for _, stmt := range v.Body.List {
+						walk(stmt, fnScope)
+					}
+				}
+				return false
+			case *ast.FuncLit:
+				fnScope := scope.child()
+				if v.Type != nil {
+					walkFieldListTypes(v.Type.Params, fnScope, walk)
+					walkFieldListTypes(v.Type.Results, fnScope, walk)
+					fnScope.bindFieldList(v.Type.Params)
+					fnScope.bindFieldList(v.Type.Results)
+				}
+				if v.Body != nil {
+					for _, stmt := range v.Body.List {
+						walk(stmt, fnScope)
+					}
+				}
+				return false
+			case *ast.TypeSpec:
+				if v.TypeParams != nil {
+					tsScope := scope.child()
+					tsScope.bindFieldList(v.TypeParams)
+					walkFieldListTypes(v.TypeParams, tsScope, walk)
+					walk(v.Type, tsScope)
+					return false
+				}
+				return true
+			case *ast.BlockStmt:
+				blockScope := scope.child()
+				for _, stmt := range v.List {
+					walk(stmt, blockScope)
+				}
+				return false
+			case *ast.DeclStmt:
+				if gd, ok := v.Decl.(*ast.GenDecl); ok {
+					for _, spec := range gd.Specs {
+						switch s := spec.(type) {
+						case *ast.ValueSpec:
+							walk(s.Type, scope)
+							for _, val := range s.Values {
+								walk(val, scope)
+							}
+							for _, ident := range s.Names {
+								scope.bind(ident)
+							}
+						case *ast.TypeSpec:
+							scope.bind(s.Name)
+							walk(s, scope)
+						}
+					}
+				}
+				return false
+			case *ast.AssignStmt:
+				for _, rhs := range v.Rhs {
+					walk(rhs, scope)
+				}
+				if v.Tok == token.DEFINE {
+					for _, lhs := range v.Lhs {
+						if ident, ok := lhs.(*ast.Ident); ok {
+							scope.bind(ident)
+						}
+					}
+				} else {
+					for _, lhs := range v.Lhs {
+						walk(lhs, scope)
+					}
+				}
+				return false
+			case *ast.IfStmt:
+				ifScope := scope.child()
+				walk(v.Init, ifScope)
+				walk(v.Cond, ifScope)
+				if v.Body != nil {
+					walk(v.Body, ifScope)
+				}
+				walk(v.Else, ifScope)
+				return false
+			case *ast.ForStmt:
+				forScope := scope.child()
+				walk(v.Init, forScope)
+				walk(v.Cond, forScope)
+				walk(v.Post, forScope)
+				if v.Body != nil {
+					walk(v.Body, forScope)
+				}
+				return false
+			case *ast.RangeStmt:
+				rangeScope := scope.child()
+				walk(v.X, rangeScope)
+				if v.Tok == token.DEFINE {
+					if keyIdent, ok := v.Key.(*ast.Ident); ok {
+						rangeScope.bind(keyIdent)
+					}
+					if valIdent, ok := v.Value.(*ast.Ident); ok {
+						rangeScope.bind(valIdent)
+					}
+				} else {
+					walk(v.Key, rangeScope)
+					walk(v.Value, rangeScope)
+				}
+				if v.Body != nil {
+					walk(v.Body, rangeScope)
+				}
+				return false
+			case *ast.SwitchStmt:
+				switchScope := scope.child()
+				walk(v.Init, switchScope)
+				walk(v.Tag, switchScope)
+				if v.Body != nil {
+					walk(v.Body, switchScope)
+				}
+				return false
+			case *ast.TypeSwitchStmt:
+				switchScope := scope.child()
+				walk(v.Init, switchScope)
+				var guardIdent *ast.Ident
+				if assign, ok := v.Assign.(*ast.AssignStmt); ok {
+					for _, rhs := range assign.Rhs {
+						walk(rhs, switchScope)
+					}
+					if len(assign.Lhs) > 0 {
+						if ident, ok := assign.Lhs[0].(*ast.Ident); ok {
+							guardIdent = ident
+						}
+					}
+				} else {
+					walk(v.Assign, switchScope)
+				}
+				if v.Body != nil {
+					for _, stmt := range v.Body.List {
+						if cc, ok := stmt.(*ast.CaseClause); ok {
+							for _, expr := range cc.List {
+								walk(expr, switchScope)
+							}
+							bodyScope := switchScope.child()
+							bodyScope.bind(guardIdent)
+							for _, bs := range cc.Body {
+								walk(bs, bodyScope)
+							}
+						}
+					}
+				}
+				return false
+			case *ast.CaseClause:
+				caseScope := scope.child()
+				for _, expr := range v.List {
+					walk(expr, caseScope)
+				}
+				for _, stmt := range v.Body {
+					walk(stmt, caseScope)
+				}
+				return false
+			case *ast.CommClause:
+				commScope := scope.child()
+				walk(v.Comm, commScope)
+				for _, stmt := range v.Body {
+					walk(stmt, commScope)
+				}
+				return false
+			}
+			return true
+		})
+	}
+	walk(f, &localScope{})
+	return quals
+}
+
+// validateRenderedHelperCollisions rejects non-skipped constants of built-in
+// enums that collide with package-level declarations actually emitted in the
+// complete rendered output file.
+func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, rendered []byte, headerEnd int, itemRanges []renderedRange) error {
+	fset := token.NewFileSet()
+	if fullFile, err := parser.ParseFile(fset, "generated.go", rendered, 0); err == nil {
+		tokFile := fset.File(fullFile.Package)
+		if tokFile == nil {
+			return nil
+		}
+
+		ownConstsByItem := make([]map[string]bool, len(prepared))
+		for i, item := range prepared {
+			if !g.usesBuiltinTemplate(item.enum.Type) {
+				continue
+			}
+			ownConsts := make(map[string]bool, len(item.enum.Values))
+			for _, val := range item.enum.Values {
+				if val.Name == skipHolder || val.PrefixedName == skipHolder {
+					continue
+				}
+				ownConsts[val.PrefixedName] = true
+			}
+			ownConstsByItem[i] = ownConsts
+		}
+
+		headerDecls := make(map[string]string)
+		generatedHelpers := make(map[string]string)
+		recordDecl := func(ident *ast.Ident, kind string, isConst bool) {
+			if ident == nil || ident.Name == skipHolder {
+				return
+			}
+			offset := tokFile.Offset(ident.Pos())
+			if offset < headerEnd {
+				if _, exists := headerDecls[ident.Name]; !exists {
+					headerDecls[ident.Name] = kind
+				}
+				return
+			}
+			itemIdx := findRenderedItemIndex(offset, itemRanges)
+			if isConst && itemIdx >= 0 && ownConstsByItem[itemIdx][ident.Name] {
+				delete(ownConstsByItem[itemIdx], ident.Name)
+				return
+			}
+			if _, exists := generatedHelpers[ident.Name]; !exists {
+				owner := ""
+				if itemIdx >= 0 {
+					owner = prepared[itemIdx].enum.Name
+				}
+				generatedHelpers[ident.Name] = owner
+			}
+		}
+
+		hasNamedImport := false
+		for _, imp := range fullFile.Imports {
+			if imp.Name != nil && imp.Name.Name != skipHolder && imp.Name.Name != "." {
+				hasNamedImport = true
+				break
+			}
+		}
+		if hasNamedImport {
+			usedQuals := collectUnboundSelectorQualifiers(fullFile)
+			for _, imp := range fullFile.Imports {
+				if imp.Name == nil || imp.Name.Name == skipHolder || imp.Name.Name == "." {
+					continue
+				}
+				if usedQuals[imp.Name.Name] {
+					recordDecl(imp.Name, "import declaration", false)
+				}
+			}
+		}
+
+		for _, decl := range fullFile.Decls {
+			switch d := decl.(type) {
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						recordDecl(s.Name, "type declaration", false)
+					case *ast.ValueSpec:
+						kind := "var declaration"
+						isConst := d.Tok == token.CONST
+						if isConst {
+							kind = "const declaration"
+						}
+						for _, ident := range s.Names {
+							recordDecl(ident, kind, isConst)
+						}
+					}
+				}
+			case *ast.FuncDecl:
+				if d.Recv == nil {
+					recordDecl(d.Name, "func declaration", false)
+				}
+			}
+		}
+
+		for _, item := range prepared {
+			enum := item.enum
+			if !g.usesBuiltinTemplate(enum.Type) {
+				continue
+			}
+			for _, val := range enum.Values {
+				if val.Name == skipHolder || val.PrefixedName == skipHolder {
+					continue
+				}
+				if kind, dup := headerDecls[val.PrefixedName]; dup {
+					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated header %s %q",
+						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, kind, val.PrefixedName)
+				}
+				if helperEnum, dup := generatedHelpers[val.PrefixedName]; dup {
+					if helperEnum != "" {
+						return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q for enum %q",
+							errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, helperEnum)
+					}
+					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q",
+						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName)
+				}
+			}
+		}
+	}
+	// Let imports.Process report syntax errors from invalid rendered output.
 	return nil
 }

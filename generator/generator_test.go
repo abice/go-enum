@@ -1721,6 +1721,7 @@ func TestNewGeneratorWithConfig(t *testing.T) {
 		JSONPkg:         "custom/json",
 		Prefix:          "TestPrefix",
 		BuildTags:       []string{"tag1", "tag2"},
+		Initialisms:     []string{"HTTP", "URL"},
 		NoComments:      true,
 		Values:          true,
 	}
@@ -1736,6 +1737,7 @@ func TestNewGeneratorWithConfig(t *testing.T) {
 	assert.Equal(t, config.JSONPkg, g.JSONPkg)
 	assert.Equal(t, config.Prefix, g.Prefix)
 	assert.Equal(t, config.BuildTags, g.BuildTags)
+	assert.Equal(t, config.Initialisms, g.Initialisms)
 	assert.Equal(t, config.NoComments, g.NoComments)
 	assert.Equal(t, config.Values, g.Values)
 
@@ -1828,6 +1830,7 @@ func TestAllOptionsIntegration(t *testing.T) {
 		WithJsonPkg("custom/json"),
 		WithNoComments(),
 		WithBuildTags("integration", "test"),
+		WithInitialisms("HTTP", "URL"),
 	)
 
 	assert.True(t, g.SQLInt)
@@ -1835,6 +1838,7 @@ func TestAllOptionsIntegration(t *testing.T) {
 	assert.Equal(t, "custom/json", g.JSONPkg)
 	assert.True(t, g.NoComments)
 	assert.Equal(t, []string{"integration", "test"}, g.BuildTags)
+	assert.Equal(t, []string{"HTTP", "URL"}, g.Initialisms)
 }
 
 // TestGeneratorConfigWithTemplates tests NewGeneratorWithConfig with templates
@@ -2440,6 +2444,1346 @@ type Greek string
 	// Should contain error variable because lookupSqlInt and Value use it
 	assert.Contains(t, outputStr, "var ErrInvalidGreek")
 	assert.Contains(t, outputStr, "lookupSqlIntGreek")
+}
+
+// TestInitialismParsing verifies CLI initialism parsing, trimming, deduplication, and validation.
+func TestInitialismParsing(t *testing.T) {
+	tests := map[string]struct {
+		input  []string
+		result []string
+		err    string
+	}{
+		"no initialisms": {
+			result: nil,
+		},
+		"single entry": {
+			input:  []string{"HTTP"},
+			result: []string{"HTTP"},
+		},
+		"comma separated": {
+			input:  []string{"HTTP,URL,ID"},
+			result: []string{"HTTP", "URL", "ID"},
+		},
+		"multiple flags": {
+			input:  []string{"HTTP", "URL,ID", "API"},
+			result: []string{"HTTP", "URL", "ID", "API"},
+		},
+		"deduplication": {
+			input:  []string{"HTTP,HTTP,URL"},
+			result: []string{"HTTP", "URL"},
+		},
+		"whitespace trimmed": {
+			input:  []string{" HTTP , URL "},
+			result: []string{"HTTP", "URL"},
+		},
+		"all empty entries": {
+			input:  []string{"", " , "},
+			result: nil,
+		},
+		"invalid lowercase": {
+			input: []string{"Http"},
+			err:   `invalid initialism "Http": must be all uppercase ASCII letters`,
+		},
+		"invalid number": {
+			input: []string{"H2"},
+			err:   `invalid initialism "H2": must be all uppercase ASCII letters`,
+		},
+		"invalid underscore": {
+			input: []string{"HTTP_URL"},
+			err:   `invalid initialism "HTTP_URL": must be all uppercase ASCII letters`,
+		},
+		"invalid non-ascii uppercase": {
+			input: []string{"Ü"},
+			err:   `invalid initialism "Ü": must be all uppercase ASCII letters`,
+		},
+		"invalid entry after valid entries": {
+			input: []string{"HTTP", "URL, H2 ,ID"},
+			err:   `invalid initialism "H2": must be all uppercase ASCII letters`,
+		},
+		"empty entries ignored": {
+			input:  []string{"HTTP,,URL"},
+			result: []string{"HTTP", "URL"},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			result, err := ParseInitialisms(tc.input)
+			if tc.err != "" {
+				require.EqualError(t, err, tc.err)
+				assert.Nil(t, result)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, tc.result, result)
+			}
+		})
+	}
+}
+
+// TestWithInitialisms verifies that WithInitialisms sets and appends entries on GeneratorConfig.
+func TestWithInitialisms(t *testing.T) {
+	config := &GeneratorConfig{}
+	option := WithInitialisms("HTTP", "URL")
+	option(config)
+	assert.Equal(t, []string{"HTTP", "URL"}, config.Initialisms)
+
+	// Test appending
+	option2 := WithInitialisms("API")
+	option2(config)
+	assert.Equal(t, []string{"HTTP", "URL", "API"}, config.Initialisms)
+}
+
+// TestInitialismsProgrammaticValidation verifies programmatic initialism normalization and validation
+// across both WithInitialisms and GeneratorConfig construction, including files with no enums.
+func TestInitialismsProgrammaticValidation(t *testing.T) {
+	enumInput := `package test
+
+// ENUM(http)
+type Method int
+`
+	emptyInput := `package test
+
+type Plain int
+`
+	constructors := map[string]func([]string) *Generator{
+		"options": func(initialisms []string) *Generator {
+			return NewGenerator(WithInitialisms(initialisms...))
+		},
+		"config": func(initialisms []string) *Generator {
+			return NewGeneratorWithConfig(GeneratorConfig{
+				Initialisms: initialisms,
+			})
+		},
+	}
+
+	invalidCases := map[string]struct {
+		initialisms []string
+		err         string
+	}{
+		"digit": {
+			initialisms: []string{"H2"},
+			err:         `invalid initialism "H2": must be ASCII letters`,
+		},
+		"comma": {
+			initialisms: []string{"HTTP,URL"},
+			err:         `invalid initialism "HTTP,URL": must be ASCII letters`,
+		},
+		"underscore": {
+			initialisms: []string{"HTTP_URL"},
+			err:         `invalid initialism "HTTP_URL": must be ASCII letters`,
+		},
+		"punctuation": {
+			initialisms: []string{"HTTP!"},
+			err:         `invalid initialism "HTTP!": must be ASCII letters`,
+		},
+		"non-ascii": {
+			initialisms: []string{"ß"},
+			err:         `invalid initialism "ß": must be ASCII letters`,
+		},
+	}
+
+	for constructorName, constructor := range constructors {
+		t.Run(constructorName, func(t *testing.T) {
+			t.Run("valid trimmed and empty entries", func(t *testing.T) {
+				initialisms := []string{"  http  ", "", "   ", "HTTP"}
+				g := constructor(initialisms)
+				f, err := parser.ParseFile(g.fileSet, "test.go", enumInput, parser.ParseComments)
+				require.NoError(t, err)
+
+				output, err := g.Generate(f)
+				require.NoError(t, err)
+				assert.Contains(t, string(output), "MethodHTTP")
+				assert.Equal(t, []string{"  http  ", "", "   ", "HTTP"}, initialisms)
+				assert.Equal(t, []string{"  http  ", "", "   ", "HTTP"}, g.Initialisms)
+				_, err = checkGenerated(enumInput, output, nil)
+				require.NoError(t, err)
+			})
+
+			for name, tc := range invalidCases {
+				t.Run("invalid "+name+" with enum", func(t *testing.T) {
+					g := constructor(tc.initialisms)
+					f, err := parser.ParseFile(g.fileSet, "test.go", enumInput, parser.ParseComments)
+					require.NoError(t, err)
+
+					output, err := g.Generate(f)
+					require.EqualError(t, err, tc.err)
+					assert.Nil(t, output)
+				})
+
+				t.Run("invalid "+name+" without enum", func(t *testing.T) {
+					g := constructor(tc.initialisms)
+					f, err := parser.ParseFile(g.fileSet, "test.go", emptyInput, parser.ParseComments)
+					require.NoError(t, err)
+
+					output, err := g.Generate(f)
+					require.EqualError(t, err, tc.err)
+					assert.Nil(t, output)
+				})
+			}
+		})
+	}
+
+	t.Run("post-construction mutation", func(t *testing.T) {
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", enumInput, parser.ParseComments)
+		require.NoError(t, err)
+
+		g.Initialisms = []string{"HTTP"}
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "MethodHTTP")
+		_, err = checkGenerated(enumInput, output, nil)
+		require.NoError(t, err)
+
+		g.Initialisms = []string{"H1"}
+		output, err = g.Generate(f)
+		require.EqualError(t, err, `invalid initialism "H1": must be ASCII letters`)
+		assert.Nil(t, output)
+
+		g.Initialisms = []string{"HTTP"}
+		output, err = g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "MethodHTTP")
+		_, err = checkGenerated(enumInput, output, nil)
+		require.NoError(t, err)
+	})
+}
+
+// TestInitialismsIdentifierCollisions verifies that intra-enum and cross-enum constant
+// identifier collisions introduced by initialism rewriting are rejected during generation,
+// while custom template overrides and non-colliding declarations continue to succeed.
+func TestInitialismsIdentifierCollisions(t *testing.T) {
+	collisionCases := map[string]struct {
+		input       string
+		options     []Option
+		errContains []string
+	}{
+		"intra-enum numeric": {
+			input:       "package test\n\n// ENUM(http, HTTP)\ntype Method int\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"Method", "MethodHTTP", `"http"`, `"HTTP"`},
+		},
+		"intra-enum string": {
+			input:       "package test\n\n// ENUM(Http, HTTP)\ntype Protocol string\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"Protocol", "ProtocolHTTP", `"Http"`, `"HTTP"`},
+		},
+		"intra-enum noprefix": {
+			input:       "package test\n\n// ENUM(http, HTTP)\ntype Method int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"Method", `"HTTP"`, `"http"`},
+		},
+		"intra-enum noparse": {
+			input:       "package test\n\n// ENUM(http, HTTP)\ntype Method int\n",
+			options:     []Option{WithNoParse(), WithInitialisms("HTTP")},
+			errContains: []string{"Method", "MethodHTTP", `"http"`, `"HTTP"`},
+		},
+		"cross-enum rewritten type prefix": {
+			input:       "package test\n\n// ENUM(created)\ntype UserId int\n\n// ENUM(created)\ntype UserID int\n",
+			options:     []Option{WithInitialisms("ID")},
+			errContains: []string{"UserID", "UserId", "UserIDCreated"},
+		},
+		"cross-enum mixed numeric and string rewritten prefix": {
+			input:       "package test\n\n// ENUM(created)\ntype UserId int\n\n// ENUM(created)\ntype UserID string\n",
+			options:     []Option{WithInitialisms("ID")},
+			errContains: []string{"UserID", "UserId", "UserIDCreated"},
+		},
+		"cross-enum noprefix": {
+			input:       "package test\n\n// ENUM(http)\ntype A int\n\n// ENUM(HTTP)\ntype B string\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{`"A"`, `"B"`, `"HTTP"`},
+		},
+		"numeric collides with enum type": {
+			input:       "package test\n\n// ENUM(http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"type declaration", `"HTTP"`},
+		},
+		"string collides with enum type": {
+			input:       "package test\n\n// ENUM(http)\ntype HTTP string\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"type declaration", `"HTTP"`},
+		},
+		"numeric collides with generated Parse helper": {
+			input:       "package test\n\n// ENUM(parse_http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"ParseHTTP"`},
+		},
+		"string collides with generated Parse helper": {
+			input:       "package test\n\n// ENUM(parse_http)\ntype HTTP string\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"ParseHTTP"`},
+		},
+		"numeric collides with generated MustParse helper": {
+			input:       "package test\n\n// ENUM(must_parse_http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithMustParse(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"MustParseHTTP"`},
+		},
+		"numeric collides with generated ErrInvalid helper": {
+			input:       "package test\n\n// ENUM(err_invalid_http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"ErrInvalidHTTP"`},
+		},
+		"numeric collides with generated Names helper even with prefix": {
+			input:       "package test\n\n// ENUM(names)\ntype HTTP int\n",
+			options:     []Option{WithNames(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"HTTPNames"`},
+		},
+		"numeric collides with generated Null helper": {
+			input:       "package test\n\n// ENUM(null_http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithSQLNullStr(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"NullHTTP"`},
+		},
+		"numeric collides with unexported parse helper": {
+			input:       "package test\n\n// ENUM(http)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithPrefix("parse"), WithoutSnakeToCamel(), WithNoParse(), WithMarshal(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"parseHTTP"`},
+		},
+		"cross-enum constant collides with another enum's generated helper": {
+			input:       "package test\n\n// ENUM(parse_http)\ntype Alpha int\n\n// ENUM(get)\ntype HTTP int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"generated helper", `"ParseHTTP"`, `"HTTP"`},
+		},
+		"string collides with handwritten package-level const in input file": {
+			input:       "package test\n\nconst ProtocolHTTP = \"x\"\n\n// ENUM(http)\ntype Protocol string\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"const declaration", `"ProtocolHTTP"`},
+		},
+		"numeric collides with handwritten package-level func in input file": {
+			input:       "package test\n\nfunc MethodHTTP() {}\n\n// ENUM(http)\ntype Method int\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"func declaration", `"MethodHTTP"`},
+		},
+		"rewritten constant collides with second name in grouped var declaration": {
+			input:       "package test\n\nvar (\n\tother, MethodHTTP int\n)\n\n// ENUM(http)\ntype Method int\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"var declaration", `"MethodHTTP"`, `"http"`},
+		},
+		"rewritten constant collides with explicit import alias in input file": {
+			input:       "package test\n\nimport HTTP \"net/http\"\n\n// ENUM(http)\ntype Method int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"import declaration", `"HTTP"`},
+		},
+	}
+
+	for name, tc := range collisionCases {
+		t.Run("rejects "+name, func(t *testing.T) {
+			g := NewGenerator(tc.options...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Nil(t, output)
+			for _, want := range tc.errContains {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
+
+	t.Run("custom enum template skips built-in identifier collision check", func(t *testing.T) {
+		tmplPath := filepath.Join(t.TempDir(), "custom.tmpl")
+		require.NoError(t, os.WriteFile(tmplPath, []byte(`{{define "enum"}}// custom {{.enum.Name}}`+"\n{{end}}"), 0o600))
+
+		input := "package test\n\n// ENUM(http, HTTP)\ntype Method int\n"
+		g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "// custom Method")
+
+		helperInput := "package test\n\n// ENUM(http, parse_http)\ntype HTTP int\n"
+		g2 := NewGenerator(WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(tmplPath))
+		f2, err := parser.ParseFile(g2.fileSet, "test.go", helperInput, parser.ParseComments)
+		require.NoError(t, err)
+
+		output2, err := g2.Generate(f2)
+		require.NoError(t, err)
+		assert.Contains(t, string(output2), "// custom HTTP")
+	})
+
+	nonCollidingCases := map[string]struct {
+		input   string
+		options []Option
+		wants   []string
+	}{
+		"numeric distinct case without initialisms": {
+			input: "package test\n\n// ENUM(http, HTTP)\ntype Method int\n",
+			wants: []string{"MethodHttp", "MethodHTTP"},
+		},
+		"string distinct case without initialisms": {
+			input: "package test\n\n// ENUM(Http, HTTP)\ntype Protocol string\n",
+			wants: []string{"ProtocolHttp", "ProtocolHTTP"},
+		},
+		"multiple skip placeholders with initialisms": {
+			input:   "package test\n\n// ENUM(http, _, url, _)\ntype Method int\n",
+			options: []Option{WithInitialisms("HTTP", "URL")},
+			wants:   []string{"MethodHTTP", "MethodURL"},
+		},
+		"rewritten prefix with distinct values": {
+			input:   "package test\n\n// ENUM(created)\ntype UserId int\n\n// ENUM(deleted)\ntype UserID int\n",
+			options: []Option{WithInitialisms("ID")},
+			wants:   []string{"UserIDCreated", "UserIDDeleted"},
+		},
+		"numeric parse_http allowed when noparse disables Parse helper": {
+			input:   "package test\n\n// ENUM(parse_http)\ntype HTTP int\n",
+			options: []Option{WithNoPrefix(), WithNoParse(), WithInitialisms("HTTP")},
+			wants:   []string{"ParseHTTP"},
+		},
+		"numeric http and parse_http without initialisms": {
+			input:   "package test\n\n// ENUM(http, parse_http)\ntype HTTP int\n",
+			options: []Option{WithNoPrefix()},
+			wants:   []string{"Http", "ParseHttp"},
+		},
+		"string http and parse_http without initialisms": {
+			input:   "package test\n\n// ENUM(http, parse_http)\ntype HTTP string\n",
+			options: []Option{WithNoPrefix()},
+			wants:   []string{"Http", "ParseHttp"},
+		},
+		"method declaration does not collide with constant": {
+			input:   "package test\n\n// ENUM(get)\ntype HTTP int\n\nfunc (HTTP) Get() {}\n",
+			options: []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			wants:   []string{"Get"},
+		},
+		"function local does not collide with rewritten constant": {
+			input:   "package test\n\n// ENUM(http)\ntype Method int\n\nfunc f() int { const MethodHTTP = 1; return MethodHTTP }\n",
+			options: []Option{WithInitialisms("HTTP")},
+			wants:   []string{"MethodHTTP"},
+		},
+		"blank initialisms leave a case-distinct package variable alone": {
+			input:   "package test\n\nvar MethodHTTP int\n\n// ENUM(http)\ntype Method int\n",
+			options: []Option{WithInitialisms("", " \t")},
+			wants:   []string{"MethodHttp"},
+		},
+		"blank import does not collide with rewritten constant": {
+			input:   "package test\n\nimport _ \"net/http\"\n\n// ENUM(http)\ntype Method int\n",
+			options: []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			wants:   []string{"HTTP"},
+		},
+	}
+
+	for name, tc := range nonCollidingCases {
+		t.Run("allows "+name, func(t *testing.T) {
+			g := NewGenerator(tc.options...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			for _, want := range tc.wants {
+				assert.Contains(t, string(output), want)
+			}
+			_, err = checkGenerated(tc.input, output, nil)
+			require.NoError(t, err)
+		})
+	}
+
+	t.Run("shared helper template overrides skip suppressed helper reservation", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		namesTmpl := filepath.Join(tmpDir, "no_names.tmpl")
+		require.NoError(t, os.WriteFile(namesTmpl, []byte(`{{define "_go_enum_names"}}// names disabled`+"\n{{end}}"), 0o600))
+
+		stringerTmpl := filepath.Join(tmpDir, "custom_stringer.tmpl")
+		require.NoError(t, os.WriteFile(stringerTmpl, []byte(`{{define "stringer"}}const _HTTPName = "names"`+"\n{{end}}"), 0o600))
+
+		mustParseTmpl := filepath.Join(tmpDir, "no_mustparse.tmpl")
+		require.NoError(t, os.WriteFile(mustParseTmpl, []byte(`{{define "_go_enum_mustparse"}}// mustparse disabled`+"\n{{end}}"), 0o600))
+
+		allowedCases := map[string]struct {
+			input    string
+			options  []Option
+			contains []string
+		}{
+			"numeric _go_enum_names override": {
+				input:    "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:  []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(namesTmpl)},
+				contains: []string{"HTTPNames", "// names disabled"},
+			},
+			"string _go_enum_names override": {
+				input:    "package test\n\n// ENUM(names)\ntype HTTP string\n",
+				options:  []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(namesTmpl)},
+				contains: []string{"HTTPNames", "// names disabled"},
+			},
+			"numeric stringer override skips _go_enum_names": {
+				input:    "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:  []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(stringerTmpl)},
+				contains: []string{"HTTPNames"},
+			},
+			"numeric _go_enum_mustparse override": {
+				input:    "package test\n\n// ENUM(must_parse_http)\ntype HTTP int\n",
+				options:  []Option{WithNoPrefix(), WithMustParse(), WithInitialisms("HTTP"), WithTemplates(mustParseTmpl)},
+				contains: []string{"MustParseHTTP", "// mustparse disabled"},
+			},
+		}
+
+		for name, tc := range allowedCases {
+			t.Run(name, func(t *testing.T) {
+				g := NewGenerator(tc.options...)
+				f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+				require.NoError(t, err)
+
+				output, err := g.Generate(f)
+				require.NoError(t, err)
+				outputStr := string(output)
+				for _, want := range tc.contains {
+					assert.Contains(t, outputStr, want)
+				}
+				_, err = checkGenerated(tc.input, output, nil)
+				require.NoError(t, err)
+			})
+		}
+
+		t.Run("unmodified Parse helper still rejected when _go_enum_names is overridden", func(t *testing.T) {
+			input := "package test\n\n// ENUM(parse_http)\ntype HTTP int\n"
+			g := NewGenerator(WithNoPrefix(), WithNames(), WithInitialisms("HTTP"), WithTemplates(namesTmpl))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Nil(t, output)
+			assert.Contains(t, err.Error(), `"ParseHTTP"`)
+		})
+
+		retainNamesTmpl := filepath.Join(tmpDir, "stringer_retain_names.tmpl")
+		require.NoError(t, os.WriteFile(retainNamesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"names\"\n{{template \"_go_enum_names\" .}}\n{{end}}"), 0o600))
+
+		retainValuesTmpl := filepath.Join(tmpDir, "stringer_retain_values.tmpl")
+		require.NoError(t, os.WriteFile(retainValuesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"values\"\n{{template \"_go_enum_values\" .}}\n{{end}}"), 0o600))
+
+		t.Run("custom stringer retaining _go_enum_names still rejects HTTPNames", func(t *testing.T) {
+			input := "package test\n\n// ENUM(names)\ntype HTTP int\n"
+			g := NewGenerator(WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(retainNamesTmpl))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Nil(t, output)
+			assert.Contains(t, err.Error(), `"HTTPNames"`)
+		})
+
+		t.Run("custom stringer retaining _go_enum_values still rejects HTTPValues", func(t *testing.T) {
+			input := "package test\n\n// ENUM(values)\ntype HTTP int\n"
+			g := NewGenerator(WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(retainValuesTmpl))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Nil(t, output)
+			assert.Contains(t, err.Error(), `"HTTPValues"`)
+		})
+
+		t.Run("custom stringer retaining overridden _go_enum_names allows HTTPNames", func(t *testing.T) {
+			input := "package test\n\n// ENUM(names)\ntype HTTP int\n"
+			g := NewGenerator(WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(retainNamesTmpl, namesTmpl))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			assert.Contains(t, string(output), "HTTPNames")
+			assert.Contains(t, string(output), "// names disabled")
+			_, err = checkGenerated(input, output, nil)
+			require.NoError(t, err)
+		})
+
+		conditionalNamesTmpl := filepath.Join(tmpDir, "stringer_if_names.tmpl")
+		require.NoError(t, os.WriteFile(conditionalNamesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"names\"\n{{if not .noparse}}{{template \"_go_enum_names\" .}}{{end}}\n{{end}}"), 0o600))
+
+		conditionalValuesTmpl := filepath.Join(tmpDir, "stringer_if_values.tmpl")
+		require.NoError(t, os.WriteFile(conditionalValuesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"values\"\n{{if not .noparse}}{{template \"_go_enum_values\" .}}{{end}}\n{{end}}"), 0o600))
+
+		rangeInactiveValuesTmpl := filepath.Join(tmpDir, "stringer_range_inactive_values.tmpl")
+		require.NoError(t, os.WriteFile(rangeInactiveValuesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"values\"\n{{range (list)}}{{template \"_go_enum_values\" .}}{{end}}\n{{end}}"), 0o600))
+
+		rangeActiveValuesTmpl := filepath.Join(tmpDir, "stringer_range_active_values.tmpl")
+		require.NoError(t, os.WriteFile(rangeActiveValuesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"values\"\n{{range (list .)}}{{template \"_go_enum_values\" .}}{{end}}\n{{end}}"), 0o600))
+
+		withInactiveNamesTmpl := filepath.Join(tmpDir, "stringer_with_inactive_names.tmpl")
+		require.NoError(t, os.WriteFile(withInactiveNamesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"names\"\n{{with false}}{{template \"_go_enum_names\" .}}{{end}}\n{{end}}"), 0o600))
+
+		withActiveNamesTmpl := filepath.Join(tmpDir, "stringer_with_active_names.tmpl")
+		require.NoError(t, os.WriteFile(withActiveNamesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"names\"\n{{with .}}{{template \"_go_enum_names\" .}}{{end}}\n{{end}}"), 0o600))
+
+		redeclareNamesTmpl := filepath.Join(tmpDir, "redeclare_names.tmpl")
+		require.NoError(t, os.WriteFile(redeclareNamesTmpl, []byte("{{define \"_go_enum_names\"}}func {{.enum.Name}}Names() []string { return nil }\n{{end}}"), 0o600))
+
+		customHeaderTmpl := filepath.Join(tmpDir, "custom_header.tmpl")
+		require.NoError(t, os.WriteFile(customHeaderTmpl, []byte("{{define \"header\"}}package {{.package}}\nconst HTTP = 1\n{{end}}"), 0o600))
+
+		usedHeaderImportTmpl := filepath.Join(tmpDir, "used_header_import.tmpl")
+		require.NoError(t, os.WriteFile(usedHeaderImportTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nvar _ = HTTP.MethodGet\n{{end}}"), 0o600))
+
+		unusedHeaderImportTmpl := filepath.Join(tmpDir, "unused_header_import.tmpl")
+		require.NoError(t, os.WriteFile(unusedHeaderImportTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\n{{end}}"), 0o600))
+
+		shadowLocalVarImportTmpl := filepath.Join(tmpDir, "shadow_local_var_import.tmpl")
+		require.NoError(t, os.WriteFile(shadowLocalVarImportTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe() {\n\tHTTP := struct{ MethodGet string }{}\n\t_ = HTTP.MethodGet\n}\n{{end}}"), 0o600))
+
+		shadowParamRangeTypeSwitchTmpl := filepath.Join(tmpDir, "shadow_param_range_typeswitch.tmpl")
+		require.NoError(t, os.WriteFile(shadowParamRangeTypeSwitchTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe(HTTP struct{ MethodGet string }) {\n\t_ = HTTP.MethodGet\n}\nfunc probeRange(items []struct{ MethodGet string }) {\n\tfor _, HTTP := range items {\n\t\t_ = HTTP.MethodGet\n\t}\n}\nfunc probeTypeSwitch(x any) {\n\tswitch HTTP := x.(type) {\n\tcase struct{ MethodGet string }:\n\t\t_ = HTTP.MethodGet\n\t}\n}\n{{end}}"), 0o600))
+
+		rhsImportBeforeBindTmpl := filepath.Join(tmpDir, "rhs_import_before_bind.tmpl")
+		require.NoError(t, os.WriteFile(rhsImportBeforeBindTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe() {\n\tHTTP := HTTP.MethodGet\n\t_ = HTTP\n}\n{{end}}"), 0o600))
+
+		outerBlockImportRefTmpl := filepath.Join(tmpDir, "outer_block_import_ref.tmpl")
+		require.NoError(t, os.WriteFile(outerBlockImportRefTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe() {\n\t{\n\t\tHTTP := struct{ MethodGet string }{}\n\t\t_ = HTTP.MethodGet\n\t}\n\t_ = HTTP.MethodGet\n}\n{{end}}"), 0o600))
+
+		receiverShadowSigTmpl := filepath.Join(tmpDir, "receiver_shadow_sig.tmpl")
+		require.NoError(t, os.WriteFile(receiverShadowSigTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\ntype worker struct{}\nfunc (HTTP worker) probe() HTTP.Cookie { panic(\"unused\") }\n{{end}}"), 0o600))
+
+		receiverShadowBodyTmpl := filepath.Join(tmpDir, "receiver_shadow_body.tmpl")
+		require.NoError(t, os.WriteFile(receiverShadowBodyTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\ntype worker struct{ MethodGet string }\nfunc (HTTP worker) probe() { _ = HTTP.MethodGet }\n{{end}}"), 0o600))
+
+		conditionalAllowedCases := map[string]struct {
+			input            string
+			options          []Option
+			wantConstPattern string
+			forbidFunc       string
+		}{
+			"inactive if branch omits _go_enum_names": {
+				input:            "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:          []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(conditionalNamesTmpl)},
+				wantConstPattern: `(?m)^\s*HTTPNames\s+HTTP\b`,
+				forbidFunc:       "func HTTPNames(",
+			},
+			"inactive if branch omits _go_enum_values": {
+				input:            "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:          []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(conditionalValuesTmpl)},
+				wantConstPattern: `(?m)^\s*HTTPValues\s+HTTP\b`,
+				forbidFunc:       "func HTTPValues(",
+			},
+			"inactive range branch omits _go_enum_values": {
+				input:            "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:          []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(rangeInactiveValuesTmpl)},
+				wantConstPattern: `(?m)^\s*HTTPValues\s+HTTP\b`,
+				forbidFunc:       "func HTTPValues(",
+			},
+			"inactive with branch omits _go_enum_names": {
+				input:            "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:          []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(withInactiveNamesTmpl)},
+				wantConstPattern: `(?m)^\s*HTTPNames\s+HTTP\b`,
+				forbidFunc:       "func HTTPNames(",
+			},
+			"unused custom header import alias removed by goimports": {
+				input:            "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:          []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(unusedHeaderImportTmpl)},
+				wantConstPattern: `(?m)^\s*HTTP\s+Method\b`,
+				forbidFunc:       "import HTTP",
+			},
+			"unused custom header import shadowed by local variable": {
+				input:            "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:          []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowLocalVarImportTmpl)},
+				wantConstPattern: `(?m)^\s*HTTP\s+Method\b`,
+				forbidFunc:       "import HTTP",
+			},
+			"unused custom header import shadowed by param range and type switch": {
+				input:            "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:          []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowParamRangeTypeSwitchTmpl)},
+				wantConstPattern: `(?m)^\s*HTTP\s+Method\b`,
+				forbidFunc:       "import HTTP",
+			},
+			"unused custom header import shadowed by receiver in body only": {
+				input:            "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:          []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(receiverShadowBodyTmpl)},
+				wantConstPattern: `(?m)^\s*HTTP\s+Method\b`,
+				forbidFunc:       "import HTTP",
+			},
+		}
+
+		for name, tc := range conditionalAllowedCases {
+			t.Run(name, func(t *testing.T) {
+				g := NewGenerator(tc.options...)
+				f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+				require.NoError(t, err)
+
+				output, err := g.Generate(f)
+				require.NoError(t, err)
+				outputStr := string(output)
+				assert.Regexp(t, tc.wantConstPattern, outputStr)
+				assert.NotContains(t, outputStr, tc.forbidFunc)
+				_, err = checkGenerated(tc.input, output, nil)
+				require.NoError(t, err)
+			})
+		}
+
+		conditionalRejectedCases := map[string]struct {
+			input       string
+			options     []Option
+			errContains []string
+		}{
+			"active if branch emits _go_enum_names": {
+				input:       "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:     []Option{WithNames(), WithInitialisms("HTTP"), WithTemplates(conditionalNamesTmpl)},
+				errContains: []string{`"HTTPNames"`},
+			},
+			"active if branch emits _go_enum_values": {
+				input:       "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:     []Option{WithValues(), WithInitialisms("HTTP"), WithTemplates(conditionalValuesTmpl)},
+				errContains: []string{`"HTTPValues"`},
+			},
+			"active range branch emits _go_enum_values": {
+				input:       "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:     []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(rangeActiveValuesTmpl)},
+				errContains: []string{`"HTTPValues"`},
+			},
+			"active with branch emits _go_enum_names": {
+				input:       "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:     []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(withActiveNamesTmpl)},
+				errContains: []string{`"HTTPNames"`},
+			},
+			"overridden _go_enum_names still declaring HTTPNames": {
+				input:       "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:     []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(redeclareNamesTmpl)},
+				errContains: []string{`"HTTPNames"`},
+			},
+			"custom header const collides with rewritten constant": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(customHeaderTmpl)},
+				errContains: []string{"generated header const declaration", `"HTTP"`},
+			},
+			"used custom header import alias collides with rewritten constant": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(usedHeaderImportTmpl)},
+				errContains: []string{"generated header import declaration", `"HTTP"`},
+			},
+			"custom header import used on RHS before short declaration binding": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(rhsImportBeforeBindTmpl)},
+				errContains: []string{"generated header import declaration", `"HTTP"`},
+			},
+			"custom header import used in outer block after inner block shadow": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(outerBlockImportRefTmpl)},
+				errContains: []string{"generated header import declaration", `"HTTP"`},
+			},
+			"custom header import used in method result type despite receiver name": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(receiverShadowSigTmpl)},
+				errContains: []string{"generated header import declaration", `"HTTP"`},
+			},
+		}
+
+		for name, tc := range conditionalRejectedCases {
+			t.Run(name, func(t *testing.T) {
+				g := NewGenerator(tc.options...)
+				f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+				require.NoError(t, err)
+
+				output, err := g.Generate(f)
+				require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.Nil(t, output)
+				for _, want := range tc.errContains {
+					assert.Contains(t, err.Error(), want)
+				}
+			})
+		}
+	})
+}
+
+// TestInitialismCollisionsInCombinedTemplateOutput covers custom template
+// fragments that only form valid Go when rendered together.
+func TestInitialismCollisionsInCombinedTemplateOutput(t *testing.T) {
+	const input = `package test
+
+// ENUM(ready)
+type Alpha string
+
+// ENUM(http)
+type Method int
+`
+	for _, tc := range []struct {
+		name      string
+		helper    string
+		collision bool
+	}{
+		{name: "rejects duplicate constant", helper: "MethodHTTP", collision: true},
+		{name: "allows distinct constant", helper: "AlphaReady"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The header opens a constant block and the custom string enum
+			// template completes it before the built-in numeric enum is rendered.
+			tmpl := fmt.Sprintf(`{{define "header"}}package {{.package}}
+const (
+{{end}}
+{{define "enum_string"}}%s Alpha = "ready"
+)
+{{end}}`, tc.helper)
+			tmplPath := filepath.Join(t.TempDir(), "combined.tmpl")
+			require.NoError(t, os.WriteFile(tmplPath, []byte(tmpl), 0o600))
+
+			g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(tmplPath))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			if tc.collision {
+				require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.ErrorContains(t, err, `collides with generated helper "MethodHTTP"`)
+				assert.Nil(t, output)
+				return
+			}
+			require.NoError(t, err)
+			constants := generatedConstants(t, input, output)
+			require.Contains(t, constants, "AlphaReady")
+			require.Contains(t, constants, "MethodHTTP")
+			assert.Equal(t, "ready", constant.StringVal(constants["AlphaReady"]))
+			assert.Equal(t, "0", constants["MethodHTTP"].ExactString())
+		})
+	}
+}
+
+// TestInitialismsWithSplitTemplateDeclarations checks the complete output when
+// a custom header and enum template form a declaration together.
+func TestInitialismsWithSplitTemplateDeclarations(t *testing.T) {
+	const input = `package test
+
+// ENUM(value)
+type Custom string
+
+// ENUM(http)
+type Method int
+`
+	const template = `{{define "header"}}package {{.package}}
+const (
+{{end}}
+{{define "enum_string"}}%s
+{{end}}
+`
+	for _, tc := range []struct {
+		name      string
+		body      string
+		collision bool
+		formatErr bool
+	}{
+		{name: "rejects colliding declaration", body: "MethodHTTP = 1\n)", collision: true},
+		{name: "accepts distinct declaration", body: "MethodHttp = 1\n)"},
+		{name: "reports malformed output", body: "MethodHTTP = 1\n)\nvar =", formatErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "split.tmpl")
+			require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, template, tc.body), 0o600))
+			g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(path))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			switch {
+			case tc.collision:
+				require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.ErrorContains(t, err, `collides with generated helper "MethodHTTP"`)
+				assert.Nil(t, output)
+			case tc.formatErr:
+				require.ErrorContains(t, err, "error formatting code")
+				assert.NotErrorIs(t, err, errDuplicateEnumIdentifier)
+			default:
+				require.NoError(t, err)
+				_, err = checkGenerated(input, output, nil)
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// TestSkippedOnlyFileExecutesHeaderTemplate verifies that header template errors
+// still surface when every enum declaration in the file is skipped, while a valid
+// header still returns nil, nil.
+func TestSkippedOnlyFileExecutesHeaderTemplate(t *testing.T) {
+	const input = `package test
+
+// ENUM(
+type Broken int
+`
+	t.Run("broken header returns error", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "broken_header.tmpl")
+		require.NoError(t, os.WriteFile(path, []byte(`{{define "header"}}{{template "missing" .}}{{end}}`), 0o600))
+
+		g := NewGenerator(WithTemplates(path))
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.ErrorContains(t, err, "failed writing header")
+		assert.Nil(t, output)
+	})
+
+	t.Run("valid header returns nil", func(t *testing.T) {
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Nil(t, output)
+	})
+}
+
+// TestInitialismsWithCommentJoinedTemplates verifies that declaration-like text
+// commented out by a preceding template ending in a line comment is not treated
+// as a colliding helper declaration.
+func TestInitialismsWithCommentJoinedTemplates(t *testing.T) {
+	const input = `package test
+
+// ENUM(value)
+type Custom string
+
+// ENUM(http)
+type Method int
+`
+	const tmpl = "{{define \"header\"}}package {{.package}}\n// note{{end}}\n{{define \"enum_string\"}}const MethodHTTP = 1\n{{end}}\n"
+	path := filepath.Join(t.TempDir(), "comment_joined.tmpl")
+	require.NoError(t, os.WriteFile(path, []byte(tmpl), 0o600))
+
+	g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(path))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	assert.Contains(t, string(output), "MethodHTTP")
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsWithTitlecaseToken verifies Unicode titlecase letters act as
+// token boundaries so following initialisms still match during generation.
+func TestInitialismsWithTitlecaseToken(t *testing.T) {
+	input := `package test
+
+// ENUM(ǆ_http)
+type Method int
+`
+	g := NewGenerator(WithInitialisms("HTTP"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	assert.Contains(t, string(output), "MethodǅHTTP")
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsInGeneration verifies initialisms are uppercased in generated const names
+// without altering enum string values, and that generated code compiles cleanly.
+func TestInitialismsInGeneration(t *testing.T) {
+	input := `package test
+
+// ENUM(
+//   get_http_url,
+//   post_api_request,
+//   fetch_html_id,
+// )
+type Method int
+`
+	g := NewGenerator(WithInitialisms("HTTP", "URL", "API", "ID", "HTML"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	// Verify initialisms are fully uppercased in const names
+	assert.Contains(t, outputStr, "MethodGetHTTPURL")
+	assert.Contains(t, outputStr, "MethodPostAPIRequest")
+	assert.Contains(t, outputStr, "MethodFetchHTMLID")
+	// Verify string values are NOT affected (stored in _MethodName concatenation)
+	assert.Contains(t, outputStr, "get_http_urlpost_api_requestfetch_html_id")
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsKfeaturesStyle verifies consecutive and standalone initialisms match cleanly.
+func TestInitialismsKfeaturesStyle(t *testing.T) {
+	input := `package test
+
+// ENUM(
+//   bpf_lsm,
+//   btf,
+//   bpf_tracing,
+//   ima,
+// )
+type Feature int
+`
+	g := NewGenerator(WithInitialisms("BPF", "LSM", "BTF", "IMA"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	assert.Contains(t, outputStr, "FeatureBPFLSM")
+	assert.Contains(t, outputStr, "FeatureBTF")
+	assert.Contains(t, outputStr, "FeatureBPFTracing")
+	assert.Contains(t, outputStr, "FeatureIMA")
+}
+
+// TestInitialismsWithLeaveSnakeCase verifies how initialism rewriting interacts with --nocamel.
+func TestInitialismsWithLeaveSnakeCase(t *testing.T) {
+	input := `package test
+
+// ENUM(get_http_url, http_url, get_Http_url)
+type Method int
+`
+	g := NewGenerator(WithoutSnakeToCamel(), WithInitialisms("HTTP", "URL"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	// With nocamel, snakeToCamelCase is skipped. cases.Title only uppercases
+	// the first rune of the entire rawName, so lowercase underscore-separated
+	// segments after the first remain lowercase and are not matched, while the
+	// first segment and already title-cased segments still match.
+	assert.Contains(t, outputStr, "MethodGet_http_url")
+	assert.Contains(t, outputStr, "MethodHTTP_url")
+	assert.Contains(t, outputStr, "MethodGet_HTTP_url")
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsWithNoPrefix verifies initialism casing and normalization with --noprefix
+// across both WithInitialisms and GeneratorConfig construction.
+func TestInitialismsWithNoPrefix(t *testing.T) {
+	input := `package test
+
+// ENUM(http, http_url)
+type Method int
+`
+	constructors := map[string]func([]string) *Generator{
+		"options": func(initialisms []string) *Generator {
+			return NewGenerator(WithNoPrefix(), WithInitialisms(initialisms...))
+		},
+		"config": func(initialisms []string) *Generator {
+			return NewGeneratorWithConfig(GeneratorConfig{
+				NoPrefix:    true,
+				Initialisms: initialisms,
+			})
+		},
+	}
+	cases := map[string][]string{
+		"uppercase":            {"HTTP", "URL"},
+		"lowercase":            {"http", "url"},
+		"mixed case":           {"hTtP", "uRl"},
+		"duplicates":           {"HTTP", "http", "URL", "url"},
+		"whitespace and empty": {"  http  ", "", "   ", "\turl\n"},
+	}
+
+	for constructorName, constructor := range constructors {
+		t.Run(constructorName, func(t *testing.T) {
+			for name, initialisms := range cases {
+				t.Run(name, func(t *testing.T) {
+					g := constructor(initialisms)
+					f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+					require.NoError(t, err)
+
+					output, err := g.Generate(f)
+					require.NoError(t, err)
+
+					outputStr := string(output)
+					assert.Regexp(t, `(?m)^\s*HTTP\s+Method = iota$`, outputStr)
+					assert.Regexp(t, `(?m)^\s*HTTPURL$`, outputStr)
+					assert.Contains(t, outputStr, `"httphttp_url"`)
+					_, err = checkGenerated(input, output, nil)
+					require.NoError(t, err)
+				})
+			}
+		})
+	}
+}
+
+// TestInitialismsWithStringEnum verifies initialisms rewrite const names while leaving string enum values intact.
+func TestInitialismsWithStringEnum(t *testing.T) {
+	input := `package test
+
+// ENUM(http_api, rest_url)
+type Endpoint string
+`
+	g := NewGenerator(WithInitialisms("HTTP", "API", "URL", "REST"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	assert.Contains(t, outputStr, "EndpointHTTPAPI")
+	assert.Contains(t, outputStr, "EndpointRESTURL")
+	// String values unchanged
+	assert.Contains(t, outputStr, `"http_api"`)
+	assert.Contains(t, outputStr, `"rest_url"`)
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsFullIdentifierAndFlagInteractions verifies initialism rewriting on type-derived
+// and custom prefixes and across mixed numeric/string enums with interacting generator flags.
+func TestInitialismsFullIdentifierAndFlagInteractions(t *testing.T) {
+	t.Run("type-derived prefix", func(t *testing.T) {
+		input := `package test
+
+// ENUM(created)
+type UserId int
+`
+		g := NewGenerator(WithInitialisms("ID"))
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "UserIDCreated")
+		_, err = checkGenerated(input, output, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("custom prefix replaces type prefix", func(t *testing.T) {
+		input := `package test
+
+// ENUM(http_id)
+type Route int
+`
+		g := NewGenerator(WithNoPrefix(), WithPrefix("api_v2_"), WithInitialisms("API", "HTTP", "ID"))
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "APIV2HTTPID")
+		_, err = checkGenerated(input, output, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("mixed enums with interacting flags", func(t *testing.T) {
+		input := `package test
+
+// ENUM(get_http_url, get_api_id)
+type Method int
+
+// ENUM(http_api_id, user_id)
+type Endpoint string
+`
+		g := NewGenerator(
+			WithForceLower(),
+			WithMarshal(),
+			WithSQLDriver(),
+			WithSQLInt(),
+			WithNoParse(),
+			WithNames(),
+			WithValues(),
+			WithNoIota(),
+			WithInitialisms("HTTP", "API", "ID"),
+		)
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+
+		outputStr := string(output)
+		assert.Contains(t, outputStr, "MethodGetHTTPUrl")
+		assert.Contains(t, outputStr, "MethodGetAPIID")
+		assert.Contains(t, outputStr, `"get_http_urlget_api_id"`)
+		assert.Contains(t, outputStr, "EndpointHTTPAPIID")
+		assert.Contains(t, outputStr, "EndpointUserID")
+		assert.Contains(t, outputStr, `"http_api_id"`)
+		assert.Contains(t, outputStr, `"user_id"`)
+		_, err = checkGenerated(input, output, nil)
+		require.NoError(t, err)
+	})
+}
+
+// TestInitialismOrdering verifies overlapping initialisms resolve by exact token match.
+func TestInitialismOrdering(t *testing.T) {
+	input := `package test
+
+// ENUM(ide, id_value)
+type Thing int
+`
+	// ID and IDE overlap should resolve by exact token match.
+	g := NewGenerator(WithInitialisms("ID", "IDE"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	assert.Contains(t, outputStr, "ThingIDE")
+	assert.Contains(t, outputStr, "ThingIDValue")
+}
+
+// TestInitialismsDoNotReplaceSubstringsInsideTokens verifies non-matching superstrings are left untouched.
+func TestInitialismsDoNotReplaceSubstringsInsideTokens(t *testing.T) {
+	input := `package test
+
+// ENUM(apiary, ideology, id_value, api_id)
+type Thing int
+`
+	g := NewGenerator(WithInitialisms("API", "IDE", "ID"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+
+	outputStr := string(output)
+	assert.Contains(t, outputStr, "ThingApiary")
+	assert.Contains(t, outputStr, "ThingIdeology")
+	assert.Contains(t, outputStr, "ThingIDValue")
+	assert.Contains(t, outputStr, "ThingAPIID")
+	assert.NotContains(t, outputStr, "ThingAPIary")
+	assert.NotContains(t, outputStr, "ThingIDEology")
+}
+
+// TestShouldSplitToken verifies token boundary rules used by splitIdentifierTokens.
+func TestShouldSplitToken(t *testing.T) {
+	tests := map[string]struct {
+		value    string
+		index    int
+		expected bool
+	}{
+		"current rune underscore": {
+			value:    "A_B",
+			index:    1,
+			expected: true,
+		},
+		"previous rune underscore": {
+			value:    "A_B",
+			index:    2,
+			expected: true,
+		},
+		"digit to letter": {
+			value:    "2A",
+			index:    1,
+			expected: true,
+		},
+		"letter to digit": {
+			value:    "A2",
+			index:    1,
+			expected: true,
+		},
+		"lower to upper": {
+			value:    "aB",
+			index:    1,
+			expected: true,
+		},
+		"upper run before trailing lower": {
+			value:    "HTTPServer",
+			index:    4, // P|S where next is lower e
+			expected: true,
+		},
+		"upper run at end": {
+			value:    "HTTP",
+			index:    3,
+			expected: false,
+		},
+		"upper to lower": {
+			value:    "Ab",
+			index:    1,
+			expected: false,
+		},
+		"digit to digit": {
+			value:    "22",
+			index:    1,
+			expected: false,
+		},
+		"lower to lower": {
+			value:    "ab",
+			index:    1,
+			expected: false,
+		},
+		"titlecase to upper": {
+			value:    "ǅH",
+			index:    1,
+			expected: true,
+		},
+		"lower to titlecase": {
+			value:    "aǅ",
+			index:    1,
+			expected: true,
+		},
+		"upper to titlecase": {
+			value:    "Hǅ",
+			index:    1,
+			expected: true,
+		},
+		"titlecase to lower": {
+			value:    "ǅa",
+			index:    1,
+			expected: false,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			runes := []rune(tc.value)
+			require.GreaterOrEqual(t, tc.index, 1)
+			require.Less(t, tc.index, len(runes))
+			assert.Equal(t, tc.expected, shouldSplitToken(runes, tc.index))
+		})
+	}
+}
+
+// TestSplitIdentifierTokens verifies identifier tokenization across underscore, digit, and camelCase boundaries.
+func TestSplitIdentifierTokens(t *testing.T) {
+	tests := map[string]struct {
+		value    string
+		expected []string
+	}{
+		"empty string": {
+			value:    "",
+			expected: nil,
+		},
+		"underscore boundaries": {
+			value:    "API_ID",
+			expected: []string{"API", "_", "ID"},
+		},
+		"digit boundaries": {
+			value:    "V2API3ID",
+			expected: []string{"V", "2", "API", "3", "ID"},
+		},
+		"camel boundaries": {
+			value:    "MyHTTPServer",
+			expected: []string{"My", "HTTP", "Server"},
+		},
+		"Unicode letters and digits": {
+			value:    "préHttp٢٣IdÉtat",
+			expected: []string{"pré", "Http", "٢٣", "Id", "État"},
+		},
+		"consecutive and trailing underscores": {
+			value:    "_Http__Id_",
+			expected: []string{"_", "Http", "_", "_", "Id", "_"},
+		},
+		"titlecase followed by capitalized token": {
+			value:    "ǅHttp",
+			expected: []string{"ǅ", "Http"},
+		},
+		"lowercase before titlecase": {
+			value:    "fooǅHttp",
+			expected: []string{"foo", "ǅ", "Http"},
+		},
+		"uppercase before titlecase": {
+			value:    "HTTPǅ",
+			expected: []string{"HTTP", "ǅ"},
+		},
+		"titlecase with trailing lowercase": {
+			value:    "ǅaHttp",
+			expected: []string{"ǅa", "Http"},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, splitIdentifierTokens(tc.value))
+		})
+	}
 }
 
 func TestStringDoubleQuotedWithWhitespaceOnly(t *testing.T) {
