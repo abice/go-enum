@@ -60,7 +60,7 @@ Rules:
 - `--nocomments` — omit auto-generated constant doc comments (keeps inline user comments)
 - `--buildtag, -b <tag>` — add `//go:build <tag>` lines (repeatable)
 - `--output-suffix <sfx>` — replace `_enum` filename suffix (`.go` always appended)
-- `--template, -t <path>` — extra Go `text/template` file(s), executed alphabetically per enum (except a custom `header` template override, which runs once per file with header keys only; see `README.md`)
+- `--template, -t <path>` — additional Go `text/template` file(s): new template names run alphabetically per enum, while definitions matching built-in names override them in place (e.g., `header` runs once per file with header keys only; `stringer` runs for numeric enums only; see `README.md`)
 
 ## Flag Recipes
 
@@ -106,7 +106,7 @@ Verified against `generator/enum.tmpl`, `generator/enum_string.tmpl`, and `gener
 ```go
 // Always generated:
 func (x X) String() string            // fmt.Stringer; invalid numeric -> "X(<val>)", string -> string(x)
-func (x X) IsValid() bool             // true iff x is a declared non-skipped value
+func (x X) IsValid() bool             // true for declared non-skipped values (string enums also match lowercase under --lower, or any case under --nocase when parsing is generated)
 
 // Default (omitted when --noparse is set with no parse-dependent flags):
 var ErrInvalidX error                 // sentinel error; check with errors.Is(err, ErrInvalidX)
