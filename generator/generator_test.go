@@ -3039,58 +3039,58 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 		require.NoError(t, os.WriteFile(receiverShadowBodyTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\ntype worker struct{ MethodGet string }\nfunc (HTTP worker) probe() { _ = HTTP.MethodGet }\n{{end}}"), 0o600))
 
 		conditionalAllowedCases := map[string]struct {
-			input      string
-			options    []Option
-			wantConst  string
-			forbidFunc string
+			input            string
+			options          []Option
+			wantConstPattern string
+			forbidFunc       string
 		}{
 			"inactive if branch omits _go_enum_names": {
-				input:      "package test\n\n// ENUM(names)\ntype HTTP int\n",
-				options:    []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(conditionalNamesTmpl)},
-				wantConst:  "HTTPNames",
-				forbidFunc: "func HTTPNames(",
+				input:            "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:          []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(conditionalNamesTmpl)},
+				wantConstPattern: `(?m)^\s*HTTPNames\s+HTTP\b`,
+				forbidFunc:       "func HTTPNames(",
 			},
 			"inactive if branch omits _go_enum_values": {
-				input:      "package test\n\n// ENUM(values)\ntype HTTP int\n",
-				options:    []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(conditionalValuesTmpl)},
-				wantConst:  "HTTPValues",
-				forbidFunc: "func HTTPValues(",
+				input:            "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:          []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(conditionalValuesTmpl)},
+				wantConstPattern: `(?m)^\s*HTTPValues\s+HTTP\b`,
+				forbidFunc:       "func HTTPValues(",
 			},
 			"inactive range branch omits _go_enum_values": {
-				input:      "package test\n\n// ENUM(values)\ntype HTTP int\n",
-				options:    []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(rangeInactiveValuesTmpl)},
-				wantConst:  "HTTPValues",
-				forbidFunc: "func HTTPValues(",
+				input:            "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:          []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(rangeInactiveValuesTmpl)},
+				wantConstPattern: `(?m)^\s*HTTPValues\s+HTTP\b`,
+				forbidFunc:       "func HTTPValues(",
 			},
 			"inactive with branch omits _go_enum_names": {
-				input:      "package test\n\n// ENUM(names)\ntype HTTP int\n",
-				options:    []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(withInactiveNamesTmpl)},
-				wantConst:  "HTTPNames",
-				forbidFunc: "func HTTPNames(",
+				input:            "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:          []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(withInactiveNamesTmpl)},
+				wantConstPattern: `(?m)^\s*HTTPNames\s+HTTP\b`,
+				forbidFunc:       "func HTTPNames(",
 			},
 			"unused custom header import alias removed by goimports": {
-				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
-				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(unusedHeaderImportTmpl)},
-				wantConst:  "HTTP",
-				forbidFunc: "import HTTP",
+				input:            "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:          []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(unusedHeaderImportTmpl)},
+				wantConstPattern: `(?m)^\s*HTTP\s+Method\b`,
+				forbidFunc:       "import HTTP",
 			},
 			"unused custom header import shadowed by local variable": {
-				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
-				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowLocalVarImportTmpl)},
-				wantConst:  "HTTP",
-				forbidFunc: "import HTTP",
+				input:            "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:          []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowLocalVarImportTmpl)},
+				wantConstPattern: `(?m)^\s*HTTP\s+Method\b`,
+				forbidFunc:       "import HTTP",
 			},
 			"unused custom header import shadowed by param range and type switch": {
-				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
-				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowParamRangeTypeSwitchTmpl)},
-				wantConst:  "HTTP",
-				forbidFunc: "import HTTP",
+				input:            "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:          []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowParamRangeTypeSwitchTmpl)},
+				wantConstPattern: `(?m)^\s*HTTP\s+Method\b`,
+				forbidFunc:       "import HTTP",
 			},
 			"unused custom header import shadowed by receiver in body only": {
-				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
-				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(receiverShadowBodyTmpl)},
-				wantConst:  "HTTP",
-				forbidFunc: "import HTTP",
+				input:            "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:          []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(receiverShadowBodyTmpl)},
+				wantConstPattern: `(?m)^\s*HTTP\s+Method\b`,
+				forbidFunc:       "import HTTP",
 			},
 		}
 
@@ -3103,7 +3103,7 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 				output, err := g.Generate(f)
 				require.NoError(t, err)
 				outputStr := string(output)
-				assert.Contains(t, outputStr, tc.wantConst)
+				assert.Regexp(t, tc.wantConstPattern, outputStr)
 				assert.NotContains(t, outputStr, tc.forbidFunc)
 				_, err = checkGenerated(tc.input, output, nil)
 				require.NoError(t, err)
