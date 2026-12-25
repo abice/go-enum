@@ -2913,6 +2913,50 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			assert.Nil(t, output)
 			assert.Contains(t, err.Error(), `"ParseHTTP"`)
 		})
+
+		retainNamesTmpl := filepath.Join(tmpDir, "stringer_retain_names.tmpl")
+		require.NoError(t, os.WriteFile(retainNamesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"names\"\n{{template \"_go_enum_names\" .}}\n{{end}}"), 0o600))
+
+		retainValuesTmpl := filepath.Join(tmpDir, "stringer_retain_values.tmpl")
+		require.NoError(t, os.WriteFile(retainValuesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"values\"\n{{template \"_go_enum_values\" .}}\n{{end}}"), 0o600))
+
+		t.Run("custom stringer retaining _go_enum_names still rejects HTTPNames", func(t *testing.T) {
+			input := "package test\n\n// ENUM(names)\ntype HTTP int\n"
+			g := NewGenerator(WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(retainNamesTmpl))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Nil(t, output)
+			assert.Contains(t, err.Error(), `"HTTPNames"`)
+		})
+
+		t.Run("custom stringer retaining _go_enum_values still rejects HTTPValues", func(t *testing.T) {
+			input := "package test\n\n// ENUM(values)\ntype HTTP int\n"
+			g := NewGenerator(WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(retainValuesTmpl))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Nil(t, output)
+			assert.Contains(t, err.Error(), `"HTTPValues"`)
+		})
+
+		t.Run("custom stringer retaining overridden _go_enum_names allows HTTPNames", func(t *testing.T) {
+			input := "package test\n\n// ENUM(names)\ntype HTTP int\n"
+			g := NewGenerator(WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(retainNamesTmpl, namesTmpl))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			assert.Contains(t, string(output), "HTTPNames")
+			assert.Contains(t, string(output), "// names disabled")
+			_, err = checkGenerated(input, output, nil)
+			require.NoError(t, err)
+		})
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"math/big"
 	"strings"
+	"text/template/parse"
 )
 
 // errDuplicateEnumValue marks the validation errors raised when two or more
@@ -171,19 +172,71 @@ func collectFileDeclNames(f *ast.File) map[string]string {
 	return decls
 }
 
+// templateInvokes reports whether the template named rootName invokes target
+// directly or transitively via {{template ...}} actions.
+func (g *Generator) templateInvokes(rootName, target string) bool {
+	return g.templateInvokesVisited(rootName, target, make(map[string]bool))
+}
+
+// templateInvokesVisited walks the parse tree of rootName while tracking
+// visited template names to prevent infinite recursion on cyclic templates.
+func (g *Generator) templateInvokesVisited(rootName, target string, visited map[string]bool) bool {
+	if visited[rootName] {
+		return false
+	}
+	visited[rootName] = true
+	tmpl := g.knownTemplates[rootName]
+	if tmpl == nil || tmpl.Tree == nil || tmpl.Root == nil {
+		return false
+	}
+	return g.nodeInvokesTemplate(tmpl.Root, target, visited)
+}
+
+// nodeInvokesTemplate reports whether node or any descendant contains a
+// {{template ...}} action that reaches target.
+func (g *Generator) nodeInvokesTemplate(node parse.Node, target string, visited map[string]bool) bool {
+	if node == nil {
+		return false
+	}
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return false
+		}
+		for _, child := range n.Nodes {
+			if g.nodeInvokesTemplate(child, target, visited) {
+				return true
+			}
+		}
+	case *parse.IfNode:
+		return g.nodeInvokesTemplate(n.List, target, visited) || g.nodeInvokesTemplate(n.ElseList, target, visited)
+	case *parse.RangeNode:
+		return g.nodeInvokesTemplate(n.List, target, visited) || g.nodeInvokesTemplate(n.ElseList, target, visited)
+	case *parse.WithNode:
+		return g.nodeInvokesTemplate(n.List, target, visited) || g.nodeInvokesTemplate(n.ElseList, target, visited)
+	case *parse.TemplateNode:
+		if n.Name == target {
+			return true
+		}
+		return g.templateInvokesVisited(n.Name, target, visited)
+	}
+	return false
+}
+
 // collectGeneratedHelperNames returns the package-level helper identifiers
 // emitted by unmodified built-in templates for item based on the active flags.
 func (g *Generator) collectGeneratedHelperNames(item preparedEnum) []string {
 	n := item.enum.Name
-	usesBuiltinStringer := item.enum.Type == "string" || g.usesBuiltinNamedTemplate("stringer")
+	hasNamesHelper := item.enum.Type == "string" || g.templateInvokes("stringer", "_go_enum_names")
+	hasValuesHelper := item.enum.Type == "string" || g.templateInvokes("stringer", "_go_enum_values")
 	var names []string
 	if item.generateError && g.usesBuiltinNamedTemplate("_go_enum_errInvalid") {
 		names = append(names, "ErrInvalid"+n)
 	}
-	if g.Names && usesBuiltinStringer && g.usesBuiltinNamedTemplate("_go_enum_names") {
+	if g.Names && hasNamesHelper && g.usesBuiltinNamedTemplate("_go_enum_names") {
 		names = append(names, n+"Names")
 	}
-	if g.Values && usesBuiltinStringer && g.usesBuiltinNamedTemplate("_go_enum_values") {
+	if g.Values && hasValuesHelper && g.usesBuiltinNamedTemplate("_go_enum_values") {
 		names = append(names, n+"Values")
 	}
 	if item.generateParse {
