@@ -3032,6 +3032,12 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 		outerBlockImportRefTmpl := filepath.Join(tmpDir, "outer_block_import_ref.tmpl")
 		require.NoError(t, os.WriteFile(outerBlockImportRefTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe() {\n\t{\n\t\tHTTP := struct{ MethodGet string }{}\n\t\t_ = HTTP.MethodGet\n\t}\n\t_ = HTTP.MethodGet\n}\n{{end}}"), 0o600))
 
+		receiverShadowSigTmpl := filepath.Join(tmpDir, "receiver_shadow_sig.tmpl")
+		require.NoError(t, os.WriteFile(receiverShadowSigTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\ntype worker struct{}\nfunc (HTTP worker) probe() HTTP.Cookie { panic(\"unused\") }\n{{end}}"), 0o600))
+
+		receiverShadowBodyTmpl := filepath.Join(tmpDir, "receiver_shadow_body.tmpl")
+		require.NoError(t, os.WriteFile(receiverShadowBodyTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\ntype worker struct{ MethodGet string }\nfunc (HTTP worker) probe() { _ = HTTP.MethodGet }\n{{end}}"), 0o600))
+
 		conditionalAllowedCases := map[string]struct {
 			input      string
 			options    []Option
@@ -3077,6 +3083,12 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			"unused custom header import shadowed by param range and type switch": {
 				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
 				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowParamRangeTypeSwitchTmpl)},
+				wantConst:  "HTTP",
+				forbidFunc: "import HTTP",
+			},
+			"unused custom header import shadowed by receiver in body only": {
+				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(receiverShadowBodyTmpl)},
 				wantConst:  "HTTP",
 				forbidFunc: "import HTTP",
 			},
@@ -3146,6 +3158,11 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			"custom header import used in outer block after inner block shadow": {
 				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
 				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(outerBlockImportRefTmpl)},
+				errContains: []string{"generated header import declaration", `"HTTP"`},
+			},
+			"custom header import used in method result type despite receiver name": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(receiverShadowSigTmpl)},
 				errContains: []string{"generated header import declaration", `"HTTP"`},
 			},
 		}

@@ -302,9 +302,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 			}
 			switch v := n.(type) {
 			case *ast.SelectorExpr:
-				if v == nil {
-					return false
-				}
 				if ident, ok := v.X.(*ast.Ident); ok {
 					if ast.IsExported(v.Sel.Name) && !scope.has(ident.Name) {
 						quals[ident.Name] = true
@@ -314,22 +311,19 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				walk(v.X, scope)
 				return false
 			case *ast.FuncDecl:
-				if v == nil {
-					return false
-				}
 				fnScope := scope.child()
 				if v.Type != nil && v.Type.TypeParams != nil {
 					fnScope.bindFieldList(v.Type.TypeParams)
 					walkFieldListTypes(v.Type.TypeParams, fnScope, walk)
 				}
 				walkFieldListTypes(v.Recv, fnScope, walk)
-				fnScope.bindFieldList(v.Recv)
 				if v.Type != nil {
 					walkFieldListTypes(v.Type.Params, fnScope, walk)
 					walkFieldListTypes(v.Type.Results, fnScope, walk)
 					fnScope.bindFieldList(v.Type.Params)
 					fnScope.bindFieldList(v.Type.Results)
 				}
+				fnScope.bindFieldList(v.Recv)
 				if v.Body != nil {
 					for _, stmt := range v.Body.List {
 						walk(stmt, fnScope)
@@ -337,9 +331,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				}
 				return false
 			case *ast.FuncLit:
-				if v == nil {
-					return false
-				}
 				fnScope := scope.child()
 				if v.Type != nil {
 					walkFieldListTypes(v.Type.Params, fnScope, walk)
@@ -354,9 +345,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				}
 				return false
 			case *ast.TypeSpec:
-				if v == nil {
-					return false
-				}
 				if v.TypeParams != nil {
 					tsScope := scope.child()
 					tsScope.bindFieldList(v.TypeParams)
@@ -366,18 +354,12 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				}
 				return true
 			case *ast.BlockStmt:
-				if v == nil {
-					return false
-				}
 				blockScope := scope.child()
 				for _, stmt := range v.List {
 					walk(stmt, blockScope)
 				}
 				return false
 			case *ast.DeclStmt:
-				if v == nil {
-					return false
-				}
 				if gd, ok := v.Decl.(*ast.GenDecl); ok {
 					for _, spec := range gd.Specs {
 						switch s := spec.(type) {
@@ -392,18 +374,11 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 						case *ast.TypeSpec:
 							scope.bind(s.Name)
 							walk(s, scope)
-						default:
-							walk(spec, scope)
 						}
 					}
-					return false
 				}
-				walk(v.Decl, scope)
 				return false
 			case *ast.AssignStmt:
-				if v == nil {
-					return false
-				}
 				for _, rhs := range v.Rhs {
 					walk(rhs, scope)
 				}
@@ -420,9 +395,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				}
 				return false
 			case *ast.IfStmt:
-				if v == nil {
-					return false
-				}
 				ifScope := scope.child()
 				walk(v.Init, ifScope)
 				walk(v.Cond, ifScope)
@@ -432,9 +404,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				walk(v.Else, ifScope)
 				return false
 			case *ast.ForStmt:
-				if v == nil {
-					return false
-				}
 				forScope := scope.child()
 				walk(v.Init, forScope)
 				walk(v.Cond, forScope)
@@ -444,9 +413,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				}
 				return false
 			case *ast.RangeStmt:
-				if v == nil {
-					return false
-				}
 				rangeScope := scope.child()
 				walk(v.X, rangeScope)
 				if v.Tok == token.DEFINE {
@@ -465,9 +431,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				}
 				return false
 			case *ast.SwitchStmt:
-				if v == nil {
-					return false
-				}
 				switchScope := scope.child()
 				walk(v.Init, switchScope)
 				walk(v.Tag, switchScope)
@@ -476,9 +439,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				}
 				return false
 			case *ast.TypeSwitchStmt:
-				if v == nil {
-					return false
-				}
 				switchScope := scope.child()
 				walk(v.Init, switchScope)
 				var guardIdent *ast.Ident
@@ -505,16 +465,11 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 							for _, bs := range cc.Body {
 								walk(bs, bodyScope)
 							}
-						} else {
-							walk(stmt, switchScope)
 						}
 					}
 				}
 				return false
 			case *ast.CaseClause:
-				if v == nil {
-					return false
-				}
 				caseScope := scope.child()
 				for _, expr := range v.List {
 					walk(expr, caseScope)
@@ -524,9 +479,6 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 				}
 				return false
 			case *ast.CommClause:
-				if v == nil {
-					return false
-				}
 				commScope := scope.child()
 				walk(v.Comm, commScope)
 				for _, stmt := range v.Body {
