@@ -138,10 +138,16 @@ type identifierOrigin struct {
 	rawName  string
 }
 
-// collectFileDeclNames gathers top-level type, const, var, and non-method function
-// names declared in f so constant identifiers can be checked for collisions.
+// collectFileDeclNames gathers top-level type, const, var, non-method function,
+// and explicit import alias names declared in f so constant identifiers can be
+// checked for collisions.
 func collectFileDeclNames(f *ast.File) map[string]string {
 	decls := make(map[string]string)
+	for _, imp := range f.Imports {
+		if imp.Name != nil && imp.Name.Name != skipHolder && imp.Name.Name != "." {
+			decls[imp.Name.Name] = "import declaration"
+		}
+	}
 	for _, decl := range f.Decls {
 		switch d := decl.(type) {
 		case *ast.GenDecl:
@@ -215,87 +221,91 @@ func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []prepared
 	return nil
 }
 
-// collectRenderedHelperDecls returns top-level type, const, var, and non-method
-// function identifiers declared in f after consuming each matching built-in enum
-// constant name from ownConsts once.
-func collectRenderedHelperDecls(f *ast.File, ownConsts map[string]bool) []string {
-	var helpers []string
-	for _, decl := range f.Decls {
-		switch d := decl.(type) {
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				switch s := spec.(type) {
-				case *ast.TypeSpec:
-					if s.Name != nil && s.Name.Name != skipHolder {
-						helpers = append(helpers, s.Name.Name)
-					}
-				case *ast.ValueSpec:
-					for _, ident := range s.Names {
-						if ident == nil || ident.Name == skipHolder {
-							continue
-						}
-						if d.Tok == token.CONST && ownConsts[ident.Name] {
-							delete(ownConsts, ident.Name)
-							continue
-						}
-						helpers = append(helpers, ident.Name)
-					}
-				}
-			}
-		case *ast.FuncDecl:
-			if d.Recv == nil && d.Name != nil && d.Name.Name != skipHolder {
-				helpers = append(helpers, d.Name.Name)
-			}
+// findRenderedItemIndex returns the index of the prepared enum whose rendered
+// byte range contains offset, or -1 if offset falls outside all item ranges.
+func findRenderedItemIndex(offset int, itemRanges []renderedRange) int {
+	for i, r := range itemRanges {
+		if offset >= r.start && offset < r.end {
+			return i
 		}
 	}
-	return helpers
-}
-
-// parseRenderedSnippet wraps a rendered enum fragment in a package clause using
-// a fresh buffer so the caller's rendered slice is never mutated.
-func parseRenderedSnippet(pkg string, body []byte) (*ast.File, error) {
-	prefix := "package " + pkg + "\n"
-	src := make([]byte, len(prefix)+len(body))
-	copy(src, prefix)
-	copy(src[len(prefix):], body)
-	return parser.ParseFile(token.NewFileSet(), "enum.go", src, 0)
+	return -1
 }
 
 // validateRenderedHelperCollisions rejects non-skipped constants of built-in
-// enums that collide with package-level declarations actually emitted by the
-// rendered header or enum templates.
-func (g *Generator) validateRenderedHelperCollisions(pkg string, prepared []preparedEnum, rendered []byte, headerEnd int, itemRanges []renderedRange) error {
-	headerFile, headerErr := parser.ParseFile(token.NewFileSet(), "header.go", rendered[:headerEnd], 0)
-	itemFiles := make([]*ast.File, len(prepared))
-	allParsed := headerErr == nil
-	if allParsed {
-		for i, r := range itemRanges {
-			itemFile, err := parseRenderedSnippet(pkg, rendered[r.start:r.end])
-			if err != nil {
-				allParsed = false
-				break
-			}
-			itemFiles[i] = itemFile
+// enums that collide with package-level declarations actually emitted in the
+// complete rendered output file.
+func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, rendered []byte, headerEnd int, itemRanges []renderedRange) error {
+	fset := token.NewFileSet()
+	if fullFile, err := parser.ParseFile(fset, "generated.go", rendered, 0); err == nil {
+		tokFile := fset.File(fullFile.Package)
+		if tokFile == nil {
+			return nil
 		}
-	}
 
-	if allParsed {
-		headerDecls := collectFileDeclNames(headerFile)
-		generatedHelpers := make(map[string]string)
+		ownConstsByItem := make([]map[string]bool, len(prepared))
 		for i, item := range prepared {
-			var ownConsts map[string]bool
-			if g.usesBuiltinTemplate(item.enum.Type) {
-				ownConsts = make(map[string]bool, len(item.enum.Values))
-				for _, val := range item.enum.Values {
-					if val.Name == skipHolder || val.PrefixedName == skipHolder {
-						continue
-					}
-					ownConsts[val.PrefixedName] = true
-				}
+			if !g.usesBuiltinTemplate(item.enum.Type) {
+				continue
 			}
-			for _, helper := range collectRenderedHelperDecls(itemFiles[i], ownConsts) {
-				if _, exists := generatedHelpers[helper]; !exists {
-					generatedHelpers[helper] = item.enum.Name
+			ownConsts := make(map[string]bool, len(item.enum.Values))
+			for _, val := range item.enum.Values {
+				if val.Name == skipHolder || val.PrefixedName == skipHolder {
+					continue
+				}
+				ownConsts[val.PrefixedName] = true
+			}
+			ownConstsByItem[i] = ownConsts
+		}
+
+		headerDecls := make(map[string]string)
+		generatedHelpers := make(map[string]string)
+		recordDecl := func(ident *ast.Ident, kind string, isConst bool) {
+			if ident == nil || ident.Name == skipHolder {
+				return
+			}
+			offset := tokFile.Offset(ident.Pos())
+			if offset < headerEnd {
+				if _, exists := headerDecls[ident.Name]; !exists {
+					headerDecls[ident.Name] = kind
+				}
+				return
+			}
+			itemIdx := findRenderedItemIndex(offset, itemRanges)
+			if isConst && itemIdx >= 0 && ownConstsByItem[itemIdx][ident.Name] {
+				delete(ownConstsByItem[itemIdx], ident.Name)
+				return
+			}
+			if _, exists := generatedHelpers[ident.Name]; !exists {
+				owner := ""
+				if itemIdx >= 0 {
+					owner = prepared[itemIdx].enum.Name
+				}
+				generatedHelpers[ident.Name] = owner
+			}
+		}
+
+		for _, decl := range fullFile.Decls {
+			switch d := decl.(type) {
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						recordDecl(s.Name, "type declaration", false)
+					case *ast.ValueSpec:
+						kind := "var declaration"
+						isConst := d.Tok == token.CONST
+						if isConst {
+							kind = "const declaration"
+						}
+						for _, ident := range s.Names {
+							recordDecl(ident, kind, isConst)
+						}
+					}
+				}
+			case *ast.FuncDecl:
+				if d.Recv == nil {
+					recordDecl(d.Name, "func declaration", false)
 				}
 			}
 		}
@@ -314,43 +324,10 @@ func (g *Generator) validateRenderedHelperCollisions(pkg string, prepared []prep
 						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, kind, val.PrefixedName)
 				}
 				if helperEnum, dup := generatedHelpers[val.PrefixedName]; dup {
-					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q for enum %q",
-						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, helperEnum)
-				}
-			}
-		}
-		return nil
-	}
-
-	if fullFile, err := parser.ParseFile(token.NewFileSet(), "generated.go", rendered, 0); err == nil {
-		allOwnConsts := make(map[string]bool)
-		for _, item := range prepared {
-			if !g.usesBuiltinTemplate(item.enum.Type) {
-				continue
-			}
-			for _, val := range item.enum.Values {
-				if val.Name == skipHolder || val.PrefixedName == skipHolder {
-					continue
-				}
-				allOwnConsts[val.PrefixedName] = true
-			}
-		}
-
-		generatedHelpers := make(map[string]bool)
-		for _, helper := range collectRenderedHelperDecls(fullFile, allOwnConsts) {
-			generatedHelpers[helper] = true
-		}
-
-		for _, item := range prepared {
-			enum := item.enum
-			if !g.usesBuiltinTemplate(enum.Type) {
-				continue
-			}
-			for _, val := range enum.Values {
-				if val.Name == skipHolder || val.PrefixedName == skipHolder {
-					continue
-				}
-				if generatedHelpers[val.PrefixedName] {
+					if helperEnum != "" {
+						return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q for enum %q",
+							errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, helperEnum)
+					}
 					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q",
 						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName)
 				}

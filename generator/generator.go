@@ -305,10 +305,10 @@ func shouldSplitToken(runes []rune, index int) bool {
 	if !unicode.IsDigit(prev) && unicode.IsDigit(curr) {
 		return true
 	}
-	if unicode.IsLower(prev) && unicode.IsUpper(curr) {
+	if (unicode.IsLower(prev) || unicode.IsTitle(prev)) && (unicode.IsUpper(curr) || unicode.IsTitle(curr)) {
 		return true
 	}
-	if unicode.IsUpper(prev) && unicode.IsUpper(curr) && index+1 < len(runes) && unicode.IsLower(runes[index+1]) {
+	if unicode.IsUpper(prev) && (unicode.IsTitle(curr) || (unicode.IsUpper(curr) && index+1 < len(runes) && unicode.IsLower(runes[index+1]))) {
 		return true
 	}
 
@@ -342,6 +342,23 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	if len(enums) <= 0 {
 		return nil, nil
 	}
+
+	pkg := f.Name.Name
+
+	vBuff := bytes.NewBuffer([]byte{})
+	err = g.t.ExecuteTemplate(vBuff, "header", map[string]any{
+		"package":   pkg,
+		"version":   g.Version,
+		"revision":  g.Revision,
+		"buildDate": g.BuildDate,
+		"builtBy":   g.BuiltBy,
+		"buildTags": g.BuildTags,
+		"jsonpkg":   g.JSONPkg,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed writing header: %w", err)
+	}
+	headerEnd := vBuff.Len()
 
 	// Make the output more consistent by iterating over sorted keys of map
 	var keys []string
@@ -436,23 +453,6 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		}
 	}
 
-	pkg := f.Name.Name
-
-	vBuff := bytes.NewBuffer([]byte{})
-	err = g.t.ExecuteTemplate(vBuff, "header", map[string]any{
-		"package":   pkg,
-		"version":   g.Version,
-		"revision":  g.Revision,
-		"buildDate": g.BuildDate,
-		"builtBy":   g.BuiltBy,
-		"buildTags": g.BuildTags,
-		"jsonpkg":   g.JSONPkg,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed writing header: %w", err)
-	}
-	headerEnd := vBuff.Len()
-
 	var itemRanges []renderedRange
 	if len(initialismReplacements) > 0 {
 		itemRanges = make([]renderedRange, len(prepared))
@@ -477,7 +477,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	}
 
 	if len(initialismReplacements) > 0 {
-		if err := g.validateRenderedHelperCollisions(pkg, prepared, vBuff.Bytes(), headerEnd, itemRanges); err != nil {
+		if err := g.validateRenderedHelperCollisions(prepared, vBuff.Bytes(), headerEnd, itemRanges); err != nil {
 			return nil, err
 		}
 	}

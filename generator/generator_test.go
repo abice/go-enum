@@ -2751,6 +2751,11 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			options:     []Option{WithInitialisms("HTTP")},
 			errContains: []string{"var declaration", `"MethodHTTP"`},
 		},
+		"rewritten constant collides with explicit import alias in input file": {
+			input:       "package test\n\nimport HTTP \"net/http\"\n\n// ENUM(http)\ntype Method int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"import declaration", `"HTTP"`},
+		},
 	}
 
 	for name, tc := range collisionCases {
@@ -2843,6 +2848,11 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			input:   "package test\n\nvar MethodHTTP int\n\n// ENUM(http)\ntype Method int\n",
 			options: []Option{WithInitialisms("", " \t")},
 			wants:   []string{"MethodHttp"},
+		},
+		"blank import does not collide with rewritten constant": {
+			input:   "package test\n\nimport _ \"net/http\"\n\n// ENUM(http)\ntype Method int\n",
+			options: []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			wants:   []string{"HTTP"},
 		},
 	}
 
@@ -3149,6 +3159,85 @@ const (
 			}
 		})
 	}
+}
+
+// TestSkippedOnlyFileExecutesHeaderTemplate verifies that header template errors
+// still surface when every enum declaration in the file is skipped, while a valid
+// header still returns nil, nil.
+func TestSkippedOnlyFileExecutesHeaderTemplate(t *testing.T) {
+	const input = `package test
+
+// ENUM(
+type Broken int
+`
+	t.Run("broken header returns error", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "broken_header.tmpl")
+		require.NoError(t, os.WriteFile(path, []byte(`{{define "header"}}{{template "missing" .}}{{end}}`), 0o600))
+
+		g := NewGenerator(WithTemplates(path))
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.ErrorContains(t, err, "failed writing header")
+		assert.Nil(t, output)
+	})
+
+	t.Run("valid header returns nil", func(t *testing.T) {
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Nil(t, output)
+	})
+}
+
+// TestInitialismsWithCommentJoinedTemplates verifies that declaration-like text
+// commented out by a preceding template ending in a line comment is not treated
+// as a colliding helper declaration.
+func TestInitialismsWithCommentJoinedTemplates(t *testing.T) {
+	const input = `package test
+
+// ENUM(value)
+type Custom string
+
+// ENUM(http)
+type Method int
+`
+	const tmpl = "{{define \"header\"}}package {{.package}}\n// note{{end}}\n{{define \"enum_string\"}}const MethodHTTP = 1\n{{end}}\n"
+	path := filepath.Join(t.TempDir(), "comment_joined.tmpl")
+	require.NoError(t, os.WriteFile(path, []byte(tmpl), 0o600))
+
+	g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(path))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	assert.Contains(t, string(output), "MethodHTTP")
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
+}
+
+// TestInitialismsWithTitlecaseToken verifies Unicode titlecase letters act as
+// token boundaries so following initialisms still match during generation.
+func TestInitialismsWithTitlecaseToken(t *testing.T) {
+	input := `package test
+
+// ENUM(ǆ_http)
+type Method int
+`
+	g := NewGenerator(WithInitialisms("HTTP"))
+	f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	output, err := g.Generate(f)
+	require.NoError(t, err)
+	assert.Contains(t, string(output), "MethodǅHTTP")
+	_, err = checkGenerated(input, output, nil)
+	require.NoError(t, err)
 }
 
 // TestInitialismsInGeneration verifies initialisms are uppercased in generated const names
@@ -3483,6 +3572,26 @@ func TestShouldSplitToken(t *testing.T) {
 			index:    1,
 			expected: false,
 		},
+		"titlecase to upper": {
+			value:    "ǅH",
+			index:    1,
+			expected: true,
+		},
+		"lower to titlecase": {
+			value:    "aǅ",
+			index:    1,
+			expected: true,
+		},
+		"upper to titlecase": {
+			value:    "Hǅ",
+			index:    1,
+			expected: true,
+		},
+		"titlecase to lower": {
+			value:    "ǅa",
+			index:    1,
+			expected: false,
+		},
 	}
 
 	for name, tc := range tests {
@@ -3524,6 +3633,22 @@ func TestSplitIdentifierTokens(t *testing.T) {
 		"consecutive and trailing underscores": {
 			value:    "_Http__Id_",
 			expected: []string{"_", "Http", "_", "_", "Id", "_"},
+		},
+		"titlecase followed by capitalized token": {
+			value:    "ǅHttp",
+			expected: []string{"ǅ", "Http"},
+		},
+		"lowercase before titlecase": {
+			value:    "fooǅHttp",
+			expected: []string{"foo", "ǅ", "Http"},
+		},
+		"uppercase before titlecase": {
+			value:    "HTTPǅ",
+			expected: []string{"HTTP", "ǅ"},
+		},
+		"titlecase with trailing lowercase": {
+			value:    "ǅaHttp",
+			expected: []string{"ǅa", "Http"},
 		},
 	}
 
