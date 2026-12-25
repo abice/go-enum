@@ -2846,6 +2846,74 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+
+	t.Run("shared helper template overrides skip suppressed helper reservation", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		namesTmpl := filepath.Join(tmpDir, "no_names.tmpl")
+		require.NoError(t, os.WriteFile(namesTmpl, []byte(`{{define "_go_enum_names"}}// names disabled`+"\n{{end}}"), 0o600))
+
+		stringerTmpl := filepath.Join(tmpDir, "custom_stringer.tmpl")
+		require.NoError(t, os.WriteFile(stringerTmpl, []byte(`{{define "stringer"}}const _HTTPName = "names"`+"\n{{end}}"), 0o600))
+
+		mustParseTmpl := filepath.Join(tmpDir, "no_mustparse.tmpl")
+		require.NoError(t, os.WriteFile(mustParseTmpl, []byte(`{{define "_go_enum_mustparse"}}// mustparse disabled`+"\n{{end}}"), 0o600))
+
+		allowedCases := map[string]struct {
+			input    string
+			options  []Option
+			contains []string
+		}{
+			"numeric _go_enum_names override": {
+				input:    "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:  []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(namesTmpl)},
+				contains: []string{"HTTPNames", "// names disabled"},
+			},
+			"string _go_enum_names override": {
+				input:    "package test\n\n// ENUM(names)\ntype HTTP string\n",
+				options:  []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(namesTmpl)},
+				contains: []string{"HTTPNames", "// names disabled"},
+			},
+			"numeric stringer override skips _go_enum_names": {
+				input:    "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:  []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(stringerTmpl)},
+				contains: []string{"HTTPNames"},
+			},
+			"numeric _go_enum_mustparse override": {
+				input:    "package test\n\n// ENUM(must_parse_http)\ntype HTTP int\n",
+				options:  []Option{WithNoPrefix(), WithMustParse(), WithInitialisms("HTTP"), WithTemplates(mustParseTmpl)},
+				contains: []string{"MustParseHTTP", "// mustparse disabled"},
+			},
+		}
+
+		for name, tc := range allowedCases {
+			t.Run(name, func(t *testing.T) {
+				g := NewGenerator(tc.options...)
+				f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+				require.NoError(t, err)
+
+				output, err := g.Generate(f)
+				require.NoError(t, err)
+				outputStr := string(output)
+				for _, want := range tc.contains {
+					assert.Contains(t, outputStr, want)
+				}
+				_, err = checkGenerated(tc.input, output, nil)
+				require.NoError(t, err)
+			})
+		}
+
+		t.Run("unmodified Parse helper still rejected when _go_enum_names is overridden", func(t *testing.T) {
+			input := "package test\n\n// ENUM(parse_http)\ntype HTTP int\n"
+			g := NewGenerator(WithNoPrefix(), WithNames(), WithInitialisms("HTTP"), WithTemplates(namesTmpl))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Nil(t, output)
+			assert.Contains(t, err.Error(), `"ParseHTTP"`)
+		})
+	})
 }
 
 // TestInitialismsInGeneration verifies initialisms are uppercased in generated const names

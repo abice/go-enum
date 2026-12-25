@@ -172,35 +172,43 @@ func collectFileDeclNames(f *ast.File) map[string]string {
 }
 
 // collectGeneratedHelperNames returns the package-level helper identifiers
-// emitted by the built-in templates for item based on the active flags.
+// emitted by unmodified built-in templates for item based on the active flags.
 func (g *Generator) collectGeneratedHelperNames(item preparedEnum) []string {
 	n := item.enum.Name
+	usesBuiltinStringer := item.enum.Type == "string" || g.usesBuiltinNamedTemplate("stringer")
 	var names []string
-	if item.generateError {
+	if item.generateError && g.usesBuiltinNamedTemplate("_go_enum_errInvalid") {
 		names = append(names, "ErrInvalid"+n)
 	}
-	if g.Names {
+	if g.Names && usesBuiltinStringer && g.usesBuiltinNamedTemplate("_go_enum_names") {
 		names = append(names, n+"Names")
 	}
-	if g.Values {
+	if g.Values && usesBuiltinStringer && g.usesBuiltinNamedTemplate("_go_enum_values") {
 		names = append(names, n+"Values")
 	}
 	if item.generateParse {
 		names = append(names, item.parseName+n)
 	}
-	if g.MustParse {
+	if g.MustParse && g.usesBuiltinNamedTemplate("_go_enum_mustparse") {
 		names = append(names, "MustParse"+n)
 	}
 	if item.sqlMode.enabled {
-		names = append(names, "err"+n+"NilPtr")
+		if g.usesBuiltinNamedTemplate("_go_enum_errNilPtr") {
+			names = append(names, "err"+n+"NilPtr")
+		}
 		if item.enum.Type == "string" && item.sqlMode.scanInt {
 			names = append(names, "sqlInt"+n+"Map", "sqlInt"+n+"Value", "lookupSqlInt"+n)
 		}
 	}
 	if item.sqlMode.nullEnabled {
-		names = append(names, "Null"+n, "NewNull"+n)
+		if g.usesBuiltinNamedTemplate("_go_enum_nullStruct") {
+			names = append(names, "Null"+n)
+		}
+		if g.usesBuiltinNamedTemplate("_go_enum_newNull") {
+			names = append(names, "NewNull"+n)
+		}
 	}
-	if item.sqlMode.nullStrEnabled {
+	if item.sqlMode.nullStrEnabled && g.usesBuiltinNamedTemplate("_go_enum_nullStr") {
 		names = append(names, "Null"+n+"Str", "NewNull"+n+"Str")
 	}
 	return names

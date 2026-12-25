@@ -677,12 +677,17 @@ func enumTemplateName(enumType string) string {
 	return "enum"
 }
 
+// usesBuiltinNamedTemplate reports whether templateName is still rendered by
+// its built-in template rather than one redefined by a user template file.
+func (g *Generator) usesBuiltinNamedTemplate(templateName string) bool {
+	builtin, ok := g.builtinTemplates[templateName]
+	return ok && g.knownTemplates[templateName] == builtin
+}
+
 // usesBuiltinTemplate reports whether enumType is still rendered by the
 // built-in template rather than one redefined by a user template file.
 func (g *Generator) usesBuiltinTemplate(enumType string) bool {
-	templateName := enumTemplateName(enumType)
-	builtin, ok := g.builtinTemplates[templateName]
-	return ok && g.knownTemplates[templateName] == builtin
+	return g.usesBuiltinNamedTemplate(enumTemplateName(enumType))
 }
 
 func identifyQuoted(s string) string {
