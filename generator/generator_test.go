@@ -2746,6 +2746,11 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			options:     []Option{WithInitialisms("HTTP")},
 			errContains: []string{"func declaration", `"MethodHTTP"`},
 		},
+		"rewritten constant collides with second name in grouped var declaration": {
+			input:       "package test\n\nvar (\n\tother, MethodHTTP int\n)\n\n// ENUM(http)\ntype Method int\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"var declaration", `"MethodHTTP"`},
+		},
 	}
 
 	for name, tc := range collisionCases {
@@ -2828,6 +2833,16 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			input:   "package test\n\n// ENUM(get)\ntype HTTP int\n\nfunc (HTTP) Get() {}\n",
 			options: []Option{WithNoPrefix(), WithInitialisms("HTTP")},
 			wants:   []string{"Get"},
+		},
+		"function local does not collide with rewritten constant": {
+			input:   "package test\n\n// ENUM(http)\ntype Method int\n\nfunc f() int { const MethodHTTP = 1; return MethodHTTP }\n",
+			options: []Option{WithInitialisms("HTTP")},
+			wants:   []string{"MethodHTTP"},
+		},
+		"blank initialisms leave a case-distinct package variable alone": {
+			input:   "package test\n\nvar MethodHTTP int\n\n// ENUM(http)\ntype Method int\n",
+			options: []Option{WithInitialisms("", " \t")},
+			wants:   []string{"MethodHttp"},
 		},
 	}
 
@@ -3082,6 +3097,58 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestInitialismsWithSplitTemplateDeclarations checks the complete output when
+// a custom header and enum template form a declaration together.
+func TestInitialismsWithSplitTemplateDeclarations(t *testing.T) {
+	const input = `package test
+
+// ENUM(value)
+type Custom string
+
+// ENUM(http)
+type Method int
+`
+	const template = `{{define "header"}}package {{.package}}
+const (
+{{end}}
+{{define "enum_string"}}%s
+{{end}}
+`
+	for _, tc := range []struct {
+		name      string
+		body      string
+		collision bool
+		formatErr bool
+	}{
+		{name: "rejects colliding declaration", body: "MethodHTTP = 1\n)", collision: true},
+		{name: "accepts distinct declaration", body: "MethodHttp = 1\n)"},
+		{name: "reports malformed output", body: "MethodHTTP = 1\n)\nvar =", formatErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "split.tmpl")
+			require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, template, tc.body), 0o600))
+			g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(path))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			switch {
+			case tc.collision:
+				require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.ErrorContains(t, err, `collides with generated helper "MethodHTTP"`)
+				assert.Nil(t, output)
+			case tc.formatErr:
+				require.ErrorContains(t, err, "error formatting code")
+				assert.NotErrorIs(t, err, errDuplicateEnumIdentifier)
+			default:
+				require.NoError(t, err)
+				_, err = checkGenerated(input, output, nil)
+				require.NoError(t, err)
+			}
+		})
+	}
 }
 
 // TestInitialismsInGeneration verifies initialisms are uppercased in generated const names
@@ -3449,6 +3516,14 @@ func TestSplitIdentifierTokens(t *testing.T) {
 		"camel boundaries": {
 			value:    "MyHTTPServer",
 			expected: []string{"My", "HTTP", "Server"},
+		},
+		"Unicode letters and digits": {
+			value:    "préHttp٢٣IdÉtat",
+			expected: []string{"pré", "Http", "٢٣", "Id", "État"},
+		},
+		"consecutive and trailing underscores": {
+			value:    "_Http__Id_",
+			expected: []string{"_", "Http", "_", "_", "Id", "_"},
 		},
 	}
 
