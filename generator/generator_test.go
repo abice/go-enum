@@ -2615,6 +2615,148 @@ type Plain int
 			}
 		})
 	}
+
+	t.Run("post-construction mutation", func(t *testing.T) {
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", enumInput, parser.ParseComments)
+		require.NoError(t, err)
+
+		g.Initialisms = []string{"HTTP"}
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "MethodHTTP")
+		_, err = checkGenerated(enumInput, output, nil)
+		require.NoError(t, err)
+
+		g.Initialisms = []string{"H1"}
+		output, err = g.Generate(f)
+		require.EqualError(t, err, `invalid initialism "H1": must be ASCII letters`)
+		assert.Nil(t, output)
+
+		g.Initialisms = []string{"HTTP"}
+		output, err = g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "MethodHTTP")
+		_, err = checkGenerated(enumInput, output, nil)
+		require.NoError(t, err)
+	})
+}
+
+// TestInitialismsIdentifierCollisions verifies that intra-enum and cross-enum constant
+// identifier collisions introduced by initialism rewriting are rejected before rendering,
+// while custom template overrides and non-colliding declarations continue to succeed.
+func TestInitialismsIdentifierCollisions(t *testing.T) {
+	collisionCases := map[string]struct {
+		input       string
+		options     []Option
+		errContains []string
+	}{
+		"intra-enum numeric": {
+			input:       "package test\n\n// ENUM(http, HTTP)\ntype Method int\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"Method", "MethodHTTP", `"http"`, `"HTTP"`},
+		},
+		"intra-enum string": {
+			input:       "package test\n\n// ENUM(Http, HTTP)\ntype Protocol string\n",
+			options:     []Option{WithInitialisms("HTTP")},
+			errContains: []string{"Protocol", "ProtocolHTTP", `"Http"`, `"HTTP"`},
+		},
+		"intra-enum noprefix": {
+			input:       "package test\n\n// ENUM(http, HTTP)\ntype Method int\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{"Method", `"HTTP"`, `"http"`},
+		},
+		"intra-enum noparse": {
+			input:       "package test\n\n// ENUM(http, HTTP)\ntype Method int\n",
+			options:     []Option{WithNoParse(), WithInitialisms("HTTP")},
+			errContains: []string{"Method", "MethodHTTP", `"http"`, `"HTTP"`},
+		},
+		"cross-enum rewritten type prefix": {
+			input:       "package test\n\n// ENUM(created)\ntype UserId int\n\n// ENUM(created)\ntype UserID int\n",
+			options:     []Option{WithInitialisms("ID")},
+			errContains: []string{"UserID", "UserId", "UserIDCreated"},
+		},
+		"cross-enum mixed numeric and string rewritten prefix": {
+			input:       "package test\n\n// ENUM(created)\ntype UserId int\n\n// ENUM(created)\ntype UserID string\n",
+			options:     []Option{WithInitialisms("ID")},
+			errContains: []string{"UserID", "UserId", "UserIDCreated"},
+		},
+		"cross-enum noprefix": {
+			input:       "package test\n\n// ENUM(http)\ntype A int\n\n// ENUM(HTTP)\ntype B string\n",
+			options:     []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains: []string{`"A"`, `"B"`, `"HTTP"`},
+		},
+	}
+
+	for name, tc := range collisionCases {
+		t.Run("rejects "+name, func(t *testing.T) {
+			g := NewGenerator(tc.options...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Nil(t, output)
+			for _, want := range tc.errContains {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
+
+	t.Run("custom enum template skips built-in identifier collision check", func(t *testing.T) {
+		tmplPath := filepath.Join(t.TempDir(), "custom.tmpl")
+		require.NoError(t, os.WriteFile(tmplPath, []byte(`{{define "enum"}}// custom {{.enum.Name}}`+"\n{{end}}"), 0o600))
+
+		input := "package test\n\n// ENUM(http, HTTP)\ntype Method int\n"
+		g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+		require.NoError(t, err)
+
+		output, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "// custom Method")
+	})
+
+	nonCollidingCases := map[string]struct {
+		input   string
+		options []Option
+		wants   []string
+	}{
+		"numeric distinct case without initialisms": {
+			input: "package test\n\n// ENUM(http, HTTP)\ntype Method int\n",
+			wants: []string{"MethodHttp", "MethodHTTP"},
+		},
+		"string distinct case without initialisms": {
+			input: "package test\n\n// ENUM(Http, HTTP)\ntype Protocol string\n",
+			wants: []string{"ProtocolHttp", "ProtocolHTTP"},
+		},
+		"multiple skip placeholders with initialisms": {
+			input:   "package test\n\n// ENUM(http, _, url, _)\ntype Method int\n",
+			options: []Option{WithInitialisms("HTTP", "URL")},
+			wants:   []string{"MethodHTTP", "MethodURL"},
+		},
+		"rewritten prefix with distinct values": {
+			input:   "package test\n\n// ENUM(created)\ntype UserId int\n\n// ENUM(deleted)\ntype UserID int\n",
+			options: []Option{WithInitialisms("ID")},
+			wants:   []string{"UserIDCreated", "UserIDDeleted"},
+		},
+	}
+
+	for name, tc := range nonCollidingCases {
+		t.Run("allows "+name, func(t *testing.T) {
+			g := NewGenerator(tc.options...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			require.NoError(t, err)
+			for _, want := range tc.wants {
+				assert.Contains(t, string(output), want)
+			}
+			_, err = checkGenerated(tc.input, output, nil)
+			require.NoError(t, err)
+		})
+	}
 }
 
 // TestInitialismsInGeneration verifies initialisms are uppercased in generated const names

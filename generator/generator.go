@@ -33,13 +33,11 @@ type Generator struct {
 	BuildDate string
 	BuiltBy   string
 	GeneratorConfig
-	t                      *template.Template
-	knownTemplates         map[string]*template.Template
-	builtinTemplates       map[string]*template.Template
-	fileSet                *token.FileSet
-	userTemplateNames      []string
-	initialismReplacements map[string]string
-	initialismErr          error
+	t                 *template.Template
+	knownTemplates    map[string]*template.Template
+	builtinTemplates  map[string]*template.Template
+	fileSet           *token.FileSet
+	userTemplateNames []string
 }
 
 // Enum holds data for a discovered enum in the parsed source
@@ -88,8 +86,6 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 		userTemplateNames: make([]string, 0),
 		GeneratorConfig:   config,
 	}
-
-	g.initialismReplacements, g.initialismErr = buildInitialismReplacements(config.Initialisms)
 
 	funcs := sprig.TxtFuncMap()
 
@@ -250,8 +246,8 @@ func buildInitialismReplacements(initialisms []string) (map[string]string, error
 
 // applyInitialisms rewrites identifier tokens that match configured initialisms.
 // For example, with initialism "HTTP", token "Http" becomes "HTTP".
-func (g *Generator) applyInitialisms(name string) string {
-	if len(g.initialismReplacements) == 0 {
+func applyInitialisms(name string, replacements map[string]string) string {
+	if len(replacements) == 0 {
 		return name
 	}
 
@@ -263,7 +259,7 @@ func (g *Generator) applyInitialisms(name string) string {
 	var builder strings.Builder
 	builder.Grow(len(name))
 	for _, token := range tokens {
-		if replacement, ok := g.initialismReplacements[token]; ok {
+		if replacement, ok := replacements[token]; ok {
 			builder.WriteString(replacement)
 			continue
 		}
@@ -331,29 +327,14 @@ func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 
 // Generate does the heavy lifting for the code generation starting from the parsed AST file.
 func (g *Generator) Generate(f *ast.File) ([]byte, error) {
-	if g.initialismErr != nil {
-		return nil, g.initialismErr
+	initialismReplacements, err := buildInitialismReplacements(g.Initialisms)
+	if err != nil {
+		return nil, err
 	}
 
 	enums := g.inspect(f)
 	if len(enums) <= 0 {
 		return nil, nil
-	}
-
-	pkg := f.Name.Name
-
-	vBuff := bytes.NewBuffer([]byte{})
-	err := g.t.ExecuteTemplate(vBuff, "header", map[string]any{
-		"package":   pkg,
-		"version":   g.Version,
-		"revision":  g.Revision,
-		"buildDate": g.BuildDate,
-		"builtBy":   g.BuiltBy,
-		"buildTags": g.BuildTags,
-		"jsonpkg":   g.JSONPkg,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed writing header: %w", err)
 	}
 
 	// Make the output more consistent by iterating over sorted keys of map
@@ -363,12 +344,19 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	}
 	sort.Strings(keys)
 
-	var created int
+	type preparedEnum struct {
+		name string
+		enum *Enum
+		data map[string]any
+	}
+	prepared := make([]preparedEnum, 0, len(keys))
+	parsedEnums := make([]*Enum, 0, len(keys))
+
 	for _, name := range keys {
 		ts := enums[name]
 
 		// Parse the enum doc statement
-		enum, pErr := g.parseEnum(ts)
+		enum, pErr := g.parseEnum(ts, initialismReplacements)
 		if pErr != nil {
 			// Overflowing implicit values cannot be skipped like the other parse
 			// errors: the enum would silently go missing from the output.
@@ -392,8 +380,6 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		if err := g.validateEnum(enum, generateParse); err != nil {
 			return nil, err
 		}
-
-		created++
 
 		// Determine if error variable is needed
 		generateError := generateParse
@@ -432,22 +418,53 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"sqlNullStrEnabled": sqlMode.nullStrEnabled,
 		}
 
-		err = g.t.ExecuteTemplate(vBuff, enumTemplateName(enum.Type), data)
-		if err != nil {
-			return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q: %w", name, err)
-		}
+		prepared = append(prepared, preparedEnum{
+			name: name,
+			enum: enum,
+			data: data,
+		})
+		parsedEnums = append(parsedEnums, enum)
+	}
 
-		for _, userTemplateName := range g.userTemplateNames {
-			err = g.t.ExecuteTemplate(vBuff, userTemplateName, data)
-			if err != nil {
-				return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q, template: %v: %w", name, userTemplateName, err)
-			}
+	if len(prepared) < 1 {
+		// Don't save anything if we didn't actually generate any successful enums.
+		return nil, nil
+	}
+
+	if len(initialismReplacements) > 0 {
+		if err := g.validateUniqueIdentifiers(parsedEnums); err != nil {
+			return nil, err
 		}
 	}
 
-	if created < 1 {
-		// Don't save anything if we didn't actually generate any successful enums.
-		return nil, nil
+	pkg := f.Name.Name
+
+	vBuff := bytes.NewBuffer([]byte{})
+	err = g.t.ExecuteTemplate(vBuff, "header", map[string]any{
+		"package":   pkg,
+		"version":   g.Version,
+		"revision":  g.Revision,
+		"buildDate": g.BuildDate,
+		"builtBy":   g.BuiltBy,
+		"buildTags": g.BuildTags,
+		"jsonpkg":   g.JSONPkg,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed writing header: %w", err)
+	}
+
+	for _, item := range prepared {
+		err = g.t.ExecuteTemplate(vBuff, enumTemplateName(item.enum.Type), item.data)
+		if err != nil {
+			return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q: %w", item.name, err)
+		}
+
+		for _, userTemplateName := range g.userTemplateNames {
+			err = g.t.ExecuteTemplate(vBuff, userTemplateName, item.data)
+			if err != nil {
+				return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q, template: %v: %w", item.name, userTemplateName, err)
+			}
+		}
 	}
 
 	formatted, err := imports.Process(pkg, vBuff.Bytes(), nil)
@@ -472,7 +489,7 @@ func (g *Generator) parseFile(fileName string) (*ast.File, error) {
 }
 
 // parseEnum looks for the ENUM(x,y,z) formatted documentation from the type definition
-func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
+func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[string]string) (*Enum, error) {
 	if ts.Doc == nil {
 		return nil, errors.New("no doc on enum")
 	}
@@ -585,7 +602,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec) (*Enum, error) {
 				if !g.LeaveSnakeCase {
 					prefixedName = snakeToCamelCase(prefixedName)
 				}
-				prefixedName = g.applyInitialisms(prefixedName)
+				prefixedName = applyInitialisms(prefixedName, initialismReplacements)
 			}
 
 			// The value that follows the previous enumerator ran past the

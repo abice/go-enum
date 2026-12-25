@@ -388,7 +388,8 @@ GLOBAL OPTIONS:
 
 - `--initialism` affects generated const identifiers only. It does not modify enum string values.
 - CLI entries must be all uppercase ASCII letters; comma-separated entries and repeated flags are supported, and duplicates and empty entries are ignored.
-- Programmatic callers (`WithInitialisms` or `GeneratorConfig.Initialisms`) trim whitespace, ignore empty entries, normalize ASCII-letter entries to uppercase, and reject entries containing non-ASCII-letter characters during generation.
+- Programmatic callers (`WithInitialisms` or `GeneratorConfig.Initialisms`) are evaluated during generation: whitespace is trimmed, empty entries are ignored, ASCII-letter entries are normalized to uppercase, and entries containing non-ASCII-letter characters fail generation.
+- When initialisms are enabled, duplicate constant identifiers produced within an enum or across enums in the same file (for built-in templates) are rejected before rendering.
 - `--forcelower` and `--forceupper` control enum string values; they are separate from `--initialism`.
 - Initialism rewriting runs after `--alias` replacements and after `snake_case` to `CamelCase` conversion.
 - With `--nocamel`, `snake_case` to `CamelCase` conversion is skipped, so lowercase underscore-separated segments after the first remain lowercase and are not rewritten (title-cased segments, such as the first segment of an enum value or already title-cased segments, are still matched).

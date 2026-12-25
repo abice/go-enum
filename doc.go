@@ -39,4 +39,19 @@
 // Command to generate your enum
 //
 //	go generate ./...
+//
+// # Initialisms
+//
+// Use the --initialism flag to configure initialism(s) to keep fully uppercased
+// in generated const names (e.g., HTTP,URL,ID). Repeatable. Both repeated flags
+// and comma-separated values are supported (for example,
+// `--initialism HTTP,URL --initialism ID`); CLI entries must be all uppercase
+// ASCII letters, and duplicates and empty entries are ignored. Enum string
+// values are unchanged.
+//
+// Programmatically, configure generator.GeneratorConfig.Initialisms or pass
+// generator.WithInitialisms. Programmatic entries are evaluated during
+// generation: whitespace is trimmed, empty entries are ignored, ASCII letters
+// are normalized to uppercase, and non-ASCII-letter entries or duplicate
+// constant identifiers introduced by initialism rewriting fail generation.
 package main

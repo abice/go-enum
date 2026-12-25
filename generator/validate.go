@@ -125,3 +125,42 @@ func checkDuplicateEnumValues(enum *Enum, kind string, key func(EnumValue) any) 
 	}
 	return nil
 }
+
+// errDuplicateEnumIdentifier marks validation errors raised when two or more
+// non-skipped enumerators produce the same constant identifier.
+var errDuplicateEnumIdentifier = errors.New("duplicate enum identifier")
+
+type identifierOrigin struct {
+	enumName string
+	rawName  string
+}
+
+// validateUniqueIdentifiers rejects files in which two or more non-skipped
+// enumerators across enums rendered by built-in templates produce the same
+// constant identifier.
+func (g *Generator) validateUniqueIdentifiers(enums []*Enum) error {
+	seen := make(map[string]identifierOrigin)
+	for _, enum := range enums {
+		if !g.usesBuiltinTemplate(enum.Type) {
+			continue
+		}
+		for _, val := range enum.Values {
+			if val.Name == skipHolder {
+				continue
+			}
+			if prev, dup := seen[val.PrefixedName]; dup {
+				if prev.enumName == enum.Name {
+					return fmt.Errorf("%w: enum %q produces duplicate constant identifier %q for values %q and %q",
+						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, prev.rawName, val.RawName)
+				}
+				return fmt.Errorf("%w: enums %q and %q both produce constant identifier %q (values %q and %q)",
+					errDuplicateEnumIdentifier, prev.enumName, enum.Name, val.PrefixedName, prev.rawName, val.RawName)
+			}
+			seen[val.PrefixedName] = identifierOrigin{
+				enumName: enum.Name,
+				rawName:  val.RawName,
+			}
+		}
+	}
+	return nil
+}

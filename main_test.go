@@ -1857,4 +1857,29 @@ type Endpoint string
 			assert.True(t, os.IsNotExist(statErr), "output file should not be created for invalid initialism")
 		})
 	}
+
+	t.Run("identifier collision does not overwrite existing output", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		testFile := filepath.Join(tmpDir, "test.go")
+		outFile := filepath.Join(tmpDir, "test_enum.go")
+		sentinel := "// existing generated output\n"
+		collisionSource := "package test\n\n// ENUM(http, HTTP)\ntype Method int\n"
+		require.NoError(t, os.WriteFile(testFile, []byte(collisionSource), 0o644))
+		require.NoError(t, os.WriteFile(outFile, []byte(sentinel), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{
+			"go-enum",
+			"--file", testFile,
+			"--initialism", "HTTP",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "duplicate enum identifier")
+
+		got, readErr := os.ReadFile(outFile)
+		require.NoError(t, readErr)
+		assert.Equal(t, sentinel, string(got))
+	})
 }

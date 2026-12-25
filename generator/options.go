@@ -216,8 +216,9 @@ func WithNoParse() Option {
 
 // WithInitialisms configures initialisms whose matching identifier tokens should be
 // fully uppercased in generated const names (e.g., "HTTP" produces "HTTP" instead of "Http").
-// Programmatic entries are trimmed and normalized to uppercase ASCII letters; empty entries
-// are ignored and entries containing non-ASCII-letter characters fail generation.
+// Programmatic entries are evaluated during generation: whitespace is trimmed, empty entries
+// are ignored, ASCII letters are normalized to uppercase, and entries containing
+// non-ASCII-letter characters or resulting duplicate constant identifiers fail generation.
 func WithInitialisms(initialisms ...string) Option {
 	return func(g *GeneratorConfig) {
 		g.Initialisms = append(g.Initialisms, initialisms...)
