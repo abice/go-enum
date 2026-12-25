@@ -326,13 +326,9 @@ func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 }
 
 type preparedEnum struct {
-	name          string
-	enum          *Enum
-	sqlMode       enumSQLMode
-	generateParse bool
-	parseName     string
-	generateError bool
-	data          map[string]any
+	name string
+	enum *Enum
+	data map[string]any
 }
 
 // Generate does the heavy lifting for the code generation starting from the parsed AST file.
@@ -423,13 +419,9 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		}
 
 		prepared = append(prepared, preparedEnum{
-			name:          name,
-			enum:          enum,
-			sqlMode:       sqlMode,
-			generateParse: generateParse,
-			parseName:     parseName,
-			generateError: generateError,
-			data:          data,
+			name: name,
+			enum: enum,
+			data: data,
 		})
 	}
 
@@ -439,7 +431,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	}
 
 	if len(initialismReplacements) > 0 {
-		if err := g.validateUniqueIdentifiers(f, prepared); err != nil {
+		if err := g.validateConstantIdentifiers(f, prepared); err != nil {
 			return nil, err
 		}
 	}
@@ -459,8 +451,15 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed writing header: %w", err)
 	}
+	headerEnd := vBuff.Len()
 
-	for _, item := range prepared {
+	var itemRanges []renderedRange
+	if len(initialismReplacements) > 0 {
+		itemRanges = make([]renderedRange, len(prepared))
+	}
+
+	for i, item := range prepared {
+		start := vBuff.Len()
 		err = g.t.ExecuteTemplate(vBuff, enumTemplateName(item.enum.Type), item.data)
 		if err != nil {
 			return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q: %w", item.name, err)
@@ -471,6 +470,15 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			if err != nil {
 				return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q, template: %v: %w", item.name, userTemplateName, err)
 			}
+		}
+		if len(initialismReplacements) > 0 {
+			itemRanges[i] = renderedRange{start: start, end: vBuff.Len()}
+		}
+	}
+
+	if len(initialismReplacements) > 0 {
+		if err := g.validateRenderedHelperCollisions(pkg, prepared, vBuff.Bytes(), headerEnd, itemRanges); err != nil {
+			return nil, err
 		}
 	}
 
@@ -677,17 +685,12 @@ func enumTemplateName(enumType string) string {
 	return "enum"
 }
 
-// usesBuiltinNamedTemplate reports whether templateName is still rendered by
-// its built-in template rather than one redefined by a user template file.
-func (g *Generator) usesBuiltinNamedTemplate(templateName string) bool {
-	builtin, ok := g.builtinTemplates[templateName]
-	return ok && g.knownTemplates[templateName] == builtin
-}
-
 // usesBuiltinTemplate reports whether enumType is still rendered by the
 // built-in template rather than one redefined by a user template file.
 func (g *Generator) usesBuiltinTemplate(enumType string) bool {
-	return g.usesBuiltinNamedTemplate(enumTemplateName(enumType))
+	templateName := enumTemplateName(enumType)
+	builtin, ok := g.builtinTemplates[templateName]
+	return ok && g.knownTemplates[templateName] == builtin
 }
 
 func identifyQuoted(s string) string {

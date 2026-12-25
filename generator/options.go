@@ -219,8 +219,8 @@ func WithNoParse() Option {
 // Programmatic entries are evaluated during generation: whitespace is trimmed, empty entries
 // are ignored, ASCII letters are normalized to uppercase, and non-ASCII-letter entries fail
 // generation. When initialisms are enabled, built-in templates reject constant identifier
-// collisions within the same input file (across enums, input-file declarations, and enabled
-// generated helpers).
+// collisions within the same input file (across enums, input-file declarations, and
+// generated package-level declarations).
 func WithInitialisms(initialisms ...string) Option {
 	return func(g *GeneratorConfig) {
 		g.Initialisms = append(g.Initialisms, initialisms...)

@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"math/big"
 	"strings"
-	"text/template/parse"
 )
 
 // errDuplicateEnumValue marks the validation errors raised when two or more
@@ -172,117 +172,18 @@ func collectFileDeclNames(f *ast.File) map[string]string {
 	return decls
 }
 
-// templateInvokes reports whether the template named rootName invokes target
-// directly or transitively via {{template ...}} actions.
-func (g *Generator) templateInvokes(rootName, target string) bool {
-	return g.templateInvokesVisited(rootName, target, make(map[string]bool))
+// renderedRange tracks the byte span of a single prepared enum's rendered output
+// within the combined generation buffer.
+type renderedRange struct {
+	start int
+	end   int
 }
 
-// templateInvokesVisited walks the parse tree of rootName while tracking
-// visited template names to prevent infinite recursion on cyclic templates.
-func (g *Generator) templateInvokesVisited(rootName, target string, visited map[string]bool) bool {
-	if visited[rootName] {
-		return false
-	}
-	visited[rootName] = true
-	tmpl := g.knownTemplates[rootName]
-	if tmpl == nil || tmpl.Tree == nil || tmpl.Root == nil {
-		return false
-	}
-	return g.nodeInvokesTemplate(tmpl.Root, target, visited)
-}
-
-// nodeInvokesTemplate reports whether node or any descendant contains a
-// {{template ...}} action that reaches target.
-func (g *Generator) nodeInvokesTemplate(node parse.Node, target string, visited map[string]bool) bool {
-	if node == nil {
-		return false
-	}
-	switch n := node.(type) {
-	case *parse.ListNode:
-		if n == nil {
-			return false
-		}
-		for _, child := range n.Nodes {
-			if g.nodeInvokesTemplate(child, target, visited) {
-				return true
-			}
-		}
-	case *parse.IfNode:
-		return g.nodeInvokesTemplate(n.List, target, visited) || g.nodeInvokesTemplate(n.ElseList, target, visited)
-	case *parse.RangeNode:
-		return g.nodeInvokesTemplate(n.List, target, visited) || g.nodeInvokesTemplate(n.ElseList, target, visited)
-	case *parse.WithNode:
-		return g.nodeInvokesTemplate(n.List, target, visited) || g.nodeInvokesTemplate(n.ElseList, target, visited)
-	case *parse.TemplateNode:
-		if n.Name == target {
-			return true
-		}
-		return g.templateInvokesVisited(n.Name, target, visited)
-	}
-	return false
-}
-
-// collectGeneratedHelperNames returns the package-level helper identifiers
-// emitted by unmodified built-in templates for item based on the active flags.
-func (g *Generator) collectGeneratedHelperNames(item preparedEnum) []string {
-	n := item.enum.Name
-	hasNamesHelper := item.enum.Type == "string" || g.templateInvokes("stringer", "_go_enum_names")
-	hasValuesHelper := item.enum.Type == "string" || g.templateInvokes("stringer", "_go_enum_values")
-	var names []string
-	if item.generateError && g.usesBuiltinNamedTemplate("_go_enum_errInvalid") {
-		names = append(names, "ErrInvalid"+n)
-	}
-	if g.Names && hasNamesHelper && g.usesBuiltinNamedTemplate("_go_enum_names") {
-		names = append(names, n+"Names")
-	}
-	if g.Values && hasValuesHelper && g.usesBuiltinNamedTemplate("_go_enum_values") {
-		names = append(names, n+"Values")
-	}
-	if item.generateParse {
-		names = append(names, item.parseName+n)
-	}
-	if g.MustParse && g.usesBuiltinNamedTemplate("_go_enum_mustparse") {
-		names = append(names, "MustParse"+n)
-	}
-	if item.sqlMode.enabled {
-		if g.usesBuiltinNamedTemplate("_go_enum_errNilPtr") {
-			names = append(names, "err"+n+"NilPtr")
-		}
-		if item.enum.Type == "string" && item.sqlMode.scanInt {
-			names = append(names, "sqlInt"+n+"Map", "sqlInt"+n+"Value", "lookupSqlInt"+n)
-		}
-	}
-	if item.sqlMode.nullEnabled {
-		if g.usesBuiltinNamedTemplate("_go_enum_nullStruct") {
-			names = append(names, "Null"+n)
-		}
-		if g.usesBuiltinNamedTemplate("_go_enum_newNull") {
-			names = append(names, "NewNull"+n)
-		}
-	}
-	if item.sqlMode.nullStrEnabled && g.usesBuiltinNamedTemplate("_go_enum_nullStr") {
-		names = append(names, "Null"+n+"Str", "NewNull"+n+"Str")
-	}
-	return names
-}
-
-// validateUniqueIdentifiers rejects input files in which non-skipped enum
-// constants rendered by built-in templates collide with each other, with
-// top-level declarations in the same input file, or with enabled generated
-// package-level helpers.
-func (g *Generator) validateUniqueIdentifiers(f *ast.File, prepared []preparedEnum) error {
+// validateConstantIdentifiers rejects input files in which non-skipped enum
+// constants rendered by built-in templates collide with top-level declarations
+// in the same input file or with each other.
+func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []preparedEnum) error {
 	fileDecls := collectFileDeclNames(f)
-	generatedHelpers := make(map[string]string)
-	for _, item := range prepared {
-		if !g.usesBuiltinTemplate(item.enum.Type) {
-			continue
-		}
-		for _, helper := range g.collectGeneratedHelperNames(item) {
-			generatedHelpers[helper] = item.enum.Name
-		}
-	}
-
 	seen := make(map[string]identifierOrigin)
 	for _, item := range prepared {
 		enum := item.enum
@@ -290,16 +191,12 @@ func (g *Generator) validateUniqueIdentifiers(f *ast.File, prepared []preparedEn
 			continue
 		}
 		for _, val := range enum.Values {
-			if val.Name == skipHolder {
+			if val.Name == skipHolder || val.PrefixedName == skipHolder {
 				continue
 			}
 			if kind, dup := fileDecls[val.PrefixedName]; dup {
 				return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with existing %s %q",
 					errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, kind, val.PrefixedName)
-			}
-			if helperEnum, dup := generatedHelpers[val.PrefixedName]; dup {
-				return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q for enum %q",
-					errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, helperEnum)
 			}
 			if prev, dup := seen[val.PrefixedName]; dup {
 				if prev.enumName == enum.Name {
@@ -315,5 +212,151 @@ func (g *Generator) validateUniqueIdentifiers(f *ast.File, prepared []preparedEn
 			}
 		}
 	}
+	return nil
+}
+
+// collectRenderedHelperDecls returns top-level type, const, var, and non-method
+// function identifiers declared in f after consuming each matching built-in enum
+// constant name from ownConsts once.
+func collectRenderedHelperDecls(f *ast.File, ownConsts map[string]bool) []string {
+	var helpers []string
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if s.Name != nil && s.Name.Name != skipHolder {
+						helpers = append(helpers, s.Name.Name)
+					}
+				case *ast.ValueSpec:
+					for _, ident := range s.Names {
+						if ident == nil || ident.Name == skipHolder {
+							continue
+						}
+						if d.Tok == token.CONST && ownConsts[ident.Name] {
+							delete(ownConsts, ident.Name)
+							continue
+						}
+						helpers = append(helpers, ident.Name)
+					}
+				}
+			}
+		case *ast.FuncDecl:
+			if d.Recv == nil && d.Name != nil && d.Name.Name != skipHolder {
+				helpers = append(helpers, d.Name.Name)
+			}
+		}
+	}
+	return helpers
+}
+
+// parseRenderedSnippet wraps a rendered enum fragment in a package clause using
+// a fresh buffer so the caller's rendered slice is never mutated.
+func parseRenderedSnippet(pkg string, body []byte) (*ast.File, error) {
+	prefix := "package " + pkg + "\n"
+	src := make([]byte, len(prefix)+len(body))
+	copy(src, prefix)
+	copy(src[len(prefix):], body)
+	return parser.ParseFile(token.NewFileSet(), "enum.go", src, 0)
+}
+
+// validateRenderedHelperCollisions rejects non-skipped constants of built-in
+// enums that collide with package-level declarations actually emitted by the
+// rendered header or enum templates.
+func (g *Generator) validateRenderedHelperCollisions(pkg string, prepared []preparedEnum, rendered []byte, headerEnd int, itemRanges []renderedRange) error {
+	headerFile, headerErr := parser.ParseFile(token.NewFileSet(), "header.go", rendered[:headerEnd], 0)
+	itemFiles := make([]*ast.File, len(prepared))
+	allParsed := headerErr == nil
+	if allParsed {
+		for i, r := range itemRanges {
+			itemFile, err := parseRenderedSnippet(pkg, rendered[r.start:r.end])
+			if err != nil {
+				allParsed = false
+				break
+			}
+			itemFiles[i] = itemFile
+		}
+	}
+
+	if allParsed {
+		headerDecls := collectFileDeclNames(headerFile)
+		generatedHelpers := make(map[string]string)
+		for i, item := range prepared {
+			var ownConsts map[string]bool
+			if g.usesBuiltinTemplate(item.enum.Type) {
+				ownConsts = make(map[string]bool, len(item.enum.Values))
+				for _, val := range item.enum.Values {
+					if val.Name == skipHolder || val.PrefixedName == skipHolder {
+						continue
+					}
+					ownConsts[val.PrefixedName] = true
+				}
+			}
+			for _, helper := range collectRenderedHelperDecls(itemFiles[i], ownConsts) {
+				if _, exists := generatedHelpers[helper]; !exists {
+					generatedHelpers[helper] = item.enum.Name
+				}
+			}
+		}
+
+		for _, item := range prepared {
+			enum := item.enum
+			if !g.usesBuiltinTemplate(enum.Type) {
+				continue
+			}
+			for _, val := range enum.Values {
+				if val.Name == skipHolder || val.PrefixedName == skipHolder {
+					continue
+				}
+				if kind, dup := headerDecls[val.PrefixedName]; dup {
+					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated header %s %q",
+						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, kind, val.PrefixedName)
+				}
+				if helperEnum, dup := generatedHelpers[val.PrefixedName]; dup {
+					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q for enum %q",
+						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, helperEnum)
+				}
+			}
+		}
+		return nil
+	}
+
+	if fullFile, err := parser.ParseFile(token.NewFileSet(), "generated.go", rendered, 0); err == nil {
+		allOwnConsts := make(map[string]bool)
+		for _, item := range prepared {
+			if !g.usesBuiltinTemplate(item.enum.Type) {
+				continue
+			}
+			for _, val := range item.enum.Values {
+				if val.Name == skipHolder || val.PrefixedName == skipHolder {
+					continue
+				}
+				allOwnConsts[val.PrefixedName] = true
+			}
+		}
+
+		generatedHelpers := make(map[string]bool)
+		for _, helper := range collectRenderedHelperDecls(fullFile, allOwnConsts) {
+			generatedHelpers[helper] = true
+		}
+
+		for _, item := range prepared {
+			enum := item.enum
+			if !g.usesBuiltinTemplate(enum.Type) {
+				continue
+			}
+			for _, val := range enum.Values {
+				if val.Name == skipHolder || val.PrefixedName == skipHolder {
+					continue
+				}
+				if generatedHelpers[val.PrefixedName] {
+					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q",
+						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName)
+				}
+			}
+		}
+	}
+	// Let imports.Process report syntax errors from invalid rendered output.
 	return nil
 }

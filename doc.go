@@ -55,6 +55,6 @@
 // are normalized to uppercase, and non-ASCII-letter entries fail generation.
 // When initialisms are enabled, built-in templates reject constant identifier
 // collisions within the same input file (including collisions across enums,
-// with input-file package-level declarations, or with enabled generated
-// helpers); cross-file collisions within the same package are not checked.
+// with input-file package-level declarations, or with generated package-level
+// declarations); cross-file collisions within the same package are not checked.
 package main

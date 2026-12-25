@@ -2643,7 +2643,7 @@ type Plain int
 }
 
 // TestInitialismsIdentifierCollisions verifies that intra-enum and cross-enum constant
-// identifier collisions introduced by initialism rewriting are rejected before rendering,
+// identifier collisions introduced by initialism rewriting are rejected during generation,
 // while custom template overrides and non-colliding declarations continue to succeed.
 func TestInitialismsIdentifierCollisions(t *testing.T) {
 	collisionCases := map[string]struct {
@@ -2957,6 +2957,130 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			_, err = checkGenerated(input, output, nil)
 			require.NoError(t, err)
 		})
+
+		conditionalNamesTmpl := filepath.Join(tmpDir, "stringer_if_names.tmpl")
+		require.NoError(t, os.WriteFile(conditionalNamesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"names\"\n{{if not .noparse}}{{template \"_go_enum_names\" .}}{{end}}\n{{end}}"), 0o600))
+
+		conditionalValuesTmpl := filepath.Join(tmpDir, "stringer_if_values.tmpl")
+		require.NoError(t, os.WriteFile(conditionalValuesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"values\"\n{{if not .noparse}}{{template \"_go_enum_values\" .}}{{end}}\n{{end}}"), 0o600))
+
+		rangeInactiveValuesTmpl := filepath.Join(tmpDir, "stringer_range_inactive_values.tmpl")
+		require.NoError(t, os.WriteFile(rangeInactiveValuesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"values\"\n{{range (list)}}{{template \"_go_enum_values\" .}}{{end}}\n{{end}}"), 0o600))
+
+		rangeActiveValuesTmpl := filepath.Join(tmpDir, "stringer_range_active_values.tmpl")
+		require.NoError(t, os.WriteFile(rangeActiveValuesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"values\"\n{{range (list .)}}{{template \"_go_enum_values\" .}}{{end}}\n{{end}}"), 0o600))
+
+		withInactiveNamesTmpl := filepath.Join(tmpDir, "stringer_with_inactive_names.tmpl")
+		require.NoError(t, os.WriteFile(withInactiveNamesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"names\"\n{{with false}}{{template \"_go_enum_names\" .}}{{end}}\n{{end}}"), 0o600))
+
+		withActiveNamesTmpl := filepath.Join(tmpDir, "stringer_with_active_names.tmpl")
+		require.NoError(t, os.WriteFile(withActiveNamesTmpl, []byte("{{define \"stringer\"}}const _HTTPName = \"names\"\n{{with .}}{{template \"_go_enum_names\" .}}{{end}}\n{{end}}"), 0o600))
+
+		redeclareNamesTmpl := filepath.Join(tmpDir, "redeclare_names.tmpl")
+		require.NoError(t, os.WriteFile(redeclareNamesTmpl, []byte("{{define \"_go_enum_names\"}}func {{.enum.Name}}Names() []string { return nil }\n{{end}}"), 0o600))
+
+		customHeaderTmpl := filepath.Join(tmpDir, "custom_header.tmpl")
+		require.NoError(t, os.WriteFile(customHeaderTmpl, []byte("{{define \"header\"}}package {{.package}}\nconst HTTP = 1\n{{end}}"), 0o600))
+
+		conditionalAllowedCases := map[string]struct {
+			input      string
+			options    []Option
+			wantConst  string
+			forbidFunc string
+		}{
+			"inactive if branch omits _go_enum_names": {
+				input:      "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:    []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(conditionalNamesTmpl)},
+				wantConst:  "HTTPNames",
+				forbidFunc: "func HTTPNames(",
+			},
+			"inactive if branch omits _go_enum_values": {
+				input:      "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:    []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(conditionalValuesTmpl)},
+				wantConst:  "HTTPValues",
+				forbidFunc: "func HTTPValues(",
+			},
+			"inactive range branch omits _go_enum_values": {
+				input:      "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:    []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(rangeInactiveValuesTmpl)},
+				wantConst:  "HTTPValues",
+				forbidFunc: "func HTTPValues(",
+			},
+			"inactive with branch omits _go_enum_names": {
+				input:      "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:    []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(withInactiveNamesTmpl)},
+				wantConst:  "HTTPNames",
+				forbidFunc: "func HTTPNames(",
+			},
+		}
+
+		for name, tc := range conditionalAllowedCases {
+			t.Run(name, func(t *testing.T) {
+				g := NewGenerator(tc.options...)
+				f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+				require.NoError(t, err)
+
+				output, err := g.Generate(f)
+				require.NoError(t, err)
+				outputStr := string(output)
+				assert.Contains(t, outputStr, tc.wantConst)
+				assert.NotContains(t, outputStr, tc.forbidFunc)
+				_, err = checkGenerated(tc.input, output, nil)
+				require.NoError(t, err)
+			})
+		}
+
+		conditionalRejectedCases := map[string]struct {
+			input       string
+			options     []Option
+			errContains []string
+		}{
+			"active if branch emits _go_enum_names": {
+				input:       "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:     []Option{WithNames(), WithInitialisms("HTTP"), WithTemplates(conditionalNamesTmpl)},
+				errContains: []string{`"HTTPNames"`},
+			},
+			"active if branch emits _go_enum_values": {
+				input:       "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:     []Option{WithValues(), WithInitialisms("HTTP"), WithTemplates(conditionalValuesTmpl)},
+				errContains: []string{`"HTTPValues"`},
+			},
+			"active range branch emits _go_enum_values": {
+				input:       "package test\n\n// ENUM(values)\ntype HTTP int\n",
+				options:     []Option{WithValues(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(rangeActiveValuesTmpl)},
+				errContains: []string{`"HTTPValues"`},
+			},
+			"active with branch emits _go_enum_names": {
+				input:       "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:     []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(withActiveNamesTmpl)},
+				errContains: []string{`"HTTPNames"`},
+			},
+			"overridden _go_enum_names still declaring HTTPNames": {
+				input:       "package test\n\n// ENUM(names)\ntype HTTP int\n",
+				options:     []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(redeclareNamesTmpl)},
+				errContains: []string{`"HTTPNames"`},
+			},
+			"custom header const collides with rewritten constant": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(customHeaderTmpl)},
+				errContains: []string{"generated header const declaration", `"HTTP"`},
+			},
+		}
+
+		for name, tc := range conditionalRejectedCases {
+			t.Run(name, func(t *testing.T) {
+				g := NewGenerator(tc.options...)
+				f, err := parser.ParseFile(g.fileSet, "test.go", tc.input, parser.ParseComments)
+				require.NoError(t, err)
+
+				output, err := g.Generate(f)
+				require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.Nil(t, output)
+				for _, want := range tc.errContains {
+					assert.Contains(t, err.Error(), want)
+				}
+			})
+		}
 	})
 }
 
