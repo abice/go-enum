@@ -3007,6 +3007,12 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 		customHeaderTmpl := filepath.Join(tmpDir, "custom_header.tmpl")
 		require.NoError(t, os.WriteFile(customHeaderTmpl, []byte("{{define \"header\"}}package {{.package}}\nconst HTTP = 1\n{{end}}"), 0o600))
 
+		usedHeaderImportTmpl := filepath.Join(tmpDir, "used_header_import.tmpl")
+		require.NoError(t, os.WriteFile(usedHeaderImportTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nvar _ = HTTP.MethodGet\n{{end}}"), 0o600))
+
+		unusedHeaderImportTmpl := filepath.Join(tmpDir, "unused_header_import.tmpl")
+		require.NoError(t, os.WriteFile(unusedHeaderImportTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\n{{end}}"), 0o600))
+
 		conditionalAllowedCases := map[string]struct {
 			input      string
 			options    []Option
@@ -3036,6 +3042,12 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 				options:    []Option{WithNames(), WithNoParse(), WithInitialisms("HTTP"), WithTemplates(withInactiveNamesTmpl)},
 				wantConst:  "HTTPNames",
 				forbidFunc: "func HTTPNames(",
+			},
+			"unused custom header import alias removed by goimports": {
+				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(unusedHeaderImportTmpl)},
+				wantConst:  "HTTP",
+				forbidFunc: "import HTTP",
 			},
 		}
 
@@ -3089,6 +3101,11 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
 				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(customHeaderTmpl)},
 				errContains: []string{"generated header const declaration", `"HTTP"`},
+			},
+			"used custom header import alias collides with rewritten constant": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(usedHeaderImportTmpl)},
+				errContains: []string{"generated header import declaration", `"HTTP"`},
 			},
 		}
 

@@ -232,6 +232,21 @@ func findRenderedItemIndex(offset int, itemRanges []renderedRange) int {
 	return -1
 }
 
+// collectSelectorQualifiers returns the set of identifier names used as the
+// qualifier of an exported selector expression (e.g., pkg.Exported) in f.
+func collectSelectorQualifiers(f *ast.File) map[string]bool {
+	quals := make(map[string]bool)
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if ident, ok := sel.X.(*ast.Ident); ok && ast.IsExported(sel.Sel.Name) {
+				quals[ident.Name] = true
+			}
+		}
+		return true
+	})
+	return quals
+}
+
 // validateRenderedHelperCollisions rejects non-skipped constants of built-in
 // enums that collide with package-level declarations actually emitted in the
 // complete rendered output file.
@@ -282,6 +297,25 @@ func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, re
 					owner = prepared[itemIdx].enum.Name
 				}
 				generatedHelpers[ident.Name] = owner
+			}
+		}
+
+		hasNamedImport := false
+		for _, imp := range fullFile.Imports {
+			if imp.Name != nil && imp.Name.Name != skipHolder && imp.Name.Name != "." {
+				hasNamedImport = true
+				break
+			}
+		}
+		if hasNamedImport {
+			usedQuals := collectSelectorQualifiers(fullFile)
+			for _, imp := range fullFile.Imports {
+				if imp.Name == nil || imp.Name.Name == skipHolder || imp.Name.Name == "." {
+					continue
+				}
+				if usedQuals[imp.Name.Name] {
+					recordDecl(imp.Name, "import declaration", false)
+				}
 			}
 		}
 
