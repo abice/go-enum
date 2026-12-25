@@ -2496,6 +2496,10 @@ func TestInitialismParsing(t *testing.T) {
 			input: []string{"Ü"},
 			err:   `invalid initialism "Ü": must be all uppercase ASCII letters`,
 		},
+		"invalid entry after valid entries": {
+			input: []string{"HTTP", "URL, H2 ,ID"},
+			err:   `invalid initialism "H2": must be all uppercase ASCII letters`,
+		},
 		"empty entries ignored": {
 			input:  []string{"HTTP,,URL"},
 			result: []string{"HTTP", "URL"},
@@ -2506,8 +2510,8 @@ func TestInitialismParsing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			result, err := ParseInitialisms(tc.input)
 			if tc.err != "" {
-				require.Error(t, err)
 				require.EqualError(t, err, tc.err)
+				assert.Nil(t, result)
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, tc.result, result)
@@ -2581,13 +2585,16 @@ type Plain int
 	for constructorName, constructor := range constructors {
 		t.Run(constructorName, func(t *testing.T) {
 			t.Run("valid trimmed and empty entries", func(t *testing.T) {
-				g := constructor([]string{"  http  ", "", "   "})
+				initialisms := []string{"  http  ", "", "   ", "HTTP"}
+				g := constructor(initialisms)
 				f, err := parser.ParseFile(g.fileSet, "test.go", enumInput, parser.ParseComments)
 				require.NoError(t, err)
 
 				output, err := g.Generate(f)
 				require.NoError(t, err)
 				assert.Contains(t, string(output), "MethodHTTP")
+				assert.Equal(t, []string{"  http  ", "", "   ", "HTTP"}, initialisms)
+				assert.Equal(t, []string{"  http  ", "", "   ", "HTTP"}, g.Initialisms)
 				_, err = checkGenerated(enumInput, output, nil)
 				require.NoError(t, err)
 			})
@@ -2749,7 +2756,7 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 		"rewritten constant collides with second name in grouped var declaration": {
 			input:       "package test\n\nvar (\n\tother, MethodHTTP int\n)\n\n// ENUM(http)\ntype Method int\n",
 			options:     []Option{WithInitialisms("HTTP")},
-			errContains: []string{"var declaration", `"MethodHTTP"`},
+			errContains: []string{"var declaration", `"MethodHTTP"`, `"http"`},
 		},
 		"rewritten constant collides with explicit import alias in input file": {
 			input:       "package test\n\nimport HTTP \"net/http\"\n\n// ENUM(http)\ntype Method int\n",
@@ -3013,6 +3020,18 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 		unusedHeaderImportTmpl := filepath.Join(tmpDir, "unused_header_import.tmpl")
 		require.NoError(t, os.WriteFile(unusedHeaderImportTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\n{{end}}"), 0o600))
 
+		shadowLocalVarImportTmpl := filepath.Join(tmpDir, "shadow_local_var_import.tmpl")
+		require.NoError(t, os.WriteFile(shadowLocalVarImportTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe() {\n\tHTTP := struct{ MethodGet string }{}\n\t_ = HTTP.MethodGet\n}\n{{end}}"), 0o600))
+
+		shadowParamRangeTypeSwitchTmpl := filepath.Join(tmpDir, "shadow_param_range_typeswitch.tmpl")
+		require.NoError(t, os.WriteFile(shadowParamRangeTypeSwitchTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe(HTTP struct{ MethodGet string }) {\n\t_ = HTTP.MethodGet\n}\nfunc probeRange(items []struct{ MethodGet string }) {\n\tfor _, HTTP := range items {\n\t\t_ = HTTP.MethodGet\n\t}\n}\nfunc probeTypeSwitch(x any) {\n\tswitch HTTP := x.(type) {\n\tcase struct{ MethodGet string }:\n\t\t_ = HTTP.MethodGet\n\t}\n}\n{{end}}"), 0o600))
+
+		rhsImportBeforeBindTmpl := filepath.Join(tmpDir, "rhs_import_before_bind.tmpl")
+		require.NoError(t, os.WriteFile(rhsImportBeforeBindTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe() {\n\tHTTP := HTTP.MethodGet\n\t_ = HTTP\n}\n{{end}}"), 0o600))
+
+		outerBlockImportRefTmpl := filepath.Join(tmpDir, "outer_block_import_ref.tmpl")
+		require.NoError(t, os.WriteFile(outerBlockImportRefTmpl, []byte("{{define \"header\"}}package {{.package}}\nimport HTTP \"net/http\"\nfunc probe() {\n\t{\n\t\tHTTP := struct{ MethodGet string }{}\n\t\t_ = HTTP.MethodGet\n\t}\n\t_ = HTTP.MethodGet\n}\n{{end}}"), 0o600))
+
 		conditionalAllowedCases := map[string]struct {
 			input      string
 			options    []Option
@@ -3046,6 +3065,18 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			"unused custom header import alias removed by goimports": {
 				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
 				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(unusedHeaderImportTmpl)},
+				wantConst:  "HTTP",
+				forbidFunc: "import HTTP",
+			},
+			"unused custom header import shadowed by local variable": {
+				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowLocalVarImportTmpl)},
+				wantConst:  "HTTP",
+				forbidFunc: "import HTTP",
+			},
+			"unused custom header import shadowed by param range and type switch": {
+				input:      "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:    []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(shadowParamRangeTypeSwitchTmpl)},
 				wantConst:  "HTTP",
 				forbidFunc: "import HTTP",
 			},
@@ -3107,6 +3138,16 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(usedHeaderImportTmpl)},
 				errContains: []string{"generated header import declaration", `"HTTP"`},
 			},
+			"custom header import used on RHS before short declaration binding": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(rhsImportBeforeBindTmpl)},
+				errContains: []string{"generated header import declaration", `"HTTP"`},
+			},
+			"custom header import used in outer block after inner block shadow": {
+				input:       "package test\n\n// ENUM(http)\ntype Method int\n",
+				options:     []Option{WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(outerBlockImportRefTmpl)},
+				errContains: []string{"generated header import declaration", `"HTTP"`},
+			},
 		}
 
 		for name, tc := range conditionalRejectedCases {
@@ -3124,6 +3165,58 @@ func TestInitialismsIdentifierCollisions(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestInitialismCollisionsInCombinedTemplateOutput covers custom template
+// fragments that only form valid Go when rendered together.
+func TestInitialismCollisionsInCombinedTemplateOutput(t *testing.T) {
+	const input = `package test
+
+// ENUM(ready)
+type Alpha string
+
+// ENUM(http)
+type Method int
+`
+	for _, tc := range []struct {
+		name      string
+		helper    string
+		collision bool
+	}{
+		{name: "rejects duplicate constant", helper: "MethodHTTP", collision: true},
+		{name: "allows distinct constant", helper: "AlphaReady"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The header opens a constant block and the custom string enum
+			// template completes it before the built-in numeric enum is rendered.
+			tmpl := fmt.Sprintf(`{{define "header"}}package {{.package}}
+const (
+{{end}}
+{{define "enum_string"}}%s Alpha = "ready"
+)
+{{end}}`, tc.helper)
+			tmplPath := filepath.Join(t.TempDir(), "combined.tmpl")
+			require.NoError(t, os.WriteFile(tmplPath, []byte(tmpl), 0o600))
+
+			g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(tmplPath))
+			f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
+			require.NoError(t, err)
+
+			output, err := g.Generate(f)
+			if tc.collision {
+				require.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.ErrorContains(t, err, `collides with generated helper "MethodHTTP"`)
+				assert.Nil(t, output)
+				return
+			}
+			require.NoError(t, err)
+			constants := generatedConstants(t, input, output)
+			require.Contains(t, constants, "AlphaReady")
+			require.Contains(t, constants, "MethodHTTP")
+			assert.Equal(t, "ready", constant.StringVal(constants["AlphaReady"]))
+			assert.Equal(t, "0", constants["MethodHTTP"].ExactString())
+		})
+	}
 }
 
 // TestInitialismsWithSplitTemplateDeclarations checks the complete output when
