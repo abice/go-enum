@@ -39,7 +39,7 @@ Rules:
 - `--file, -f <path>` — input file(s) or `*` globs (repeatable; env `$GOFILE`, required)
 - `--marshal` — `MarshalText`, `UnmarshalText`, `AppendText` (used by `encoding/json`); also `MarshalJSON`/`UnmarshalJSON` and `Set bool` on `Null<Enum>`/`Null<Enum>Str`
 - `--jsonpkg <pkg>` — custom JSON package import for `Null<Enum>` JSON methods (default `encoding/json`)
-- `--sql` — `Scan` and `Value` (writes string)
+- `--sql` — `Scan` and `Value` (writes string; on `string` enums, `--sqlint`/`--sqlnullint` take precedence and write `int64`)
 - `--sqlint` — `string` enums only: `Scan` and `Value` storing integer IDs in SQL (no effect on numeric enums alone)
 - `--sqlnullstr` — `Scan`/`Value` plus `Null<Enum>` writing string (`Null<Enum>Str` when combined with `--sqlnullint`)
 - `--sqlnullint` — `Scan`/`Value` plus `Null<Enum>` writing `int64`
@@ -49,7 +49,7 @@ Rules:
 - `--names` — `<Enum>Names() []string` and lists valid names in `ErrInvalid<Enum>`
 - `--values` — `<Enum>Values() []<Enum>`
 - `--mustparse` — `MustParse<Enum>(name string) <Enum>` (panics on invalid; incompatible with `--noparse`)
-- `--noparse` — omits exported `Parse<Enum>` (emits unexported `parse<Enum>` if required by `--marshal`, `--sql`, or `--flag`)
+- `--noparse` — omits exported `Parse<Enum>` (emits unexported `parse<Enum>` and `ErrInvalid<Enum>` if required by `--marshal`, `--flag`, `--sql`, `--sqlnullstr`, `--sqlnullint`, or `--sqlint` on `string` enums)
 - `--ptr` — `(x <Enum>) Ptr() *<Enum>`
 - `--flag` — `Set`, `Get`, `Type` (`flag.Value`, `flag.Getter`, `pflag.Value`)
 - `--noprefix` / `--prefix <str>` — drop `<Enum>` prefix or prepend `<str>` (combine both to replace prefix)
@@ -60,7 +60,7 @@ Rules:
 - `--nocomments` — omit auto-generated constant doc comments (keeps inline user comments)
 - `--buildtag, -b <tag>` — add `//go:build <tag>` lines (repeatable)
 - `--output-suffix <sfx>` — replace `_enum` filename suffix (`.go` always appended)
-- `--template, -t <path>` — extra Go `text/template` file(s), executed alphabetically per enum
+- `--template, -t <path>` — extra Go `text/template` file(s), executed alphabetically per enum (except a custom `header` template override, which runs once per file with header keys only; see `README.md`)
 
 ## Flag Recipes
 
@@ -110,7 +110,7 @@ func (x X) IsValid() bool             // true iff x is a declared non-skipped va
 
 // Default (omitted when --noparse is set with no parse-dependent flags):
 var ErrInvalidX error                 // sentinel error; check with errors.Is(err, ErrInvalidX)
-func ParseX(name string) (X, error)   // wraps ErrInvalidX; unexported parseX if --noparse + marshal/sql/flag
+func ParseX(name string) (X, error)   // wraps ErrInvalidX; unexported parseX if --noparse + marshal/flag/sql/sqlnullstr/sqlnullint or string --sqlint
 
 // --mustparse (incompatible with --noparse):
 func MustParseX(name string) X
@@ -165,7 +165,7 @@ func (n *NullXStr) UnmarshalJSON(b []byte) error
 - Parse function is `ParseX(s)` (and `MustParseX(s)` with `--mustparse`), NOT `XFromString`, `FromString`, or `Parse`.
 - Listing functions are package-level `XNames()` and `XValues()`, NOT methods `x.Names()` or `x.Values()`.
 - `--marshal` generates `MarshalText`/`UnmarshalText`/`AppendText` on `X`, NOT `MarshalJSON`/`UnmarshalJSON` on `X` (`MarshalJSON`/`UnmarshalJSON` are generated on `NullX`/`NullXStr`).
-- `--sqlint` applies only to `string` enums. On numeric enums, `--sqlnullint` alone makes both `X.Value()` and `NullX.Value()` write `int64`; combining `--sqlnullint` with `--sql` or `--sqlnullstr` keeps `X.Value()` writing strings while `NullX.Value()` writes `int64`.
+- `--sqlint` applies only to `string` enums; on `string` enums, `--sqlint` or `--sqlnullint` takes precedence over `--sql`/`--sqlnullstr` and makes `X.Value()` write `int64` (use `NullXStr` for nullable text when both nullable flags are set). On numeric enums, `--sqlnullint` alone makes both `X.Value()` and `NullX.Value()` write `int64`, while combining `--sqlnullint` with `--sql` or `--sqlnullstr` keeps `X.Value()` writing strings and `NullX.Value()` writing `int64`.
 - `--forcelower` and `--forceupper` apply only to numeric enums; for `string` enums, write the desired casing directly in `ENUM(...)`.
 - `--noparse` and `--mustparse` are incompatible and return an error.
 

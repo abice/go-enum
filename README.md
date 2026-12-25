@@ -361,7 +361,7 @@ Paste this snippet into your project's `AGENTS.md` or `CLAUDE.md` (see [`llms.tx
 - If `go-enum` is not yet a tool dependency in `go.mod`, add it with `go get -tool github.com/abice/go-enum@latest`.
 - Run `go generate ./...` after adding or modifying any `ENUM(...)` declaration or `//go:generate` flags.
 - Never hand-edit generated `*_enum.go` files; update the source declaration and re-run `go generate ./...`.
-- Use the generated API (`Parse<Enum>`, `String()`, `IsValid()`, `ErrInvalid<Enum>`, and flag-enabled helpers) rather than writing manual switches or guessing names like `<Enum>FromString`.
+- Use the generated API (`String()`, `IsValid()`, plus `Parse<Enum>`/`ErrInvalid<Enum>` unless `--noparse` and other flag-enabled helpers) rather than writing manual switches or guessing names like `<Enum>FromString`.
 ```
 
 ## Command options
