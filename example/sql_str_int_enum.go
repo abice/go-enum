@@ -112,22 +112,30 @@ func (x *GreekGod) Scan(value any) (err error) {
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		*x, err = lookupSqlIntGreekGod(v)
-	case string:
-		*x, err = ParseGreekGod(v)
-		if err != nil {
-			if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
-				*x, err = lookupSqlIntGreekGod(val)
-			} else if errors.Is(parseErr, strconv.ErrRange) {
-				return parseErr
-			}
+		if parsed, lookupErr := lookupSqlIntGreekGod(v); lookupErr == nil {
+			*x = parsed
+		} else {
+			err = lookupErr
 		}
+	case string:
+		if parsed, parseErr := ParseGreekGod(v); parseErr == nil {
+			*x = parsed
+			return nil
+		} else {
+			err = parseErr
+		}
+		if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
+			return x.Scan(val)
+		} else if errors.Is(parseErr, strconv.ErrRange) {
+			return parseErr
+		}
+		return err
 	case []byte:
 		return x.Scan(string(v))
 	case GreekGod:
 		*x = v
 	case int:
-		*x, err = lookupSqlIntGreekGod(int64(v))
+		return x.Scan(int64(v))
 	case *GreekGod:
 		if v == nil {
 			return errGreekGodNilPtr
@@ -139,22 +147,22 @@ func (x *GreekGod) Scan(value any) (err error) {
 		if v > math.MaxInt64 {
 			return strconv.ErrRange
 		}
-		*x, err = lookupSqlIntGreekGod(int64(v))
+		return x.Scan(int64(v))
 	case *int:
 		if v == nil {
 			return errGreekGodNilPtr
 		}
-		*x, err = lookupSqlIntGreekGod(int64(*v))
+		return x.Scan(int64(*v))
 	case *int64:
 		if v == nil {
 			return errGreekGodNilPtr
 		}
-		*x, err = lookupSqlIntGreekGod(*v)
+		return x.Scan(*v)
 	case float64: // json marshals everything as a float64 if it's a number
 		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
 			return strconv.ErrRange
 		}
-		*x, err = lookupSqlIntGreekGod(int64(v))
+		return x.Scan(int64(v))
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errGreekGodNilPtr
@@ -164,7 +172,7 @@ func (x *GreekGod) Scan(value any) (err error) {
 		if v == nil {
 			return errGreekGodNilPtr
 		}
-		return x.Scan(*v)
+		return x.Scan(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errGreekGodNilPtr
@@ -321,22 +329,30 @@ func (x *GreekGodCustom) Scan(value any) (err error) {
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		*x, err = lookupSqlIntGreekGodCustom(v)
-	case string:
-		*x, err = ParseGreekGodCustom(v)
-		if err != nil {
-			if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
-				*x, err = lookupSqlIntGreekGodCustom(val)
-			} else if errors.Is(parseErr, strconv.ErrRange) {
-				return parseErr
-			}
+		if parsed, lookupErr := lookupSqlIntGreekGodCustom(v); lookupErr == nil {
+			*x = parsed
+		} else {
+			err = lookupErr
 		}
+	case string:
+		if parsed, parseErr := ParseGreekGodCustom(v); parseErr == nil {
+			*x = parsed
+			return nil
+		} else {
+			err = parseErr
+		}
+		if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
+			return x.Scan(val)
+		} else if errors.Is(parseErr, strconv.ErrRange) {
+			return parseErr
+		}
+		return err
 	case []byte:
 		return x.Scan(string(v))
 	case GreekGodCustom:
 		*x = v
 	case int:
-		*x, err = lookupSqlIntGreekGodCustom(int64(v))
+		return x.Scan(int64(v))
 	case *GreekGodCustom:
 		if v == nil {
 			return errGreekGodCustomNilPtr
@@ -348,22 +364,22 @@ func (x *GreekGodCustom) Scan(value any) (err error) {
 		if v > math.MaxInt64 {
 			return strconv.ErrRange
 		}
-		*x, err = lookupSqlIntGreekGodCustom(int64(v))
+		return x.Scan(int64(v))
 	case *int:
 		if v == nil {
 			return errGreekGodCustomNilPtr
 		}
-		*x, err = lookupSqlIntGreekGodCustom(int64(*v))
+		return x.Scan(int64(*v))
 	case *int64:
 		if v == nil {
 			return errGreekGodCustomNilPtr
 		}
-		*x, err = lookupSqlIntGreekGodCustom(*v)
+		return x.Scan(*v)
 	case float64: // json marshals everything as a float64 if it's a number
 		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
 			return strconv.ErrRange
 		}
-		*x, err = lookupSqlIntGreekGodCustom(int64(v))
+		return x.Scan(int64(v))
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errGreekGodCustomNilPtr
@@ -373,7 +389,7 @@ func (x *GreekGodCustom) Scan(value any) (err error) {
 		if v == nil {
 			return errGreekGodCustomNilPtr
 		}
-		return x.Scan(*v)
+		return x.Scan(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errGreekGodCustomNilPtr

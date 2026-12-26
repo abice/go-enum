@@ -950,4 +950,237 @@ func TestNullShadowScan(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("string_enum_no_shadow_and_preserve_receiver", func(t *testing.T) {
+		const src = `package shadowstr
+
+// ENUM(Zero=1, One=2)
+type value string
+
+// ENUM(Zero=1, One=2)
+type v string
+
+// ENUM(Zero=1, One=2)
+type err string
+
+// ENUM(Zero=1, One=2)
+type x string
+
+// ENUM(Zero=1, One=2)
+type parsed string
+
+// ENUM(Zero=1, One=2)
+type val string
+`
+		const testSrc = `package shadowstr
+
+import (
+	"errors"
+	"math"
+	"strconv"
+	"testing"
+)
+
+func checkStrEnum[T interface {
+	~string
+}](t *testing.T, name string, zero, one T, scan func(*T, any) error, nilPtrErr error, scanInt bool) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		strZero := "Zero"
+		strBogus := "bogus"
+
+		dst := one
+		if err := scan(&dst, nil); err != nil || dst != "" {
+			t.Fatalf("Scan(nil) = %q, %v; want \"\", nil", dst, err)
+		}
+		if err := scan(&dst, "Zero"); err != nil || dst != zero {
+			t.Fatalf("Scan(\"Zero\") = %q, %v; want %q, nil", dst, err, zero)
+		}
+		if err := scan(&dst, []byte("One")); err != nil || dst != one {
+			t.Fatalf("Scan([]byte(\"One\")) = %q, %v; want %q, nil", dst, err, one)
+		}
+		if err := scan(&dst, &strZero); err != nil || dst != zero {
+			t.Fatalf("Scan(&strZero) = %q, %v; want %q, nil", dst, err, zero)
+		}
+
+		dst = one
+		if err := scan(&dst, (*string)(nil)); !errors.Is(err, nilPtrErr) || dst != one {
+			t.Fatalf("Scan((*string)(nil)) = %q, %v; want %q, %v", dst, err, one, nilPtrErr)
+		}
+		for label, input := range map[string]any{
+			"bogus string": "bogus",
+			"bogus bytes":  []byte("bogus"),
+			"bogus ptr":    &strBogus,
+			"invalid type": true,
+		} {
+			dst = one
+			if err := scan(&dst, input); err == nil || dst != one {
+				t.Fatalf("Scan(%s) = %q, %v; want error and unchanged receiver %q", label, dst, err, one)
+			}
+		}
+
+		if scanInt {
+			intOne := 1
+			int64Two := int64(2)
+			uintOne := uint(1)
+			uint64Two := uint64(2)
+			float64One := float64(1)
+
+			for _, tc := range []struct {
+				label string
+				input any
+				want  T
+			}{
+				{"int64(2)", int64(2), one},
+				{"int(1)", int(1), zero},
+				{"uint(2)", uint(2), one},
+				{"uint64(1)", uint64(1), zero},
+				{"float64(2)", float64(2), one},
+				{"string 1", "1", zero},
+				{"bytes 2", []byte("2"), one},
+				{"*int", &intOne, zero},
+				{"*int64", &int64Two, one},
+				{"*uint", &uintOne, zero},
+				{"*uint64", &uint64Two, one},
+				{"*float64", &float64One, zero},
+			} {
+				dst = ""
+				if err := scan(&dst, tc.input); err != nil || dst != tc.want {
+					t.Fatalf("Scan(%s) = %q, %v; want %q, nil", tc.label, dst, err, tc.want)
+				}
+			}
+
+			for _, tc := range []struct {
+				label   string
+				input   any
+				wantErr error
+			}{
+				{"int64(999)", int64(999), nil},
+				{"int(999)", int(999), nil},
+				{"string 999", "999", nil},
+				{"bytes 999", []byte("999"), nil},
+				{"string overflow", "99999999999999999999999", strconv.ErrRange},
+				{"float64(1.5)", float64(1.5), strconv.ErrRange},
+				{"uint64 overflow", uint64(math.MaxInt64) + 1, strconv.ErrRange},
+				{"(*int)(nil)", (*int)(nil), nilPtrErr},
+				{"(*int64)(nil)", (*int64)(nil), nilPtrErr},
+				{"(*uint)(nil)", (*uint)(nil), nilPtrErr},
+				{"(*uint64)(nil)", (*uint64)(nil), nilPtrErr},
+				{"(*float64)(nil)", (*float64)(nil), nilPtrErr},
+			} {
+				dst = one
+				err := scan(&dst, tc.input)
+				if err == nil || dst != one {
+					t.Fatalf("Scan(%s) = %q, %v; want error and unchanged receiver %q", tc.label, dst, err, one)
+				}
+				if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+					t.Fatalf("Scan(%s) err = %v; want %v", tc.label, err, tc.wantErr)
+				}
+			}
+		}
+	})
+}
+
+func TestShadowStrScan(t *testing.T) {
+	const scanInt = SCAN_INT
+	checkStrEnum(t, "value", ValueZero, ValueOne, func(p *value, val any) error { return p.Scan(val) }, errvalueNilPtr, scanInt)
+	checkStrEnum(t, "v", VZero, VOne, func(p *v, val any) error { return p.Scan(val) }, errvNilPtr, scanInt)
+	checkStrEnum(t, "err", ErrZero, ErrOne, func(p *err, val any) error { return p.Scan(val) }, errerrNilPtr, scanInt)
+	checkStrEnum(t, "x", XZero, XOne, func(p *x, val any) error { return p.Scan(val) }, errxNilPtr, scanInt)
+	checkStrEnum(t, "parsed", ParsedZero, ParsedOne, func(p *parsed, val any) error { return p.Scan(val) }, errparsedNilPtr, scanInt)
+	checkStrEnum(t, "val", ValZero, ValOne, func(p *val, val any) error { return p.Scan(val) }, errvalNilPtr, scanInt)
+}
+`
+		const nullTestSrc = `package shadowstr
+
+import "testing"
+
+func checkNullStrEnum[T ~string](t *testing.T, name string, one T, scan func(any) error, get func() (T, bool)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		if err := scan("One"); err != nil {
+			t.Fatalf("Scan(\"One\") err = %v", err)
+		}
+		if got, valid := get(); !valid || got != one {
+			t.Fatalf("after Scan(\"One\") got (%q, %v); want (%q, true)", got, valid, one)
+		}
+		if err := scan("bogus"); err == nil {
+			t.Fatal("Scan(\"bogus\") expected error")
+		}
+		if got, valid := get(); valid || got != one {
+			t.Fatalf("after Scan(\"bogus\") got (%q, %v); want (%q, false)", got, valid, one)
+		}
+		if err := scan(nil); err != nil {
+			t.Fatalf("Scan(nil) err = %v", err)
+		}
+		if got, valid := get(); valid || got != "" {
+			t.Fatalf("after Scan(nil) got (%q, %v); want (\"\", false)", got, valid)
+		}
+	})
+}
+
+func TestNullShadowStrScan(t *testing.T) {
+	var nvalue Nullvalue
+	checkNullStrEnum(t, "value", ValueOne, nvalue.Scan, func() (value, bool) { return nvalue.value, nvalue.Valid })
+	var nv Nullv
+	checkNullStrEnum(t, "v", VOne, nv.Scan, func() (v, bool) { return nv.v, nv.Valid })
+	var nerr Nullerr
+	checkNullStrEnum(t, "err", ErrOne, nerr.Scan, func() (err, bool) { return nerr.err, nerr.Valid })
+	var nx Nullx
+	checkNullStrEnum(t, "x", XOne, nx.Scan, func() (x, bool) { return nx.x, nx.Valid })
+	var nparsed Nullparsed
+	checkNullStrEnum(t, "parsed", ParsedOne, nparsed.Scan, func() (parsed, bool) { return nparsed.parsed, nparsed.Valid })
+	var nval Nullval
+	checkNullStrEnum(t, "val", ValOne, nval.Scan, func() (val, bool) { return nval.val, nval.Valid })
+}
+`
+		for _, mode := range []struct {
+			name    string
+			option  Option
+			scanInt bool
+			hasNull bool
+		}{
+			{"sql", WithSQLDriver(), false, false},
+			{"sqlint", WithSQLInt(), true, false},
+			{"sqlnullint", WithSQLNullInt(), true, true},
+		} {
+			t.Run(mode.name, func(t *testing.T) {
+				g := NewGenerator(mode.option)
+				f, err := parser.ParseFile(g.fileSet, "shadow_str.go", src, parser.ParseComments)
+				require.NoError(t, err)
+				out, err := g.Generate(f)
+				require.NoError(t, err)
+				generated := string(out)
+				require.Contains(t, generated, "Scan(_value any)")
+				require.Contains(t, generated, "switch _v := value.(type)")
+				require.Contains(t, generated, "(_err error)")
+				require.Contains(t, generated, "(_x *x) Scan(")
+
+				dir := t.TempDir()
+				files := map[string]string{
+					"go.mod":              "module shadowstr\n\ngo 1.26.0\n",
+					"shadow_str.go":       src,
+					"shadow_str_enum.go":  generated,
+					"shadow_str_test.go":  strings.ReplaceAll(testSrc, "SCAN_INT", fmt.Sprint(mode.scanInt)),
+				}
+				if mode.hasNull {
+					files["null_shadow_str_test.go"] = nullTestSrc
+				}
+				for name, contents := range files {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600))
+				}
+				vetCmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
+				vetCmd.Dir = dir
+				vetCmd.Env = append(vetCmd.Environ(), "GOWORK=off")
+				vetResult, err := vetCmd.CombinedOutput()
+				require.NoError(t, err, "%s", vetResult)
+
+				cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
+				cmd.Dir = dir
+				cmd.Env = append(cmd.Environ(), "GOWORK=off")
+				result, err := cmd.CombinedOutput()
+				require.NoError(t, err, "%s", result)
+			})
+		}
+	})
 }

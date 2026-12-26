@@ -76,9 +76,13 @@ func (x *UnparsedSqlString) Scan(value any) (err error) {
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case string:
-		*x, err = parseUnparsedSqlString(v)
+		if parsed, parseErr := parseUnparsedSqlString(v); parseErr == nil {
+			*x = parsed
+		} else {
+			err = parseErr
+		}
 	case []byte:
-		*x, err = parseUnparsedSqlString(string(v))
+		return x.Scan(string(v))
 	case UnparsedSqlString:
 		*x = v
 	case *UnparsedSqlString:
@@ -90,7 +94,7 @@ func (x *UnparsedSqlString) Scan(value any) (err error) {
 		if v == nil {
 			return errUnparsedSqlStringNilPtr
 		}
-		*x, err = parseUnparsedSqlString(*v)
+		return x.Scan(*v)
 	default:
 		return errors.New("invalid type for UnparsedSqlString")
 	}

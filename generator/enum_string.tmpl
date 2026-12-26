@@ -219,96 +219,106 @@ func lookupSqlInt{{.enum.Name}}(val int64) ({{.enum.Name}}, error){
 }
 {{ end }}
 
+{{ $recv := localVar "x" .enum.Name -}}
+{{ $val := localVar "value" .enum.Name -}}
+{{ $v := localVar "v" .enum.Name -}}
+{{ $err := localVar "err" .enum.Name -}}
 // Scan implements the Scanner interface.
-func (x *{{.enum.Name}}) Scan(value any) (err error) {
-	if value == nil {
-		*x = {{.enum.Name}}("")
+func ({{$recv}} *{{.enum.Name}}) Scan({{$val}} any) ({{$err}} error) {
+	if {{$val}} == nil {
+		*{{$recv}} = {{.enum.Name}}("")
 		return
 	}
 
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
-	switch v := value.(type) {
+	switch {{$v}} := {{$val}}.(type) {
 {{- if .sqlScanInt }}
 	case int64:
-		*x, err = lookupSqlInt{{.enum.Name}}(v)
+		if parsed, lookupErr := lookupSqlInt{{.enum.Name}}({{$v}}); lookupErr == nil {
+			*{{$recv}} = parsed
+		} else {
+			{{$err}} = lookupErr
+		}
 {{- end }}
 	case string:
-		*x, err = {{.parseName}}{{.enum.Name}}(v)
 {{- if .sqlScanInt }}
-		if err != nil {
-			if val, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
-				*x, err = lookupSqlInt{{.enum.Name}}(val)
-			} else if errors.Is(parseErr, strconv.ErrRange) {
-				return parseErr
-			}
+		if parsed, parseErr := {{.parseName}}{{.enum.Name}}({{$v}}); parseErr == nil {
+			*{{$recv}} = parsed
+			return nil
+		} else {
+			{{$err}} = parseErr
+		}
+		if val, parseErr := strconv.ParseInt({{$v}}, 10, 64); parseErr == nil {
+			return {{$recv}}.Scan(val)
+		} else if errors.Is(parseErr, strconv.ErrRange) {
+			return parseErr
+		}
+		return {{$err}}
+{{- else }}
+		if parsed, parseErr := {{.parseName}}{{.enum.Name}}({{$v}}); parseErr == nil {
+			*{{$recv}} = parsed
+		} else {
+			{{$err}} = parseErr
 		}
 {{- end }}
 	case []byte:
-{{- if .sqlScanInt }}
-		return x.Scan(string(v))
-{{- else }}
-		*x, err = {{.parseName}}{{.enum.Name}}(string(v))
-{{- end }}
+		return {{$recv}}.Scan(string({{$v}}))
 	case {{.enum.Name}}:
-		*x = v
+		*{{$recv}} = {{$v}}
 {{- if .sqlScanInt }}
 	case int:
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
+		return {{$recv}}.Scan(int64({{$v}}))
 {{- end }}
 	case *{{.enum.Name}}:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		*x = *v
+		*{{$recv}} = *{{$v}}
 {{- if .sqlScanInt }}
 	case uint:
-		return x.Scan(uint64(v))
+		return {{$recv}}.Scan(uint64({{$v}}))
 	case uint64:
-		if v > math.MaxInt64 {
+		if {{$v}} > math.MaxInt64 {
 			return strconv.ErrRange
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
+		return {{$recv}}.Scan(int64({{$v}}))
 	case *int:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(*v))
+		return {{$recv}}.Scan(int64(*{{$v}}))
 	case *int64:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(*v)
+		return {{$recv}}.Scan(*{{$v}})
 	case float64: // json marshals everything as a float64 if it's a number
-		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
+		if {{$v}} < -0x1p63 || {{$v}} >= 0x1p63 || math.Trunc({{$v}}) != {{$v}} {
 			return strconv.ErrRange
 		}
-		*x, err = lookupSqlInt{{.enum.Name}}(int64(v))
+		return {{$recv}}.Scan(int64({{$v}}))
 	case *float64: // json marshals everything as a float64 if it's a number
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		return x.Scan(*v)
+		return {{$recv}}.Scan(*{{$v}})
 	case *uint:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		return x.Scan(*v)
+		return {{$recv}}.Scan(uint64(*{{$v}}))
 	case *uint64:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		return x.Scan(*v)
+		return {{$recv}}.Scan(*{{$v}})
 {{- end }}
 	case *string:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-{{- if .sqlScanInt }}
-		return x.Scan(*v)
-{{- else }}
-		*x, err = {{.parseName}}{{.enum.Name}}(*v)
-{{- end }}
+		return {{$recv}}.Scan(*{{$v}})
 	default:
 		return errors.New("invalid type for {{.enum.Name}}")
 	}
