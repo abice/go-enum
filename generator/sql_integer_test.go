@@ -789,7 +789,17 @@ func TestSQLGeneratedCodeSimplification(t *testing.T) {
 	})
 
 	t.Run("parsed_builtin_int_no_shadow", func(t *testing.T) {
-		const src = "package shadow\n\n// ENUM(Zero, One)\ntype parsed int\n"
+		const src = `package shadow
+
+// ENUM(Zero, One)
+type parsed int
+
+// ENUM(Zero, One)
+type parsedNum int
+
+// ENUM(Zero, One)
+type intErr int
+`
 		const testSrc = `package shadow
 
 import (
@@ -799,17 +809,45 @@ import (
 )
 
 func TestParsedScan(t *testing.T) {
-	v := ParsedOne
-	if err := v.Scan("42"); err != nil || v != 42 {
-		t.Fatalf("Scan(\"42\") = %d, %v; want 42", v, err)
-	}
-	if err := v.Scan("Zero"); err != nil || v != ParsedZero {
-		t.Fatalf("Scan(\"Zero\") = %d, %v; want ParsedZero", v, err)
-	}
-	v = ParsedOne
-	if err := v.Scan("99999999999999999999999"); !errors.Is(err, strconv.ErrRange) || v != ParsedOne {
-		t.Fatalf("Scan(overflow) = %d, %v; want ErrRange and unchanged receiver", v, err)
-	}
+	t.Run("parsed", func(t *testing.T) {
+		v := ParsedOne
+		if err := v.Scan("42"); err != nil || v != 42 {
+			t.Fatalf("Scan(\"42\") = %d, %v; want 42", v, err)
+		}
+		if err := v.Scan("Zero"); err != nil || v != ParsedZero {
+			t.Fatalf("Scan(\"Zero\") = %d, %v; want ParsedZero", v, err)
+		}
+		v = ParsedOne
+		if err := v.Scan("99999999999999999999999"); !errors.Is(err, strconv.ErrRange) || v != ParsedOne {
+			t.Fatalf("Scan(overflow) = %d, %v; want ErrRange and unchanged receiver", v, err)
+		}
+	})
+	t.Run("parsedNum", func(t *testing.T) {
+		v := ParsedNumOne
+		if err := v.Scan("42"); err != nil || v != 42 {
+			t.Fatalf("Scan(\"42\") = %d, %v; want 42", v, err)
+		}
+		if err := v.Scan("Zero"); err != nil || v != ParsedNumZero {
+			t.Fatalf("Scan(\"Zero\") = %d, %v; want ParsedNumZero", v, err)
+		}
+		v = ParsedNumOne
+		if err := v.Scan("99999999999999999999999"); !errors.Is(err, strconv.ErrRange) || v != ParsedNumOne {
+			t.Fatalf("Scan(overflow) = %d, %v; want ErrRange and unchanged receiver", v, err)
+		}
+	})
+	t.Run("intErr", func(t *testing.T) {
+		v := IntErrOne
+		if err := v.Scan("42"); err != nil || v != 42 {
+			t.Fatalf("Scan(\"42\") = %d, %v; want 42", v, err)
+		}
+		if err := v.Scan("Zero"); err != nil || v != IntErrZero {
+			t.Fatalf("Scan(\"Zero\") = %d, %v; want IntErrZero", v, err)
+		}
+		v = IntErrOne
+		if err := v.Scan("99999999999999999999999"); !errors.Is(err, strconv.ErrRange) || v != IntErrOne {
+			t.Fatalf("Scan(overflow) = %d, %v; want ErrRange and unchanged receiver", v, err)
+		}
+	})
 }
 `
 		g := NewGenerator(WithSQLNullInt())
@@ -817,17 +855,26 @@ func TestParsedScan(t *testing.T) {
 		require.NoError(t, err)
 		out, err := g.Generate(f)
 		require.NoError(t, err)
-		require.Contains(t, string(out), "*x = parsed(parsedNum)")
+		generated := string(out)
+		require.Contains(t, generated, "*x = parsed(parsedNum)")
+		require.Contains(t, generated, "*x = parsedNum(_parsedNum)")
+		require.Contains(t, generated, "*x = intErr(parsedNum)")
 
 		dir := t.TempDir()
 		for name, contents := range map[string]string{
 			"go.mod":         "module shadow\n\ngo 1.26.0\n",
 			"shadow.go":      src,
-			"shadow_enum.go": string(out),
+			"shadow_enum.go": generated,
 			"shadow_test.go": testSrc,
 		} {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600))
 		}
+		vetCmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
+		vetCmd.Dir = dir
+		vetCmd.Env = append(vetCmd.Environ(), "GOWORK=off")
+		vetResult, err := vetCmd.CombinedOutput()
+		require.NoError(t, err, "%s", vetResult)
+
 		cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
 		cmd.Dir = dir
 		cmd.Env = append(cmd.Environ(), "GOWORK=off")

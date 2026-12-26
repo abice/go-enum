@@ -325,11 +325,13 @@ func (x *{{.enum.Name}}) Scan(value any) (err error) {
 			err = parseErr
 		}
 {{- if $spec.Known }}
-		if parsedNum, intErr := strconv.{{$spec.ParseFunc}}(v, 10, {{$spec.Bits}}); intErr == nil {
-			*x = {{.enum.Name}}(parsedNum)
+{{- $numVar := "parsedNum" }}{{- if eq .enum.Name $numVar }}{{- $numVar = "_parsedNum" }}{{- end }}
+{{- $errVar := "intErr" }}{{- if eq .enum.Name $errVar }}{{- $errVar = "_intErr" }}{{- end }}
+		if {{$numVar}}, {{$errVar}} := strconv.{{$spec.ParseFunc}}(v, 10, {{$spec.Bits}}); {{$errVar}} == nil {
+			*x = {{.enum.Name}}({{$numVar}})
 			return nil
-		} else if errors.Is(intErr, strconv.ErrRange) {
-			return intErr
+		} else if errors.Is({{$errVar}}, strconv.ErrRange) {
+			return {{$errVar}}
 		}
 {{- else if $spec.Float }}
 		if parsedNum, floatErr := strconv.ParseFloat(v, {{$spec.Bits}}); floatErr == nil {
