@@ -166,84 +166,70 @@ func (x *UnparsedSqlValues) Scan(value any) (err error) {
 		return
 	}
 
-	// Validate numeric values against the enum's range before converting to avoid overflow.
-	scanUnsignedUnparsedSqlValues := func(v uint64) error {
-		if v > math.MaxUint8 {
-			return strconv.ErrRange
-		}
-		*x = UnparsedSqlValues(v)
-		return nil
-	}
-	scanSignedUnparsedSqlValues := func(v int64) error {
-		if v < 0 {
-			return strconv.ErrRange
-		}
-		return scanUnsignedUnparsedSqlValues(uint64(v))
-	}
-	scanFloatUnparsedSqlValues := func(value float64) error {
-		nUnparsedSqlValues := math.Trunc(value)
-		limitUnparsedSqlValues := math.Ldexp(1, 8)
-		if 0 <= nUnparsedSqlValues && nUnparsedSqlValues < limitUnparsedSqlValues {
-			*x = UnparsedSqlValues(nUnparsedSqlValues)
-			return nil
-		}
-		return strconv.ErrRange
-	}
-
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		return scanSignedUnparsedSqlValues(v)
+		if v < 0 || v > math.MaxUint8 {
+			return strconv.ErrRange
+		}
+		*x = UnparsedSqlValues(v)
 	case string:
 		*x, err = parseUnparsedSqlValues(v)
 	case []byte:
-		*x, err = parseUnparsedSqlValues(string(v))
+		return x.Scan(string(v))
 	case UnparsedSqlValues:
 		*x = v
 	case int:
-		return scanSignedUnparsedSqlValues(int64(v))
+		return x.Scan(int64(v))
 	case *UnparsedSqlValues:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
 		*x = *v
 	case uint:
-		return scanUnsignedUnparsedSqlValues(uint64(v))
+		return x.Scan(uint64(v))
 	case uint64:
-		return scanUnsignedUnparsedSqlValues(v)
+		if v > math.MaxUint8 {
+			return strconv.ErrRange
+		}
+		*x = UnparsedSqlValues(v)
 	case *int:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanSignedUnparsedSqlValues(int64(*v))
+		return x.Scan(int64(*v))
 	case *int64:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanSignedUnparsedSqlValues(*v)
+		return x.Scan(*v)
 	case float64: // json marshals everything as a float64 if it's a number
-		return scanFloatUnparsedSqlValues(v)
+		if v = math.Trunc(v); 0 <= v && v < 0x1p8 {
+			*x = UnparsedSqlValues(v)
+			return nil
+		}
+		return strconv.ErrRange
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanFloatUnparsedSqlValues(*v)
+		return x.Scan(*v)
 	case *uint:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanUnsignedUnparsedSqlValues(uint64(*v))
+		return x.Scan(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		return scanUnsignedUnparsedSqlValues(*v)
+		return x.Scan(*v)
 	case *string:
 		if v == nil {
 			return errUnparsedSqlValuesNilPtr
 		}
-		*x, err = parseUnparsedSqlValues(*v)
+		return x.Scan(*v)
 	default:
 		return errors.New("invalid type for UnparsedSqlValues")
 	}
