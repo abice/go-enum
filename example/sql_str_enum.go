@@ -83,7 +83,11 @@ func (x *JobState) Scan(value any) (err error) {
 		}
 		*x = JobState(v)
 	case string:
-		*x, err = ParseJobState(v)
+		if parsed, parseErr := ParseJobState(v); parseErr == nil {
+			*x = parsed
+		} else {
+			err = parseErr
+		}
 	case []byte:
 		return x.Scan(string(v))
 	case JobState:

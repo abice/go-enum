@@ -175,7 +175,11 @@ func (x *UnparsedSqlValues) Scan(value any) (err error) {
 		}
 		*x = UnparsedSqlValues(v)
 	case string:
-		*x, err = parseUnparsedSqlValues(v)
+		if parsed, parseErr := parseUnparsedSqlValues(v); parseErr == nil {
+			*x = parsed
+		} else {
+			err = parseErr
+		}
 	case []byte:
 		return x.Scan(string(v))
 	case UnparsedSqlValues:

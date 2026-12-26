@@ -341,6 +341,15 @@ func intSpec(enumType string) intTypeSpec {
 	return knownIntSpecs[enumType]
 }
 
+// localVar returns base unless it matches enumName, in which case it returns
+// "_" + base so generated parameters and locals never shadow the enum type.
+func localVar(base, enumName string) string {
+	if enumName == base {
+		return "_" + base
+	}
+	return base
+}
+
 // maxEnumValue returns the largest value an enumerator of the given enum type
 // can hold, and the name of the type whose largest value that is.
 //
