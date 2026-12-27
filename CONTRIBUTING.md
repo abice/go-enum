@@ -39,7 +39,7 @@ Treat the `header` context, per-enum template context map in `generator/generato
 ### Tests and examples
 
 - Prefer inline AST or `t.TempDir()` temporary-module tests in `generator/*_test.go` (with `GOWORK=off` on `cmd.Env` for subprocess `go test`) over modifying `generator/example_test.go`, unless snapshot churn in `generator/.snapshots/*` is intended.
-- For new runnable examples under `example/` or `example/globs/`, add a `//go:generate ../bin/go-enum ...` directive (`../../bin/go-enum` in `example/globs/`), run `make generate`, add `*_test.go` coverage, and verify `golangci-lint run`.
+- For new runnable examples (including flag-specific examples), place them in `example/` with a `//go:generate ../bin/go-enum ...` directive, run `make generate`, add `*_test.go` coverage, and verify `golangci-lint run`. Reserve `example/globs/` for glob-expansion examples generated collectively by `example/globs/gen.go` (`-f=*.go`) without per-file `//go:generate` directives (otherwise `gen.go` will regenerate and overwrite per-file flags).
 
 ## Commits & Pull Requests
 

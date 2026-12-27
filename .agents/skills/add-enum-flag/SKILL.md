@@ -17,12 +17,12 @@ Follow this checklist whenever adding or changing a CLI flag or generator option
 
 2. **Add the option in `generator/options.go`**
    - Add the field (with a `json` struct tag) to `GeneratorConfig`.
-   - Set any non-zero default in `NewGeneratorConfig`.
+   - Set any non-zero default in `NewGeneratorConfig` (and mirror it in `main.go`, since `Action` constructs `GeneratorConfig` directly).
    - Add a functional `With*()` `Option` with an accurate GoDoc comment describing the `GeneratorConfig` field it sets and the generated behavior it enables.
 
 3. **Wire the CLI flag in `main.go`**
    - Add the destination field to `rootT`.
-   - Register the `cli.Flag` (and alias, if appropriate) in `newApp`.
+   - Register the `cli.Flag` (and alias, if appropriate) in `newApp`, setting its `Value` (or an `Action` fallback, as done for `JSONPkg`) consistently with `NewGeneratorConfig` whenever an option has a non-zero default so CLI and library defaults match.
    - Add incompatible-flag validation (alongside the `--noparse` + `--mustparse` check) or CLI parsing/validation helpers (following `ParseAliases` / `ParseInitialisms`) if needed.
    - Map the flag value into `generator.GeneratorConfig` inside `Action`.
 
@@ -36,20 +36,21 @@ Follow this checklist whenever adding or changing a CLI flag or generator option
    - `generator/template_funcs.go`: add helpers and register them in `NewGeneratorWithConfig`.
 
 6. **Update all relevant templates**
-   - Update `generator/enum.tmpl`, `generator/enum_string.tmpl`, and `generator/go_enum_shared.tmpl` while keeping numeric and string behavior aligned. Follow `.agents/skills/modify-enum-template/SKILL.md`.
+   - Update `generator/enum.tmpl`, `generator/enum_string.tmpl`, and `generator/go_enum_shared.tmpl` while keeping numeric and string behavior aligned. Follow `REVIEW.md` for numeric/string template parity, `_go_enum_*` internal block naming, and generated-code lint rules.
 
 7. **Add tests**
-   - `main_test.go`: test flag parsing, aliases, defaults, and invalid or incompatible combinations via `newTestApp` (which calls the real `newApp`).
-   - `generator/*_test.go`: cover (a) an isolated single-enum file confirming clean `imports.Process` output with no unused imports or dead helpers, (b) mixed numeric + string files when behavior differs by underlying type, and (c) interacting flags (such as `--noparse`, `--sql`, `--sqlint`, `--sqlnullstr`, `--sqlnullint`, `--marshal`, and `--flag`).
+   - `main_test.go`: test flag parsing, aliases, defaults (especially non-zero defaults), and invalid or incompatible combinations via `newTestApp` (which calls the real `newApp`).
+   - `generator/*_test.go`: test library defaults via `NewGenerator` / `NewGeneratorConfig` when non-zero, and cover (a) an isolated single-enum file confirming clean `imports.Process` output with no unused imports or dead helpers, (b) mixed numeric + string files when behavior differs by underlying type, and (c) interacting flags (such as `--noparse`, `--sql`, `--sqlint`, `--sqlnullstr`, `--sqlnullint`, `--marshal`, and `--flag`).
    - Prefer inline AST or `t.TempDir()` temporary-module tests (setting `GOWORK=off` on `cmd.Env` for subprocess `go test`) over editing `generator/example_test.go` unless snapshot churn is intended.
    - `example/`: add a runnable example (`//go:generate ../bin/go-enum ...`) and `*_test.go` fixture if the flag warrants end-to-end coverage.
 
 8. **Sync documentation**
+   - Keep CLI flags, aliases, defaults, `With*` option doc comments, `README.md`, `llms.txt`, and `doc.go` in sync:
    - `README.md`: update `## Command options` verbatim from `./bin/go-enum --help` (after `make build`), plus feature notes and `## Custom templates` if template context keys or helpers changed.
    - `llms.txt`: update `## Common CLI Flags`, `## Exact Generated API`, and `## Common Pitfalls` / `## Flag Recipes` as needed.
    - `doc.go`: update package documentation if the flag adds notable usage or programmatic behavior (see `# Initialisms`).
 
 9. **Regenerate and verify**
-   - Run `make build && make generate` (never bare `go build`, so canonical `example` `-ldflags` are stamped).
-   - Run `make update-snapshots` if built-in template output intentionally changed, then audit `git diff generator/.snapshots/ example/`.
-   - Run `make test && make vet && golangci-lint run`, then run `make verify` on a clean/committed tree.
+   - Build and regenerate with `make build && make generate` (never bare `go build`, so canonical `example` `-ldflags` are stamped).
+   - If built-in template output intentionally changed, run `make update-snapshots` and audit `git diff generator/.snapshots/ example/`.
+   - Verify with `make test && make vet && golangci-lint run`, then run `make verify` on a clean/committed tree.

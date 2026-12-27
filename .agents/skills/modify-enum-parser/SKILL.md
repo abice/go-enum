@@ -19,7 +19,7 @@ Use this guide when changing `ENUM(...)` discovery, comment parsing, identifier 
 
 2. **Trace the parsing and validation pipeline**
    - **AST discovery (`generator/generator.go`):** `inspect` walks the AST, calls `copyGenDeclCommentsToSpecs` (copying `GenDecl.Doc` to `TypeSpec`/`ValueSpec` when `s.Doc == nil`), and detects enum types via `isTypeSpecEnum`.
-   - **Comment extraction:** `getEnumDeclFromComments` splits `//` and `/* ... */` blocks with `breakCommentIntoLines`, tracks balanced parentheses outside inline `//` comments, and delegates each line to `parseLinePart` (which URL-escapes inline comments as `"//" + url.QueryEscape(...)` and trims trailing commas via `trimAllTheThings`).
+   - **Comment extraction:** `getEnumDeclFromComments` splits `//` and `/* ... */` blocks with `breakCommentIntoLines`, tracks balanced parentheses outside inline `//` comments (without quote-aware scanning, so a `)` inside a quoted value such as `ENUM(A=")", B)` terminates the declaration early), and delegates each line to `parseLinePart` (which URL-escapes inline comments as `"//" + url.QueryEscape(...)` and trims trailing commas via `trimAllTheThings`).
    - **Value parsing and identifier derivation (`parseEnum`):**
      - Unescapes inline comments via `unescapeComment`.
      - Parses explicit `=` values (quoted strings vs SQL `int64` on `string` enums; `ParseUint`/`ParseInt` on numeric enums).
