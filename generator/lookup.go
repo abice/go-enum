@@ -199,7 +199,7 @@ func numericLookupSpec(e Enum, forceLower, forceUpper bool) numericLookup {
 			if !ok {
 				return result
 			}
-			if spec.FixedWidth && v > spec.MaxUnsigned {
+			if spec.FixedWidth() && v > spec.MaxUnsigned() {
 				return result
 			}
 			if _, dup := seen[v]; dup {
@@ -223,7 +223,7 @@ func numericLookupSpec(e Enum, forceLower, forceUpper bool) numericLookup {
 
 		minIsZero = minVal == 0
 		checkMin = minVal > 0
-		checkMax = !spec.FixedWidth || maxVal != spec.MaxUnsigned
+		checkMax = !spec.FixedWidth() || maxVal != spec.MaxUnsigned()
 		diff = maxVal - minVal
 
 		contiguous = true
@@ -241,7 +241,7 @@ func numericLookupSpec(e Enum, forceLower, forceUpper bool) numericLookup {
 			if !ok {
 				return result
 			}
-			if spec.FixedWidth && (v < spec.MinSigned || v > spec.MaxSigned) {
+			if spec.FixedWidth() && (v < spec.MinSigned() || v > spec.MaxSigned()) {
 				return result
 			}
 			if _, dup := seen[v]; dup {
@@ -264,8 +264,8 @@ func numericLookupSpec(e Enum, forceLower, forceUpper bool) numericLookup {
 		}
 
 		minIsZero = minVal == 0
-		checkMin = !spec.FixedWidth || minVal != spec.MinSigned
-		checkMax = !spec.FixedWidth || maxVal != spec.MaxSigned
+		checkMin = !spec.FixedWidth() || minVal != spec.MinSigned()
+		checkMax = !spec.FixedWidth() || maxVal != spec.MaxSigned()
 		diff = signedDiff(minVal, maxVal)
 
 		contiguous = true
@@ -286,7 +286,7 @@ func numericLookupSpec(e Enum, forceLower, forceUpper bool) numericLookup {
 
 	if contiguous {
 		result.Strategy = numericStrategyContiguous
-		result.NeedsWiden = result.Count > 0 && uint64(result.Count) > spec.MaxPositive
+		result.NeedsWiden = result.Count > 0 && uint64(result.Count) > spec.MaxPositive()
 		return result
 	}
 
@@ -297,7 +297,7 @@ func numericLookupSpec(e Enum, forceLower, forceUpper bool) numericLookup {
 			result.SlotType = slotType
 			result.Span = span
 			result.HasHoles = span > result.Count
-			result.NeedsWiden = diff > spec.MaxPositive
+			result.NeedsWiden = diff > spec.MaxPositive()
 
 			switch {
 			case minIsZero:

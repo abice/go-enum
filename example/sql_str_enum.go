@@ -74,85 +74,74 @@ func (x *JobState) Scan(value any) (err error) {
 		return
 	}
 
-	// Validate numeric values against the enum's range before converting to avoid overflow.
-	scanSignedJobState := func(v int64) error {
-		if v < math.MinInt || v > math.MaxInt {
-			return strconv.ErrRange
-		}
-		*x = JobState(v)
-		return nil
-	}
-	scanUnsignedJobState := func(v uint64) error {
-		if v > math.MaxInt {
-			return strconv.ErrRange
-		}
-		*x = JobState(v)
-		return nil
-	}
-	scanFloatJobState := func(value float64) error {
-		nJobState := math.Trunc(value)
-		limitJobState := math.Ldexp(1, strconv.IntSize-1)
-		if -limitJobState <= nJobState && nJobState < limitJobState {
-			*x = JobState(nJobState)
-			return nil
-		}
-		return strconv.ErrRange
-	}
-
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		return scanSignedJobState(v)
+		if v < math.MinInt || v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = JobState(v)
 	case string:
-		*x, err = ParseJobState(v)
+		if parsed, parseErr := ParseJobState(v); parseErr == nil {
+			*x = parsed
+		} else {
+			err = parseErr
+		}
 	case []byte:
-		*x, err = ParseJobState(string(v))
+		return x.Scan(string(v))
 	case JobState:
 		*x = v
 	case int:
-		return scanSignedJobState(int64(v))
+		return x.Scan(int64(v))
 	case *JobState:
 		if v == nil {
 			return errJobStateNilPtr
 		}
 		*x = *v
 	case uint:
-		return scanUnsignedJobState(uint64(v))
+		return x.Scan(uint64(v))
 	case uint64:
-		return scanUnsignedJobState(v)
+		if v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = JobState(v)
 	case *int:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		return scanSignedJobState(int64(*v))
+		return x.Scan(int64(*v))
 	case *int64:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		return scanSignedJobState(*v)
+		return x.Scan(*v)
 	case float64: // json marshals everything as a float64 if it's a number
-		return scanFloatJobState(v)
+		if v = math.Trunc(v); -(1<<(strconv.IntSize-1)) <= v && v < 1<<(strconv.IntSize-1) {
+			*x = JobState(v)
+			return nil
+		}
+		return strconv.ErrRange
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		return scanFloatJobState(*v)
+		return x.Scan(*v)
 	case *uint:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		return scanUnsignedJobState(uint64(*v))
+		return x.Scan(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		return scanUnsignedJobState(*v)
+		return x.Scan(*v)
 	case *string:
 		if v == nil {
 			return errJobStateNilPtr
 		}
-		*x, err = ParseJobState(*v)
+		return x.Scan(*v)
 	default:
 		return errors.New("invalid type for JobState")
 	}

@@ -99,99 +99,82 @@ func (x *ProjectStatus) Scan(value any) (err error) {
 		return
 	}
 
-	// Validate numeric values against the enum's range before converting to avoid overflow.
-	scanSignedProjectStatus := func(v int64) error {
-		if v < math.MinInt || v > math.MaxInt {
-			return strconv.ErrRange
-		}
-		*x = ProjectStatus(v)
-		return nil
-	}
-	scanUnsignedProjectStatus := func(v uint64) error {
-		if v > math.MaxInt {
-			return strconv.ErrRange
-		}
-		*x = ProjectStatus(v)
-		return nil
-	}
-	scanFloatProjectStatus := func(value float64) error {
-		nProjectStatus := math.Trunc(value)
-		limitProjectStatus := math.Ldexp(1, strconv.IntSize-1)
-		if -limitProjectStatus <= nProjectStatus && nProjectStatus < limitProjectStatus {
-			*x = ProjectStatus(nProjectStatus)
-			return nil
-		}
-		return strconv.ErrRange
-	}
-
-	scanStringProjectStatus := func(value string) error {
-		parsed, err := ParseProjectStatus(value)
-		if err == nil {
-			*x = parsed
-			return nil
-		}
-		if parsedNum, intErr := strconv.ParseInt(value, 10, strconv.IntSize); intErr == nil {
-			return scanSignedProjectStatus(parsedNum)
-		} else if errors.Is(intErr, strconv.ErrRange) {
-			return intErr
-		}
-		return err
-	}
-
 	// A wider range of scannable types.
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case int64:
-		return scanSignedProjectStatus(v)
+		if v < math.MinInt || v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = ProjectStatus(v)
 	case string:
-		return scanStringProjectStatus(v)
+		if parsed, parseErr := ParseProjectStatus(v); parseErr == nil {
+			*x = parsed
+			return nil
+		} else {
+			err = parseErr
+		}
+		if parsedNum, intErr := strconv.ParseInt(v, 10, strconv.IntSize); intErr == nil {
+			*x = ProjectStatus(parsedNum)
+			return nil
+		} else if errors.Is(intErr, strconv.ErrRange) {
+			return intErr
+		}
+		return err
 	case []byte:
-		return scanStringProjectStatus(string(v))
+		return x.Scan(string(v))
 	case ProjectStatus:
 		*x = v
 	case int:
-		return scanSignedProjectStatus(int64(v))
+		return x.Scan(int64(v))
 	case *ProjectStatus:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
 		*x = *v
 	case uint:
-		return scanUnsignedProjectStatus(uint64(v))
+		return x.Scan(uint64(v))
 	case uint64:
-		return scanUnsignedProjectStatus(v)
+		if v > math.MaxInt {
+			return strconv.ErrRange
+		}
+		*x = ProjectStatus(v)
 	case *int:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		return scanSignedProjectStatus(int64(*v))
+		return x.Scan(int64(*v))
 	case *int64:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		return scanSignedProjectStatus(*v)
+		return x.Scan(*v)
 	case float64: // json marshals everything as a float64 if it's a number
-		return scanFloatProjectStatus(v)
+		if v = math.Trunc(v); -(1<<(strconv.IntSize-1)) <= v && v < 1<<(strconv.IntSize-1) {
+			*x = ProjectStatus(v)
+			return nil
+		}
+		return strconv.ErrRange
 	case *float64: // json marshals everything as a float64 if it's a number
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		return scanFloatProjectStatus(*v)
+		return x.Scan(*v)
 	case *uint:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		return scanUnsignedProjectStatus(uint64(*v))
+		return x.Scan(uint64(*v))
 	case *uint64:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		return scanUnsignedProjectStatus(*v)
+		return x.Scan(*v)
 	case *string:
 		if v == nil {
 			return errProjectStatusNilPtr
 		}
-		return scanStringProjectStatus(*v)
+		return x.Scan(*v)
 	default:
 		return errors.New("invalid type for ProjectStatus")
 	}
