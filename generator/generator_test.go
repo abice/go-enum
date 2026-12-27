@@ -4418,6 +4418,30 @@ type Item string
 			src:  "package test\n// ENUM()\ntype Item string\n",
 			want: nil,
 		},
+		{
+			name: "closing paren at line start while nested",
+			src:  "package test\n// ENUM(\n//   A=foo(bar\n//   )\n//   B\n// )\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A", hasEquals: true, hasValue: true, value: "foo(bar"},
+				{rawName: "B"},
+			},
+		},
+		{
+			name: "empty values after equals before comma, comment, and close paren",
+			src:  "package test\n// ENUM(\n//   A=, B= // empty note\n//   C=)\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A", hasEquals: true},
+				{rawName: "B", hasEquals: true, comment: "empty note"},
+				{rawName: "C", hasEquals: true},
+			},
+		},
+		{
+			name: "unquoted value with inline comment",
+			src:  "package test\n// ENUM(\n//   A=foo // val note\n// )\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A", hasEquals: true, hasValue: true, value: "foo", comment: "val note"},
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -4491,6 +4515,139 @@ type Token string
 		}
 	})
 
+	t.Run("Unicode whitespace around and inside quoted values", func(t *testing.T) {
+		tests := []struct {
+			name string
+			src  string
+			want []parsedEnumEntry
+		}{
+			{
+				name: "NBSP immediately after equals before opening quote",
+				src:  "package test\n// ENUM(A=\u00a0\"x\")\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "x", isQuoted: true},
+				},
+			},
+			{
+				name: "NBSP after closing quote before comma and close paren",
+				src:  "package test\n// ENUM(A=\"x\"\u00a0, B='y'\u00a0)\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "x", isQuoted: true},
+					{rawName: "B", hasEquals: true, hasValue: true, value: "y", isQuoted: true},
+				},
+			},
+			{
+				name: "NBSP around entries and preserved verbatim inside quotes",
+				src:  "package test\n// ENUM(\u00a0A=\"\u00a0x\u00a0\"\u00a0)\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "\u00a0x\u00a0", isQuoted: true},
+				},
+			},
+			{
+				name: "NBSP after closing quote on inner-quoted value",
+				src:  "package test\n// ENUM(A='it's'\u00a0, B)\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "it's", isQuoted: true},
+					{rawName: "B"},
+				},
+			},
+			{
+				name: "NBSP preserved inside inner-quoted value",
+				src:  "package test\n// ENUM(A='it's\u00a0', B)\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "it's\u00a0", isQuoted: true},
+					{rawName: "B"},
+				},
+			},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				ts := parseTestTypeSpec(t, tc.src)
+				got, err := extractEnumEntries(ts.Doc.List)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+
+	t.Run("inner quote characters preserved", func(t *testing.T) {
+		tests := []struct {
+			name string
+			src  string
+			want []parsedEnumEntry
+		}{
+			{
+				name: "single quote inside single-quoted value before comma",
+				src:  "package test\n// ENUM(A='it's', B)\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "it's", isQuoted: true},
+					{rawName: "B"},
+				},
+			},
+			{
+				name: "single quote inside single-quoted value before close paren",
+				src:  "package test\n// ENUM(A='Bob's')\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "Bob's", isQuoted: true},
+				},
+			},
+			{
+				name: "two entries with inner single quotes",
+				src:  "package test\n// ENUM(A='it's', B='can't')\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "it's", isQuoted: true},
+					{rawName: "B", hasEquals: true, hasValue: true, value: "can't", isQuoted: true},
+				},
+			},
+			{
+				name: "double quotes inside double-quoted value before comma",
+				src:  "package test\n// ENUM(A=\"say \"hi\"\", B=\"ok\")\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: `say "hi"`, isQuoted: true},
+					{rawName: "B", hasEquals: true, hasValue: true, value: "ok", isQuoted: true},
+				},
+			},
+			{
+				name: "double quotes inside double-quoted value before inline comment",
+				src:  "package test\n// ENUM(\n//   A=\"say \"hi\"\" // greeting\n// )\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: `say "hi"`, isQuoted: true, comment: "greeting"},
+				},
+			},
+			{
+				name: "inner single quote with balanced parens",
+				src:  "package test\n// ENUM(A='Bob's (foo)')\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "Bob's (foo)", isQuoted: true},
+				},
+			},
+			{
+				name: "inner single quote with unclosed open paren before comma",
+				src:  "package test\n// ENUM(A='Bob's (foo', B)\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "Bob's (foo", isQuoted: true},
+					{rawName: "B"},
+				},
+			},
+			{
+				name: "inner single quote at multiline EOL",
+				src:  "package test\n// ENUM(\n//   A='it's'\n//   B\n// )\ntype Item string\n",
+				want: []parsedEnumEntry{
+					{rawName: "A", hasEquals: true, hasValue: true, value: "it's", isQuoted: true},
+					{rawName: "B"},
+				},
+			},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				ts := parseTestTypeSpec(t, tc.src)
+				got, err := extractEnumEntries(ts.Doc.List)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+
 	t.Run("unquoted apostrophes stay unquoted", func(t *testing.T) {
 		src := "package test\n// ENUM(Bob's, can't, Label=Bob's)\ntype Phrase string\n"
 		g := NewGenerator()
@@ -4515,6 +4672,25 @@ type Token string
 	})
 }
 
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	orig := os.Stdout
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout = w
+
+	defer func() {
+		os.Stdout = orig
+	}()
+
+	fn()
+	require.NoError(t, w.Close())
+	buf := make([]byte, 4096)
+	n, _ := r.Read(buf)
+	require.NoError(t, r.Close())
+	return string(buf[:n])
+}
+
 func TestExtractEnumEntriesErrors(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -4534,6 +4710,21 @@ func TestExtractEnumEntriesErrors(t *testing.T) {
 		{
 			name:      "trailing characters after closing quote",
 			src:       "package test\n// ENUM(A=\"foo\" bar)\ntype Item string\n",
+			errSubstr: "unexpected trailing characters",
+		},
+		{
+			name:      "trailing characters before next quoted entry",
+			src:       "package test\n// ENUM(A=\"foo\" bar, B=\"baz\")\ntype Item string\n",
+			errSubstr: "unexpected trailing characters",
+		},
+		{
+			name:      "trailing characters before quoted comment",
+			src:       "package test\n// ENUM(\n//   A=\"foo\" bar // \"comment\"\n// )\ntype Item string\n",
+			errSubstr: "unexpected trailing characters",
+		},
+		{
+			name:      "trailing character immediately after empty quotes",
+			src:       "package test\n// ENUM(A=\"\"x)\ntype Item string\n",
 			errSubstr: "unexpected trailing characters",
 		},
 		{
@@ -4563,11 +4754,24 @@ func TestExtractEnumEntriesErrors(t *testing.T) {
 				assert.Contains(t, err.Error(), tc.errSubstr)
 			}
 
-			out, err := g.Generate(f)
-			require.NoError(t, err)
+			var out []byte
+			var genErr error
+			stdout := captureStdout(t, func() {
+				out, genErr = g.Generate(f)
+			})
+			require.NoError(t, genErr)
 			assert.Empty(t, out)
+			assert.Contains(t, stdout, "ENUM Parse error for Item:")
+			assert.Contains(t, stdout, tc.errSubstr)
 		})
 	}
+
+	t.Run("no ENUM declaration found", func(t *testing.T) {
+		comments := []*ast.Comment{{Text: "// just a regular comment"}}
+		_, err := extractEnumEntries(comments)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no ENUM declaration found")
+	})
 
 	t.Run("quoted value rejected on numeric enum", func(t *testing.T) {
 		src := "package test\n// ENUM(A=\"1\")\ntype Num int\n"
@@ -4586,21 +4790,23 @@ func TestExtractEnumEntriesErrors(t *testing.T) {
 }
 
 func TestQuotedDelimiterStringEnumRoundTrip(t *testing.T) {
-	const input = `package delim
+	const input = "package delim\n\n" +
+		"// ENUM(\n" +
+		"//   Comma=\"a,b\",\n" +
+		"//   Parens=\"(x)\",\n" +
+		"//   CloseParen=\")\",\n" +
+		"//   URL=\"https://example.com/a\", // homepage\n" +
+		"//   Equals=\"k=v\",\n" +
+		"//   Spaced=\" spaced \",\n" +
+		"//   DoubleQuote='\"',\n" +
+		"//   SingleQuote=\"'\",\n" +
+		"//   Backslash=\"\\\",\n" +
+		"//   InnerSingle='it's',\n" +
+		"//   InnerDouble=\"say \"hi\"\",\n" +
+		"//   NBSP=\u00a0\"nbsp\"\u00a0\n" +
+		"// )\n" +
+		"type Delim string\n"
 
-// ENUM(
-//   Comma="a,b",
-//   Parens="(x)",
-//   CloseParen=")",
-//   URL="https://example.com/a", // homepage
-//   Equals="k=v",
-//   Spaced=" spaced ",
-//   DoubleQuote='"',
-//   SingleQuote="'",
-//   Backslash="\"
-// )
-type Delim string
-`
 	g := NewGenerator(
 		WithNames(),
 		WithValues(),
@@ -4634,6 +4840,9 @@ func TestRoundTrip(t *testing.T) {
 		{DelimDoubleQuote, ` + "`\"`" + `},
 		{DelimSingleQuote, "'"},
 		{DelimBackslash, ` + "`\\`" + `},
+		{DelimInnerSingle, "it's"},
+		{DelimInnerDouble, ` + "`say \"hi\"`" + `},
+		{DelimNBSP, "nbsp"},
 	}
 
 	if got := len(DelimNames()); got != len(cases) {

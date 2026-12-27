@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/template"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Masterminds/sprig/v3"
 	"golang.org/x/text/cases"
@@ -525,6 +526,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 
 	entries, err := extractEnumEntries(ts.Doc.List)
 	if err != nil {
+		fmt.Printf("ENUM Parse error for %s: %s\n", enum.Name, err)
 		return nil, err
 	}
 
@@ -752,13 +754,13 @@ type enumScanResult struct {
 	hasComment bool
 }
 
-func isEnumSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\r'
-}
-
 func skipEnumSpaces(s string, i int) int {
-	for i < len(s) && isEnumSpace(s[i]) {
-		i++
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		i += size
 	}
 	return i
 }
@@ -804,7 +806,6 @@ func extractEnumEntries(comments []*ast.Comment) ([]parsedEnumEntry, error) {
 		return nil, errors.New("no ENUM declaration found")
 	}
 	if parenDepth > 0 {
-		fmt.Println("ENUM Parse error, there is a dangling '(' in your comment.")
 		return nil, errors.New("dangling '(' in ENUM declaration")
 	}
 
@@ -978,6 +979,62 @@ func scanEnumValue(line string, start int, entry parsedEnumEntry, parenDepth *in
 	return enumScanResult{entry: entry, next: len(line)}, nil
 }
 
+type valueTerminator uint8
+
+const (
+	valueTermEOL valueTerminator = iota
+	valueTermComma
+	valueTermComment
+	valueTermCloseParen
+)
+
+func finishQuotedValue(line string, valStart, closeIdx, after int, entry parsedEnumEntry, parenDepth *int) (enumScanResult, bool) {
+	entry.hasValue = true
+	entry.isQuoted = true
+	entry.value = line[valStart:closeIdx]
+
+	if after >= len(line) {
+		return enumScanResult{entry: entry, next: after}, true
+	}
+	if strings.HasPrefix(line[after:], parseCommentPrefix) {
+		return enumScanResult{
+			entry:      entry,
+			next:       len(line),
+			comment:    strings.TrimSpace(line[after+len(parseCommentPrefix):]),
+			hasComment: true,
+		}, true
+	}
+	if line[after] == ',' {
+		return enumScanResult{entry: entry, next: after + 1}, true
+	}
+	if line[after] == ')' && *parenDepth == 1 {
+		*parenDepth = 0
+		return enumScanResult{entry: entry, next: after + 1, closed: true}, true
+	}
+	return enumScanResult{}, false
+}
+
+func findOuterValueTerminator(line string, start, parenDepth int) (int, valueTerminator) {
+	depth := parenDepth
+	for i := start; i < len(line); i++ {
+		if strings.HasPrefix(line[i:], parseCommentPrefix) {
+			return i, valueTermComment
+		}
+		switch line[i] {
+		case ',':
+			return i, valueTermComma
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i, valueTermCloseParen
+			}
+		}
+	}
+	return len(line), valueTermEOL
+}
+
 func scanQuotedEnumValue(line string, start int, entry parsedEnumEntry, parenDepth *int) (enumScanResult, error) {
 	quote := line[start]
 	valStart := start + 1
@@ -986,29 +1043,35 @@ func scanQuotedEnumValue(line string, start int, entry parsedEnumEntry, parenDep
 		return enumScanResult{}, fmt.Errorf("unterminated quoted enum value for %q", entry.rawName)
 	}
 
-	entry.hasValue = true
-	entry.isQuoted = true
-	entry.value = line[valStart : valStart+closeOffset]
+	after := skipEnumSpaces(line, valStart+closeOffset+1)
+	if res, ok := finishQuotedValue(line, valStart, valStart+closeOffset, after, entry, parenDepth); ok {
+		return res, nil
+	}
 
-	i := skipEnumSpaces(line, valStart+closeOffset+1)
-	if i >= len(line) {
-		return enumScanResult{entry: entry, next: i}, nil
+	termIdx, termKind := findOuterValueTerminator(line, valStart+closeOffset+1, *parenDepth)
+	seg := strings.TrimRightFunc(line[valStart:termIdx], unicode.IsSpace)
+	if len(seg) > 0 && seg[len(seg)-1] == quote {
+		entry.hasValue = true
+		entry.isQuoted = true
+		entry.value = seg[:len(seg)-1]
+		switch termKind {
+		case valueTermEOL:
+			return enumScanResult{entry: entry, next: termIdx}, nil
+		case valueTermComment:
+			return enumScanResult{
+				entry:      entry,
+				next:       len(line),
+				comment:    strings.TrimSpace(line[termIdx+len(parseCommentPrefix):]),
+				hasComment: true,
+			}, nil
+		case valueTermComma:
+			return enumScanResult{entry: entry, next: termIdx + 1}, nil
+		case valueTermCloseParen:
+			*parenDepth = 0
+			return enumScanResult{entry: entry, next: termIdx + 1, closed: true}, nil
+		}
 	}
-	if strings.HasPrefix(line[i:], parseCommentPrefix) {
-		return enumScanResult{
-			entry:      entry,
-			next:       len(line),
-			comment:    strings.TrimSpace(line[i+len(parseCommentPrefix):]),
-			hasComment: true,
-		}, nil
-	}
-	if line[i] == ',' {
-		return enumScanResult{entry: entry, next: i + 1}, nil
-	}
-	if line[i] == ')' && *parenDepth == 1 {
-		*parenDepth = 0
-		return enumScanResult{entry: entry, next: i + 1, closed: true}, nil
-	}
+
 	return enumScanResult{}, fmt.Errorf("unexpected trailing characters after quoted enum value for %q", entry.rawName)
 }
 
