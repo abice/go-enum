@@ -30,7 +30,7 @@ Rules:
 - Default constant names are `<Enum><TitleCamelValue>` (e.g. `my_val` -> `StatusMyVal`). Customize with `--noprefix`, `--prefix`, `--nocamel`, `--alias` / `-a`, and `--initialism`.
 - For `string` enums (`type X string`):
   - Default string value is the raw enumerator name (`pending` -> `XPending X = "pending"`).
-  - Custom string value: `failed=error`. Wrap in `"..."` or `'...'` to preserve whitespace or force a numeric-looking string (`athena="20"`).
+  - Custom string value: `failed=error`. Wrap in `"..."` or `'...'` to preserve whitespace, force a numeric-looking string (`athena="20"`), or include delimiters such as `,`, `(`, `)`, or `//` (e.g. `url="https://example.com"`).
   - SQL integer ID mapping: an unquoted integer (`athena=20`) sets the SQL `int64` ID (for `--sqlint`/`--sqlnullint`) while keeping string value `"athena"`; subsequent entries auto-increment.
 - Validation (built-in templates): rejects duplicate values (including string SQL int IDs), duplicate emitted names (and case-folded collisions under `--lower`/`--nocase`), implicit value overflow past the declared integer type's maximum, and (when `--initialism` is enabled) constant identifier collisions within the same input file.
 

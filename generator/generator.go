@@ -8,7 +8,6 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -524,12 +523,11 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 	commentPreEnumDecl, _, _ := strings.Cut(ts.Doc.Text(), `ENUM(`)
 	enum.Comment = strings.TrimSpace(commentPreEnumDecl)
 
-	enumDecl := getEnumDeclFromComments(ts.Doc.List)
-	if enumDecl == "" {
-		return nil, errors.New("failed parsing enum")
+	entries, err := extractEnumEntries(ts.Doc.List)
+	if err != nil {
+		return nil, err
 	}
 
-	values := strings.Split(strings.TrimSuffix(strings.TrimPrefix(enumDecl, `ENUM(`), `)`), `,`)
 	var (
 		data     any
 		unsigned bool
@@ -546,103 +544,86 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 	// largest is the largest value an enumerator of the enum type can hold,
 	// and largestType the name of the type whose largest value that is.
 	largest, largestType := maxEnumValue(enum.Type, unsigned)
-	for _, value := range values {
-		var comment string
+	for _, entry := range entries {
+		rawName := entry.rawName
+		valueStr := rawName
+		comment := entry.comment
 
-		// Trim and store comments
-		if before, after, ok := strings.Cut(value, parseCommentPrefix); ok {
-			comment = strings.TrimSpace(unescapeComment(after))
-			// value without comment
-			value = before
+		// hasValue is set when the enumerator sets data itself. Otherwise
+		// it takes the value that follows the previous enumerator.
+		hasValue := false
+		if entry.hasEquals {
+			if !entry.hasValue {
+				fmt.Printf("Ignoring enum with '=' but no value after: %s\n", rawName)
+			} else if enum.Type == "string" {
+				if entry.isQuoted {
+					valueStr = entry.value
+				} else if parsed, err := strconv.ParseInt(entry.value, 0, 64); err == nil {
+					data = parsed
+					hasValue = true
+					valueStr = rawName
+				} else {
+					valueStr = entry.value
+				}
+			} else if entry.isQuoted {
+				err := fmt.Errorf("failed parsing the data part of enum value '%s=%q': quoted values are only supported for string enums", rawName, entry.value)
+				fmt.Println(err)
+				return nil, err
+			} else if unsigned {
+				newData, err := strconv.ParseUint(entry.value, 0, 64)
+				if err != nil {
+					err = fmt.Errorf("failed parsing the data part of enum value '%s=%s': %w", rawName, entry.value, err)
+					fmt.Println(err)
+					return nil, err
+				}
+				data = newData
+				hasValue = true
+				valueStr = entry.value
+			} else {
+				newData, err := strconv.ParseInt(entry.value, 0, 64)
+				if err != nil {
+					err = fmt.Errorf("failed parsing the data part of enum value '%s=%s': %w", rawName, entry.value, err)
+					fmt.Println(err)
+					return nil, err
+				}
+				data = newData
+				hasValue = true
+				valueStr = entry.value
+			}
 		}
 
-		// Make sure to leave out any empty parts
-		if value != "" {
-			rawName := value
-			valueStr := value
-
-			isQuoted := false
-			// hasValue is set when the enumerator sets data itself. Otherwise
-			// it takes the value that follows the previous enumerator.
-			hasValue := false
-			if before, after, ok := strings.Cut(value, `=`); ok {
-				// Get the value specified and set the data to that value.
-				dataVal := strings.TrimSpace(after)
-				if dataVal != "" {
-					valueStr = dataVal
-					rawName = before
-					if enum.Type == "string" {
-						if parsed, err := strconv.ParseInt(dataVal, 0, 64); err == nil {
-							data = parsed
-							hasValue = true
-							valueStr = rawName
-						}
-						if q := identifyQuoted(dataVal); q != "" {
-							valueStr = trimQuotes(q, dataVal)
-							isQuoted = true
-						}
-					} else if unsigned {
-						newData, err := strconv.ParseUint(dataVal, 0, 64)
-						if err != nil {
-							err = fmt.Errorf("failed parsing the data part of enum value '%s': %w", value, err)
-							fmt.Println(err)
-							return nil, err
-						}
-						data = newData
-						hasValue = true
-					} else {
-						newData, err := strconv.ParseInt(dataVal, 0, 64)
-						if err != nil {
-							err = fmt.Errorf("failed parsing the data part of enum value '%s': %w", value, err)
-							fmt.Println(err)
-							return nil, err
-						}
-						data = newData
-						hasValue = true
-					}
-				} else {
-					rawName = strings.TrimSuffix(rawName, `=`)
-					fmt.Printf("Ignoring enum with '=' but no value after: %s\n", rawName)
-				}
+		name := cases.Title(language.Und, cases.NoLower).String(rawName)
+		prefixedName := name
+		if name != skipHolder {
+			prefixedName = enum.Prefix + name
+			prefixedName = g.sanitizeValue(prefixedName)
+			if !g.LeaveSnakeCase {
+				prefixedName = snakeToCamelCase(prefixedName)
 			}
+			prefixedName = applyInitialisms(prefixedName, initialismReplacements)
+		}
 
-			rawName = strings.TrimSpace(rawName)
-			if !isQuoted {
-				valueStr = strings.TrimSpace(valueStr)
-			}
-			name := cases.Title(language.Und, cases.NoLower).String(rawName)
-			prefixedName := name
-			if name != skipHolder {
-				prefixedName = enum.Prefix + name
-				prefixedName = g.sanitizeValue(prefixedName)
-				if !g.LeaveSnakeCase {
-					prefixedName = snakeToCamelCase(prefixedName)
-				}
-				prefixedName = applyInitialisms(prefixedName, initialismReplacements)
-			}
+		// The value that follows the previous enumerator ran past the
+		// largest value an enumerator of the enum type can hold, so this
+		// enumerator has no value of its own to take. The parser would
+		// either wrap around to the smallest value or emit a constant
+		// that overflows the enum type.
+		exhausted := overflowed && !hasValue && g.usesIntegerValues(enum.Type)
 
-			// The value that follows the previous enumerator ran past the
-			// largest value an enumerator of the enum type can hold, so this
-			// enumerator has no value of its own to take. The parser would
-			// either wrap around to the smallest value or emit a constant
-			// that overflows the enum type.
-			exhausted := overflowed && !hasValue && g.usesIntegerValues(enum.Type)
+		// A skipped enumerator of a string enum emits only a string
+		// constant and is left out of the SQL integer maps, so it needs
+		// no integer value of its own. It consumes none either, which
+		// leaves the sequence exhausted until an explicit integer resets
+		// it.
+		skippedString := enum.Type == "string" && name == skipHolder
+		if exhausted && !skippedString {
+			return nil, enumValueOverflowError(enum, prefixedName, largest, largestType)
+		}
 
-			// A skipped enumerator of a string enum emits only a string
-			// constant and is left out of the SQL integer maps, so it needs
-			// no integer value of its own. It consumes none either, which
-			// leaves the sequence exhausted until an explicit integer resets
-			// it.
-			skippedString := enum.Type == "string" && name == skipHolder
-			if exhausted && !skippedString {
-				return nil, enumValueOverflowError(enum, prefixedName, largest, largestType)
-			}
-
-			ev := EnumValue{Name: name, RawName: rawName, PrefixedName: prefixedName, ValueStr: valueStr, ValueInt: data, Comment: comment}
-			enum.Values = append(enum.Values, ev)
-			if !exhausted {
-				data, overflowed = increment(data, largest)
-			}
+		ev := EnumValue{Name: name, RawName: rawName, PrefixedName: prefixedName, ValueStr: valueStr, ValueInt: data, Comment: comment}
+		enum.Values = append(enum.Values, ev)
+		if !exhausted {
+			data, overflowed = increment(data, largest)
 		}
 	}
 
@@ -694,21 +675,6 @@ func (g *Generator) usesBuiltinTemplate(enumType string) bool {
 	return ok && g.knownTemplates[templateName] == builtin
 }
 
-func identifyQuoted(s string) string {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) {
-		return `"`
-	}
-	if strings.HasPrefix(s, `'`) && strings.HasSuffix(s, `'`) {
-		return `'`
-	}
-	return ""
-}
-
-func trimQuotes(q, s string) string {
-	return strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(s), q), q)
-}
-
 // increment returns the value that follows d, and reports whether that value
 // ran past largest. It does when d is already at least largest, which spares
 // computing a sum that does not have to be representable.
@@ -722,14 +688,6 @@ func increment(d any, largest uint64) (any, bool) {
 		return v + 1, v >= 0 && uint64(v) >= largest
 	}
 	return d, false
-}
-
-func unescapeComment(comment string) string {
-	val, err := url.QueryUnescape(comment)
-	if err != nil {
-		return comment
-	}
-	return val
 }
 
 // sanitizeValue will ensure the value name generated adheres to golang's
@@ -777,101 +735,281 @@ func snakeToCamelCase(value string) string {
 	return value
 }
 
-// getEnumDeclFromComments parses the array of comment strings and creates a single Enum Declaration statement
-// that is easier to deal with for the remainder of parsing.  It turns multi line declarations and makes a single
-// string declaration.
-func getEnumDeclFromComments(comments []*ast.Comment) string {
-	const EnumPrefix = "ENUM("
+type parsedEnumEntry struct {
+	rawName   string
+	hasEquals bool
+	hasValue  bool
+	value     string
+	isQuoted  bool
+	comment   string
+}
+
+type enumScanResult struct {
+	entry      parsedEnumEntry
+	next       int
+	closed     bool
+	comment    string
+	hasComment bool
+}
+
+func isEnumSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r'
+}
+
+func skipEnumSpaces(s string, i int) int {
+	for i < len(s) && isEnumSpace(s[i]) {
+		i++
+	}
+	return i
+}
+
+// extractEnumEntries locates the first ENUM(...) declaration in comments and
+// scans its entries line by line with multiline parenthesis tracking and
+// quote-aware string values.
+func extractEnumEntries(comments []*ast.Comment) ([]parsedEnumEntry, error) {
+	const enumPrefix = "ENUM("
 	var (
-		parts          []string
-		lines          []string
-		store          bool
-		enumParamLevel int
-		filteredLines  []string
+		lines      []string
+		entries    []parsedEnumEntry
+		inEnum     bool
+		parenDepth int
 	)
 
 	for _, comment := range comments {
 		lines = append(lines, breakCommentIntoLines(comment)...)
 	}
 
-	filteredLines = make([]string, 0, len(lines))
-	for idx := range lines {
-		line := lines[idx]
-		// If we're not in the enum, and this line doesn't contain the
-		// start string, then move along
-		if !store && !strings.Contains(line, EnumPrefix) {
-			continue
-		}
-		if !store {
-			// We must have had the start value in here
-			store = true
-			enumParamLevel = 1
-			start := strings.Index(line, EnumPrefix)
-			line = line[start+len(EnumPrefix):]
-		}
-		// we need to ignore anything after the value comment
-		lineWithoutCommentSuffix, _, _ := strings.Cut(line, parseCommentPrefix)
-		lineParamLevel := strings.Count(lineWithoutCommentSuffix, "(")
-		lineParamLevel = lineParamLevel - strings.Count(lineWithoutCommentSuffix, ")")
-
-		if enumParamLevel+lineParamLevel < 1 {
-			// We've ended, either with more than we need, or with just enough.  Now we need to find the end.
-			for lineIdx, ch := range lineWithoutCommentSuffix {
-				if ch == '(' {
-					enumParamLevel = enumParamLevel + 1
-					continue
-				}
-				if ch == ')' {
-					enumParamLevel = enumParamLevel - 1
-					if enumParamLevel == 0 {
-						// We've found the end of the ENUM() definition,
-						// Cut off the suffix and break out of the loop
-						line = lineWithoutCommentSuffix[:lineIdx]
-						store = false
-						break
-					}
-				}
+	for _, line := range lines {
+		if !inEnum {
+			start := strings.Index(line, enumPrefix)
+			if start < 0 {
+				continue
 			}
+			inEnum = true
+			parenDepth = 1
+			line = line[start+len(enumPrefix):]
 		}
 
-		filteredLines = append(filteredLines, line)
+		lineEntries, closed, err := parseEnumLine(line, &parenDepth)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, lineEntries...)
+		if closed {
+			break
+		}
 	}
 
-	if enumParamLevel > 0 {
+	if !inEnum {
+		return nil, errors.New("no ENUM declaration found")
+	}
+	if parenDepth > 0 {
 		fmt.Println("ENUM Parse error, there is a dangling '(' in your comment.")
-		return ""
+		return nil, errors.New("dangling '(' in ENUM declaration")
 	}
 
-	// Go over all the lines in this comment block
-	for _, line := range filteredLines {
-		_, trimmed := parseLinePart(line)
-		if trimmed != "" {
-			parts = append(parts, trimmed)
-		}
-	}
-
-	joined := fmt.Sprintf("ENUM(%s)", strings.Join(parts, `,`))
-	return joined
+	return entries, nil
 }
 
-func parseLinePart(line string) (paramLevel int, trimmed string) {
-	trimmed = line
-	comment := ""
-	if before, after, ok := strings.Cut(line, parseCommentPrefix); ok {
-		trimmed = before
-		comment = "//" + url.QueryEscape(strings.TrimSpace(after))
+func parseEnumLine(line string, parenDepth *int) ([]parsedEnumEntry, bool, error) {
+	var (
+		entries     []parsedEnumEntry
+		lineComment string
+		hasComment  bool
+		closed      bool
+	)
+
+	for i := 0; i < len(line); {
+		i = skipEnumSpaces(line, i)
+		if i >= len(line) {
+			break
+		}
+		if strings.HasPrefix(line[i:], parseCommentPrefix) {
+			lineComment = strings.TrimSpace(line[i+len(parseCommentPrefix):])
+			hasComment = true
+			break
+		}
+		if line[i] == ',' {
+			i++
+			continue
+		}
+		if line[i] == ')' {
+			*parenDepth--
+			if *parenDepth == 0 {
+				closed = true
+				break
+			}
+			i++
+			continue
+		}
+
+		res, err := scanEnumEntry(line, i, parenDepth)
+		if err != nil {
+			return nil, false, err
+		}
+		i = res.next
+		if res.entry.rawName != "" || res.entry.hasEquals {
+			entries = append(entries, res.entry)
+		}
+		if res.closed {
+			closed = true
+			break
+		}
+		if res.hasComment {
+			lineComment = res.comment
+			hasComment = true
+			break
+		}
 	}
-	trimmed = trimAllTheThings(trimmed)
-	trimmed += comment
-	opens := strings.Count(line, `(`)
-	closes := strings.Count(line, `)`)
-	if opens > 0 {
-		paramLevel += opens
+
+	if hasComment && len(entries) > 0 {
+		entries[len(entries)-1].comment = lineComment
 	}
-	if closes > 0 {
-		paramLevel -= closes
+	return entries, closed, nil
+}
+
+func scanEnumEntry(line string, start int, parenDepth *int) (enumScanResult, error) {
+	for i := start; i < len(line); {
+		if strings.HasPrefix(line[i:], parseCommentPrefix) {
+			return enumScanResult{
+				entry:      parsedEnumEntry{rawName: strings.TrimSpace(line[start:i])},
+				next:       len(line),
+				comment:    strings.TrimSpace(line[i+len(parseCommentPrefix):]),
+				hasComment: true,
+			}, nil
+		}
+		switch line[i] {
+		case ',':
+			return enumScanResult{
+				entry: parsedEnumEntry{rawName: strings.TrimSpace(line[start:i])},
+				next:  i + 1,
+			}, nil
+		case '=':
+			entry := parsedEnumEntry{
+				rawName:   strings.TrimSpace(line[start:i]),
+				hasEquals: true,
+			}
+			if entry.rawName == "" {
+				return enumScanResult{}, errors.New("missing enum name before '='")
+			}
+			return scanEnumValue(line, i+1, entry, parenDepth)
+		case '(':
+			*parenDepth++
+			i++
+		case ')':
+			*parenDepth--
+			if *parenDepth == 0 {
+				return enumScanResult{
+					entry:  parsedEnumEntry{rawName: strings.TrimSpace(line[start:i])},
+					next:   i + 1,
+					closed: true,
+				}, nil
+			}
+			i++
+		default:
+			i++
+		}
 	}
-	return
+	return enumScanResult{
+		entry: parsedEnumEntry{rawName: strings.TrimSpace(line[start:])},
+		next:  len(line),
+	}, nil
+}
+
+func scanEnumValue(line string, start int, entry parsedEnumEntry, parenDepth *int) (enumScanResult, error) {
+	i := skipEnumSpaces(line, start)
+	if i >= len(line) {
+		return enumScanResult{entry: entry, next: i}, nil
+	}
+	if strings.HasPrefix(line[i:], parseCommentPrefix) {
+		return enumScanResult{
+			entry:      entry,
+			next:       len(line),
+			comment:    strings.TrimSpace(line[i+len(parseCommentPrefix):]),
+			hasComment: true,
+		}, nil
+	}
+	if line[i] == ',' {
+		return enumScanResult{entry: entry, next: i + 1}, nil
+	}
+	if line[i] == ')' && *parenDepth == 1 {
+		*parenDepth = 0
+		return enumScanResult{entry: entry, next: i + 1, closed: true}, nil
+	}
+	if line[i] == '"' || line[i] == '\'' {
+		return scanQuotedEnumValue(line, i, entry, parenDepth)
+	}
+
+	valStart := i
+	for i < len(line) {
+		if strings.HasPrefix(line[i:], parseCommentPrefix) {
+			entry.value = strings.TrimSpace(line[valStart:i])
+			entry.hasValue = entry.value != ""
+			return enumScanResult{
+				entry:      entry,
+				next:       len(line),
+				comment:    strings.TrimSpace(line[i+len(parseCommentPrefix):]),
+				hasComment: true,
+			}, nil
+		}
+		switch line[i] {
+		case ',':
+			entry.value = strings.TrimSpace(line[valStart:i])
+			entry.hasValue = entry.value != ""
+			return enumScanResult{entry: entry, next: i + 1}, nil
+		case '(':
+			*parenDepth++
+			i++
+		case ')':
+			*parenDepth--
+			if *parenDepth == 0 {
+				entry.value = strings.TrimSpace(line[valStart:i])
+				entry.hasValue = entry.value != ""
+				return enumScanResult{entry: entry, next: i + 1, closed: true}, nil
+			}
+			i++
+		default:
+			i++
+		}
+	}
+
+	entry.value = strings.TrimSpace(line[valStart:])
+	entry.hasValue = entry.value != ""
+	return enumScanResult{entry: entry, next: len(line)}, nil
+}
+
+func scanQuotedEnumValue(line string, start int, entry parsedEnumEntry, parenDepth *int) (enumScanResult, error) {
+	quote := line[start]
+	valStart := start + 1
+	closeOffset := strings.IndexByte(line[valStart:], quote)
+	if closeOffset < 0 {
+		return enumScanResult{}, fmt.Errorf("unterminated quoted enum value for %q", entry.rawName)
+	}
+
+	entry.hasValue = true
+	entry.isQuoted = true
+	entry.value = line[valStart : valStart+closeOffset]
+
+	i := skipEnumSpaces(line, valStart+closeOffset+1)
+	if i >= len(line) {
+		return enumScanResult{entry: entry, next: i}, nil
+	}
+	if strings.HasPrefix(line[i:], parseCommentPrefix) {
+		return enumScanResult{
+			entry:      entry,
+			next:       len(line),
+			comment:    strings.TrimSpace(line[i+len(parseCommentPrefix):]),
+			hasComment: true,
+		}, nil
+	}
+	if line[i] == ',' {
+		return enumScanResult{entry: entry, next: i + 1}, nil
+	}
+	if line[i] == ')' && *parenDepth == 1 {
+		*parenDepth = 0
+		return enumScanResult{entry: entry, next: i + 1, closed: true}, nil
+	}
+	return enumScanResult{}, fmt.Errorf("unexpected trailing characters after quoted enum value for %q", entry.rawName)
 }
 
 // breakCommentIntoLines takes the comment and since single line comments are already broken into lines
@@ -887,14 +1025,6 @@ func breakCommentIntoLines(comment *ast.Comment) []string {
 		lines = append(lines, strings.TrimPrefix(text, `//`))
 	}
 	return lines
-}
-
-// trimAllTheThings takes off all the cruft of a line that we don't need.
-// These lines should be pre-filtered so that we don't have to worry about
-// the `ENUM(` prefix and the `)` suffix... those should already be removed.
-func trimAllTheThings(thing string) string {
-	preTrimmed := strings.TrimSuffix(strings.TrimSpace(thing), `,`)
-	return strings.TrimSpace(preTrimmed)
 }
 
 // inspect will walk the ast and fill a map of names and their struct information

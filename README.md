@@ -434,7 +434,8 @@ With `--initialism ID`, the const becomes `UserIDCreated` (the `Id` in the type-
 
 The parser looks for comments on your type defs and parse the enum declarations from it.
 The parser will look for `ENUM(` and continue to look for comma separated values until it finds a `)`.  You can put values on the same line, or on multiple lines.\
-If you need to have a specific value jump in the enum, you can now specify that by adding `=numericValue` to the enum declaration.  Keep in mind, this resets the data for all following values.  So if you specify `50` in the middle of an enum, each value after that will be `51, 52, 53...`
+If you need to have a specific value jump in the enum, you can now specify that by adding `=numericValue` to the enum declaration.  Keep in mind, this resets the data for all following values.  So if you specify `50` in the middle of an enum, each value after that will be `51, 52, 53...`\
+For `string` enums, wrapping a value in `"..."` or `'...'` preserves whitespace, prevents numeric-looking values from being treated as SQL integer IDs (e.g. `athena="20"`), and allows delimiters such as `,`, `(`, `)`, and `//` inside the value while still supporting inline `//` comments after the closing quote.
 
 [Examples can be found in the example folder](./example/)
 

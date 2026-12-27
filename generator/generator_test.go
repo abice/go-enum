@@ -4313,3 +4313,367 @@ type Status int
 	assert.Contains(t, outStr, "func StatusCustomValues() string")
 	assert.Contains(t, outStr, "func StatusCustomFlag() string")
 }
+
+func parseTestTypeSpec(t *testing.T, src string) *ast.TypeSpec {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "enum_test.go", src, parser.ParseComments)
+	require.NoError(t, err)
+	g := NewGenerator()
+	enums := g.inspect(f)
+	require.Len(t, enums, 1)
+	for _, ts := range enums {
+		return ts
+	}
+	t.Fatal("no enum type found")
+	return nil
+}
+
+func TestExtractEnumEntriesParentheses(t *testing.T) {
+	t.Run("multiline nested parens match single line", func(t *testing.T) {
+		multi := `package test
+// ENUM(
+//   A=foo(bar,
+//   B=baz), C
+// )
+type Item string
+`
+		single := `package test
+// ENUM(A=foo(bar, B=baz), C)
+type Item string
+`
+		g := NewGenerator()
+		gotMulti, err := g.parseEnum(parseTestTypeSpec(t, multi), nil)
+		require.NoError(t, err)
+		gotSingle, err := g.parseEnum(parseTestTypeSpec(t, single), nil)
+		require.NoError(t, err)
+		require.Equal(t, gotSingle.Values, gotMulti.Values)
+		require.Len(t, gotMulti.Values, 3)
+		assert.Equal(t, "foo(bar", gotMulti.Values[0].ValueStr)
+		assert.Equal(t, "baz)", gotMulti.Values[1].ValueStr)
+		assert.Equal(t, "C", gotMulti.Values[2].ValueStr)
+	})
+
+	tests := []struct {
+		name string
+		src  string
+		want []parsedEnumEntry
+	}{
+		{
+			name: "closing paren followed by opening paren on same line",
+			src:  "package test\n// ENUM(A, B) (trailing note\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A"},
+				{rawName: "B"},
+			},
+		},
+		{
+			name: "comment after closing paren is not attached",
+			src:  "package test\n// ENUM(A, B) // not attached\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A"},
+				{rawName: "B"},
+			},
+		},
+		{
+			name: "subsequent ENUM declaration after close is ignored",
+			src:  "package test\n// ENUM(A, B)\n// ENUM(Ignored)\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A"},
+				{rawName: "B"},
+			},
+		},
+		{
+			name: "nested parens immediately before closing paren",
+			src:  "package test\n// ENUM(A=foo(bar))\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A", hasEquals: true, hasValue: true, value: "foo(bar)"},
+			},
+		},
+		{
+			name: "unquoted name containing parens before closing paren",
+			src:  "package test\n// ENUM(abc (x))\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "abc (x)"},
+			},
+		},
+		{
+			name: "multiline double nested parens",
+			src:  "package test\n// ENUM(\n// A=outer(inner(\n// x))\n// )\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A", hasEquals: true, hasValue: true, value: "outer(inner("},
+				{rawName: "x))"},
+			},
+		},
+		{
+			name: "opening paren with inline comment containing closing paren",
+			src:  "package test\n// ENUM(\n//   A=foo(bar, // comment :)\n//   B=baz)\n// )\ntype Item string\n",
+			want: []parsedEnumEntry{
+				{rawName: "A", hasEquals: true, hasValue: true, value: "foo(bar", comment: "comment :)"},
+				{rawName: "B", hasEquals: true, hasValue: true, value: "baz)"},
+			},
+		},
+		{
+			name: "empty ENUM declaration",
+			src:  "package test\n// ENUM()\ntype Item string\n",
+			want: nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := parseTestTypeSpec(t, tc.src)
+			got, err := extractEnumEntries(ts.Doc.List)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestExtractEnumEntriesQuotes(t *testing.T) {
+	t.Run("quoted delimiters and SQL int auto-increment", func(t *testing.T) {
+		src := `package test
+// ENUM(
+//   CloseParen=")",
+//   OpenParen="(",
+//   SingleParen=')',
+//   Comma="a,b",
+//   URL="https://example.com" // homepage
+//   URLComma="https://example.org", // alt
+//   Equals="k=v",
+//   Spaced="  lead and trail  ",
+//   Empty="",
+//   EmptySingle='',
+//   FirstID=10,
+//   NumericStr="20",
+//   NextID,
+//   DoubleQuote='"',
+//   SingleQuote="'",
+//   Regex="^\d+$",
+//   Backslash="\"
+// )
+type Token string
+`
+		g := NewGenerator(WithSQLInt())
+		enum, err := g.parseEnum(parseTestTypeSpec(t, src), nil)
+		require.NoError(t, err)
+
+		want := []struct {
+			raw     string
+			valStr  string
+			valInt  int64
+			comment string
+		}{
+			{"CloseParen", ")", 0, ""},
+			{"OpenParen", "(", 1, ""},
+			{"SingleParen", ")", 2, ""},
+			{"Comma", "a,b", 3, ""},
+			{"URL", "https://example.com", 4, "homepage"},
+			{"URLComma", "https://example.org", 5, "alt"},
+			{"Equals", "k=v", 6, ""},
+			{"Spaced", "  lead and trail  ", 7, ""},
+			{"Empty", "", 8, ""},
+			{"EmptySingle", "", 9, ""},
+			{"FirstID", "FirstID", 10, ""},
+			{"NumericStr", "20", 11, ""},
+			{"NextID", "NextID", 12, ""},
+			{"DoubleQuote", `"`, 13, ""},
+			{"SingleQuote", `'`, 14, ""},
+			{"Regex", `^\d+$`, 15, ""},
+			{"Backslash", `\`, 16, ""},
+		}
+		require.Len(t, enum.Values, len(want))
+		for i, w := range want {
+			assert.Equal(t, w.raw, enum.Values[i].RawName, "entry %d rawName", i)
+			assert.Equal(t, w.valStr, enum.Values[i].ValueStr, "entry %d valueStr", i)
+			assert.Equal(t, w.valInt, enum.Values[i].ValueInt, "entry %d valueInt", i)
+			assert.Equal(t, w.comment, enum.Values[i].Comment, "entry %d comment", i)
+		}
+	})
+
+	t.Run("unquoted apostrophes stay unquoted", func(t *testing.T) {
+		src := "package test\n// ENUM(Bob's, can't, Label=Bob's)\ntype Phrase string\n"
+		g := NewGenerator()
+		enum, err := g.parseEnum(parseTestTypeSpec(t, src), nil)
+		require.NoError(t, err)
+		require.Len(t, enum.Values, 3)
+		assert.Equal(t, "Bob's", enum.Values[0].ValueStr)
+		assert.Equal(t, "can't", enum.Values[1].ValueStr)
+		assert.Equal(t, "Label", enum.Values[2].RawName)
+		assert.Equal(t, "Bob's", enum.Values[2].ValueStr)
+	})
+
+	t.Run("CRLF block comments with quoted values and inline comments", func(t *testing.T) {
+		src := "package test\r\n/*\r\nENUM(\r\n  URL=\"https://example.com\", // site\r\n  Paren=\")\" // close\r\n)\r\n*/\r\ntype Note string\r\n"
+		ts := parseTestTypeSpec(t, src)
+		got, err := extractEnumEntries(ts.Doc.List)
+		require.NoError(t, err)
+		assert.Equal(t, []parsedEnumEntry{
+			{rawName: "URL", hasEquals: true, hasValue: true, value: "https://example.com", isQuoted: true, comment: "site"},
+			{rawName: "Paren", hasEquals: true, hasValue: true, value: ")", isQuoted: true, comment: "close"},
+		}, got)
+	})
+}
+
+func TestExtractEnumEntriesErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		src       string
+		errSubstr string
+	}{
+		{
+			name:      "unterminated double quote",
+			src:       "package test\n// ENUM(A=\"foo)\ntype Item string\n",
+			errSubstr: "unterminated quoted enum value",
+		},
+		{
+			name:      "unterminated single quote",
+			src:       "package test\n// ENUM(A='foo)\ntype Item string\n",
+			errSubstr: "unterminated quoted enum value",
+		},
+		{
+			name:      "trailing characters after closing quote",
+			src:       "package test\n// ENUM(A=\"foo\" bar)\ntype Item string\n",
+			errSubstr: "unexpected trailing characters",
+		},
+		{
+			name:      "missing name before equals",
+			src:       "package test\n// ENUM(=1)\ntype Item int\n",
+			errSubstr: "missing enum name before '='",
+		},
+		{
+			name:      "dangling open paren across lines",
+			src:       "package test\n// ENUM(\n//   A=foo(bar\n// )\ntype Item string\n",
+			errSubstr: "dangling '('",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, "bad.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+
+			g := NewGenerator()
+			enums := g.inspect(f)
+			require.Len(t, enums, 1)
+			for _, ts := range enums {
+				_, err = extractEnumEntries(ts.Doc.List)
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.errSubstr)
+			}
+
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			assert.Empty(t, out)
+		})
+	}
+
+	t.Run("quoted value rejected on numeric enum", func(t *testing.T) {
+		src := "package test\n// ENUM(A=\"1\")\ntype Num int\n"
+		g := NewGenerator()
+		ts := parseTestTypeSpec(t, src)
+		_, err := g.parseEnum(ts, nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "quoted values are only supported for string enums")
+
+		f, err := parser.ParseFile(g.fileSet, "num.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Empty(t, out)
+	})
+}
+
+func TestQuotedDelimiterStringEnumRoundTrip(t *testing.T) {
+	const input = `package delim
+
+// ENUM(
+//   Comma="a,b",
+//   Parens="(x)",
+//   CloseParen=")",
+//   URL="https://example.com/a", // homepage
+//   Equals="k=v",
+//   Spaced=" spaced ",
+//   DoubleQuote='"',
+//   SingleQuote="'",
+//   Backslash="\"
+// )
+type Delim string
+`
+	g := NewGenerator(
+		WithNames(),
+		WithValues(),
+		WithMarshal(),
+		WithCaseInsensitiveParse(),
+		WithSQLDriver(),
+	)
+	f, err := parser.ParseFile(g.fileSet, "delim.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	generated, err := g.Generate(f)
+	require.NoError(t, err)
+	require.NotEmpty(t, generated)
+	require.NoError(t, typeCheckGenerated(t, input, generated))
+
+	const tests = `package delim
+
+import "testing"
+
+func TestRoundTrip(t *testing.T) {
+	cases := []struct {
+		val  Delim
+		text string
+	}{
+		{DelimComma, "a,b"},
+		{DelimParens, "(x)"},
+		{DelimCloseParen, ")"},
+		{DelimURL, "https://example.com/a"},
+		{DelimEquals, "k=v"},
+		{DelimSpaced, " spaced "},
+		{DelimDoubleQuote, ` + "`\"`" + `},
+		{DelimSingleQuote, "'"},
+		{DelimBackslash, ` + "`\\`" + `},
+	}
+
+	if got := len(DelimNames()); got != len(cases) {
+		t.Fatalf("len(DelimNames()) = %d, want %d", got, len(cases))
+	}
+	if got := len(DelimValues()); got != len(cases) {
+		t.Fatalf("len(DelimValues()) = %d, want %d", got, len(cases))
+	}
+
+	for _, tc := range cases {
+		if tc.val.String() != tc.text {
+			t.Errorf("%v.String() = %q, want %q", tc.val, tc.val.String(), tc.text)
+		}
+		if !tc.val.IsValid() {
+			t.Errorf("%v.IsValid() = false, want true", tc.val)
+		}
+		parsed, err := ParseDelim(tc.text)
+		if err != nil || parsed != tc.val {
+			t.Errorf("ParseDelim(%q) = (%v, %v), want (%v, nil)", tc.text, parsed, err, tc.val)
+		}
+		marshaled, err := tc.val.MarshalText()
+		if err != nil || string(marshaled) != tc.text {
+			t.Errorf("%v.MarshalText() = (%q, %v), want (%q, nil)", tc.val, marshaled, err, tc.text)
+		}
+		var unmarshaled Delim
+		if err := unmarshaled.UnmarshalText(marshaled); err != nil || unmarshaled != tc.val {
+			t.Errorf("UnmarshalText(%q) = (%v, %v), want (%v, nil)", marshaled, unmarshaled, err, tc.val)
+		}
+	}
+}
+`
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module delim\n\ngo 1.26.0\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "delim.go"), []byte(input), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "delim_enum.go"), generated, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "delim_test.go"), []byte(tests), 0o600))
+
+	cmd := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "go test failed:\n%s", string(out))
+}
