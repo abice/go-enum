@@ -179,41 +179,175 @@ func DirectValue(enumType string, val EnumValue) (strResult string) {
 }
 
 type intTypeSpec struct {
-	Known          bool
-	Unsigned       bool
-	FullWidth      bool
-	MayExceedInt64 bool
-	FixedWidth     bool
-	MinSigned      int64
-	MaxSigned      int64
-	MaxUnsigned    uint64
-	MaxPositive    uint64
-	Bits           string
-	FloatExp       string
-	MinConst       string
-	MaxConst       string
-	ParseFunc      string
-	ScanHelper     string
+	Known    bool // predeclared integer type (int*, uint*, byte, rune, uintptr)
+	Float    bool // predeclared floating-point type (float32, float64)
+	Unsigned bool // unsigned predeclared integer type
+	BitSize  int  // fixed width (8, 16, 32, 64), or 0 for arch-dependent int/uint/uintptr
 }
 
 var knownIntSpecs = map[string]intTypeSpec{
-	"int":     {Known: true, MaxPositive: math.MaxInt32, Bits: "strconv.IntSize", FloatExp: "strconv.IntSize-1", MinConst: "math.MinInt", MaxConst: "math.MaxInt", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
-	"int8":    {Known: true, FixedWidth: true, MinSigned: math.MinInt8, MaxSigned: math.MaxInt8, MaxPositive: math.MaxInt8, Bits: "8", FloatExp: "7", MinConst: "math.MinInt8", MaxConst: "math.MaxInt8", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
-	"int16":   {Known: true, FixedWidth: true, MinSigned: math.MinInt16, MaxSigned: math.MaxInt16, MaxPositive: math.MaxInt16, Bits: "16", FloatExp: "15", MinConst: "math.MinInt16", MaxConst: "math.MaxInt16", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
-	"int32":   {Known: true, FixedWidth: true, MinSigned: math.MinInt32, MaxSigned: math.MaxInt32, MaxPositive: math.MaxInt32, Bits: "32", FloatExp: "31", MinConst: "math.MinInt32", MaxConst: "math.MaxInt32", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
-	"rune":    {Known: true, FixedWidth: true, MinSigned: math.MinInt32, MaxSigned: math.MaxInt32, MaxPositive: math.MaxInt32, Bits: "32", FloatExp: "31", MinConst: "math.MinInt32", MaxConst: "math.MaxInt32", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
-	"int64":   {Known: true, FullWidth: true, FixedWidth: true, MinSigned: math.MinInt64, MaxSigned: math.MaxInt64, MaxPositive: math.MaxInt64, Bits: "64", FloatExp: "63", MinConst: "math.MinInt64", MaxConst: "math.MaxInt64", ParseFunc: "ParseInt", ScanHelper: "scanSigned"},
-	"uint":    {Known: true, Unsigned: true, MayExceedInt64: true, MaxPositive: math.MaxUint32, Bits: "strconv.IntSize", FloatExp: "strconv.IntSize", MaxConst: "math.MaxUint", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
-	"uintptr": {Known: true, Unsigned: true, MayExceedInt64: true, MaxPositive: math.MaxUint32, Bits: "strconv.IntSize", FloatExp: "strconv.IntSize", MaxConst: "math.MaxUint", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
-	"uint8":   {Known: true, Unsigned: true, FixedWidth: true, MaxUnsigned: math.MaxUint8, MaxPositive: math.MaxUint8, Bits: "8", FloatExp: "8", MaxConst: "math.MaxUint8", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
-	"byte":    {Known: true, Unsigned: true, FixedWidth: true, MaxUnsigned: math.MaxUint8, MaxPositive: math.MaxUint8, Bits: "8", FloatExp: "8", MaxConst: "math.MaxUint8", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
-	"uint16":  {Known: true, Unsigned: true, FixedWidth: true, MaxUnsigned: math.MaxUint16, MaxPositive: math.MaxUint16, Bits: "16", FloatExp: "16", MaxConst: "math.MaxUint16", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
-	"uint32":  {Known: true, Unsigned: true, FixedWidth: true, MaxUnsigned: math.MaxUint32, MaxPositive: math.MaxUint32, Bits: "32", FloatExp: "32", MaxConst: "math.MaxUint32", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
-	"uint64":  {Known: true, Unsigned: true, FullWidth: true, MayExceedInt64: true, FixedWidth: true, MaxUnsigned: math.MaxUint64, MaxPositive: math.MaxUint64, Bits: "64", FloatExp: "64", MaxConst: "math.MaxUint64", ParseFunc: "ParseUint", ScanHelper: "scanUnsigned"},
+	"int":     {Known: true},
+	"int8":    {Known: true, BitSize: 8},
+	"int16":   {Known: true, BitSize: 16},
+	"int32":   {Known: true, BitSize: 32},
+	"rune":    {Known: true, BitSize: 32},
+	"int64":   {Known: true, BitSize: 64},
+	"uint":    {Known: true, Unsigned: true},
+	"uintptr": {Known: true, Unsigned: true},
+	"uint8":   {Known: true, Unsigned: true, BitSize: 8},
+	"byte":    {Known: true, Unsigned: true, BitSize: 8},
+	"uint16":  {Known: true, Unsigned: true, BitSize: 16},
+	"uint32":  {Known: true, Unsigned: true, BitSize: 32},
+	"uint64":  {Known: true, Unsigned: true, BitSize: 64},
+	"float32": {Float: true, BitSize: 32},
+	"float64": {Float: true, BitSize: 64},
+}
+
+func (s intTypeSpec) FixedWidth() bool {
+	return s.Known && s.BitSize > 0
+}
+
+func (s intTypeSpec) FullWidth() bool {
+	return s.BitSize == 64
+}
+
+func (s intTypeSpec) MayExceedInt64() bool {
+	return s.Unsigned && (s.BitSize == 0 || s.BitSize == 64)
+}
+
+func (s intTypeSpec) MinSigned() int64 {
+	switch s.BitSize {
+	case 8:
+		return math.MinInt8
+	case 16:
+		return math.MinInt16
+	case 32:
+		return math.MinInt32
+	case 64:
+		return math.MinInt64
+	default:
+		return 0
+	}
+}
+
+func (s intTypeSpec) MaxSigned() int64 {
+	switch s.BitSize {
+	case 8:
+		return math.MaxInt8
+	case 16:
+		return math.MaxInt16
+	case 32:
+		return math.MaxInt32
+	case 64:
+		return math.MaxInt64
+	default:
+		return 0
+	}
+}
+
+func (s intTypeSpec) MaxUnsigned() uint64 {
+	switch s.BitSize {
+	case 8:
+		return math.MaxUint8
+	case 16:
+		return math.MaxUint16
+	case 32:
+		return math.MaxUint32
+	case 64:
+		return math.MaxUint64
+	default:
+		return 0
+	}
+}
+
+func (s intTypeSpec) MaxPositive() uint64 {
+	if s.Unsigned {
+		if s.BitSize == 0 {
+			return math.MaxUint32
+		}
+		return s.MaxUnsigned()
+	}
+	switch s.BitSize {
+	case 8:
+		return math.MaxInt8
+	case 16:
+		return math.MaxInt16
+	case 32, 0:
+		return math.MaxInt32
+	case 64:
+		return math.MaxInt64
+	default:
+		return 0
+	}
+}
+
+func (s intTypeSpec) Bits() string {
+	if s.BitSize == 0 {
+		return "strconv.IntSize"
+	}
+	return strconv.Itoa(s.BitSize)
+}
+
+func (s intTypeSpec) FloatMin() string {
+	if s.Unsigned {
+		return "0"
+	}
+	if s.BitSize == 0 {
+		return "-(1 << (strconv.IntSize - 1))"
+	}
+	return fmt.Sprintf("-0x1p%d", s.BitSize-1)
+}
+
+func (s intTypeSpec) FloatMax() string {
+	if s.BitSize == 0 {
+		if s.Unsigned {
+			return "1 << strconv.IntSize"
+		}
+		return "1 << (strconv.IntSize - 1)"
+	}
+	exp := s.BitSize
+	if !s.Unsigned {
+		exp--
+	}
+	return fmt.Sprintf("0x1p%d", exp)
+}
+
+func (s intTypeSpec) MinConst() string {
+	if s.BitSize == 0 {
+		return "math.MinInt"
+	}
+	return fmt.Sprintf("math.MinInt%d", s.BitSize)
+}
+
+func (s intTypeSpec) MaxConst() string {
+	prefix := "math.MaxInt"
+	if s.Unsigned {
+		prefix = "math.MaxUint"
+	}
+	if s.BitSize == 0 {
+		return prefix
+	}
+	return fmt.Sprintf("%s%d", prefix, s.BitSize)
+}
+
+func (s intTypeSpec) ParseFunc() string {
+	if s.Unsigned {
+		return "ParseUint"
+	}
+	return "ParseInt"
 }
 
 func intSpec(enumType string) intTypeSpec {
 	return knownIntSpecs[enumType]
+}
+
+// localVar returns base unless it matches enumName, in which case it returns
+// "_" + base so generated parameters and locals never shadow the enum type.
+func localVar(base, enumName string) string {
+	if enumName == base {
+		return "_" + base
+	}
+	return base
 }
 
 // maxEnumValue returns the largest value an enumerator of the given enum type
@@ -226,8 +360,8 @@ func intSpec(enumType string) intTypeSpec {
 // float or named type, and the values of int, uint and uintptr, whose width
 // depends on the platform the generated code is compiled for.
 func maxEnumValue(enumType string, unsigned bool) (uint64, string) {
-	if spec := intSpec(enumType); spec.Known && spec.FixedWidth {
-		return spec.MaxPositive, enumType
+	if spec := intSpec(enumType); spec.Known && spec.FixedWidth() {
+		return spec.MaxPositive(), enumType
 	}
 
 	if unsigned {

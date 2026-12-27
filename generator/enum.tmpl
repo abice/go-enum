@@ -259,256 +259,254 @@ func (x *{{.enum.Name}}) UnmarshalText(text []byte) error {
 {{ if .sqlEnabled }}
 {{ template "_go_enum_errNilPtr" . }}
 
+{{ $recv := localVar "x" .enum.Name -}}
+{{ $val := localVar "value" .enum.Name -}}
+{{ $v := localVar "v" .enum.Name -}}
+{{ $err := localVar "err" .enum.Name -}}
 // Scan implements the Scanner interface.
-func (x *{{.enum.Name}}) Scan(value any) (err error) {
-	if value == nil {
-		*x = {{.enum.Name}}(0)
+func ({{$recv}} *{{.enum.Name}}) Scan({{$val}} any) ({{$err}} error) {
+	if {{$val}} == nil {
+		*{{$recv}} = {{.enum.Name}}(0)
 		return
 	}
 {{$spec := intSpec .enum.Type}}
-{{if $spec.Known -}}
-	// Validate numeric values against the enum's range before converting to avoid overflow.
-{{- if $spec.Unsigned }}
-	scanUnsigned{{.enum.Name}} := func(v uint64) error {
-{{- if not $spec.FullWidth }}
-		if v > {{$spec.MaxConst}} {
+	// A wider range of scannable types.
+	// driver.Value values at the top of the list for expediency
+	switch {{$v}} := {{$val}}.(type) {
+	case int64:
+{{- if and $spec.Known $spec.Unsigned }}
+{{- if $spec.FullWidth }}
+		if {{$v}} < 0 {
 			return strconv.ErrRange
 		}
-{{- end }}
-		*x = {{.enum.Name}}(v)
-		return nil
-	}
-	scanSigned{{.enum.Name}} := func(v int64) error {
-		if v < 0 {
+		*{{$recv}} = {{.enum.Name}}({{$v}})
+{{- else if $spec.FixedWidth }}
+		if {{$v}} < 0 || {{$v}} > {{$spec.MaxConst}} {
 			return strconv.ErrRange
 		}
-		return scanUnsigned{{.enum.Name}}(uint64(v))
-	}
+		*{{$recv}} = {{.enum.Name}}({{$v}})
 {{- else }}
-	scanSigned{{.enum.Name}} := func(v int64) error {
+		if {{$v}} < 0 {
+			return strconv.ErrRange
+		}
+		return {{$recv}}.Scan(uint64({{$v}}))
+{{- end }}
+{{- else if $spec.Known }}
 {{- if not $spec.FullWidth }}
-		if v < {{$spec.MinConst}} || v > {{$spec.MaxConst}} {
+		if {{$v}} < {{$spec.MinConst}} || {{$v}} > {{$spec.MaxConst}} {
 			return strconv.ErrRange
 		}
 {{- end }}
-		*x = {{.enum.Name}}(v)
-		return nil
-	}
-	scanUnsigned{{.enum.Name}} := func(v uint64) error {
-		if v > {{$spec.MaxConst}} {
-			return strconv.ErrRange
+		*{{$recv}} = {{.enum.Name}}({{$v}})
+{{- else if $spec.Float }}
+		*{{$recv}} = {{.enum.Name}}({{$v}})
+{{- else }}
+		rv := reflect.ValueOf({{$recv}}).Elem()
+		switch kind := rv.Kind(); {
+		case kind == reflect.Float32:
+			fv, _ := strconv.ParseFloat(strconv.FormatInt({{$v}}, 10), 32)
+			rv.SetFloat(fv)
+		case kind == reflect.Float64:
+			rv.SetFloat(float64({{$v}}))
+		case kind >= reflect.Uint && kind <= reflect.Uintptr:
+			if {{$v}} < 0 {
+				return strconv.ErrRange
+			}
+			return {{$recv}}.Scan(uint64({{$v}}))
+		default:
+			if rv.OverflowInt({{$v}}) {
+				return strconv.ErrRange
+			}
+			rv.SetInt({{$v}})
 		}
-		*x = {{.enum.Name}}(v)
-		return nil
-	}
 {{- end }}
-	scanFloat{{.enum.Name}} := func(value float64) error {
-		n{{.enum.Name}} := math.Trunc(value)
-		limit{{.enum.Name}} := math.Ldexp(1, {{$spec.FloatExp}})
-		if {{if $spec.Unsigned}}0{{else}}-limit{{.enum.Name}}{{end}} <= n{{.enum.Name}} && n{{.enum.Name}} < limit{{.enum.Name}} {
-			*x = {{.enum.Name}}(n{{.enum.Name}})
+	case string:
+{{- if .sqlScanInt }}
+		if parsed, parseErr := {{.parseName}}{{.enum.Name}}({{$v}}); parseErr == nil {
+			*{{$recv}} = parsed
 			return nil
+		} else {
+			{{$err}} = parseErr
 		}
-		return strconv.ErrRange
-	}
-{{if .sqlScanInt }}
-	scanString{{.enum.Name}} := func(value string) error {
-		parsed, err := {{.parseName}}{{.enum.Name}}(value)
-		if err == nil {
-			*x = parsed
+{{- if $spec.Known }}
+{{- $numVar := localVar "parsedNum" .enum.Name }}
+{{- $errVar := localVar "intErr" .enum.Name }}
+		if {{$numVar}}, {{$errVar}} := strconv.{{$spec.ParseFunc}}({{$v}}, 10, {{$spec.Bits}}); {{$errVar}} == nil {
+			*{{$recv}} = {{.enum.Name}}({{$numVar}})
 			return nil
+		} else if errors.Is({{$errVar}}, strconv.ErrRange) {
+			return {{$errVar}}
 		}
-		if parsedNum, intErr := strconv.{{$spec.ParseFunc}}(value, 10, {{$spec.Bits}}); intErr == nil {
-			return {{$spec.ScanHelper}}{{.enum.Name}}(parsedNum)
-		} else if errors.Is(intErr, strconv.ErrRange) {
-			return intErr
+{{- else if $spec.Float }}
+		if parsedNum, floatErr := strconv.ParseFloat({{$v}}, {{$spec.Bits}}); floatErr == nil {
+			return {{$recv}}.Scan(parsedNum)
+		} else if errors.Is(floatErr, strconv.ErrRange) {
+			return floatErr
 		}
-		return err
-	}
-{{end}}
-{{else -}}
-	// Named and non-builtin numeric types retain their underlying width and kind.
-	scanUnsigned{{.enum.Name}} := func(v uint64) error {
-		rv := reflect.ValueOf(x).Elem()
-		switch kind := rv.Kind(); {
-		case kind == reflect.Float32:
-			fv, _ := strconv.ParseFloat(strconv.FormatUint(v, 10), 32)
-			rv.SetFloat(fv)
-			return nil
-		case kind == reflect.Float64:
-			rv.SetFloat(float64(v))
-			return nil
-		case kind >= reflect.Uint && kind <= reflect.Uintptr:
-			if rv.OverflowUint(v) {
-				return strconv.ErrRange
-			}
-			rv.SetUint(v)
-			return nil
-		default:
-			if v > math.MaxInt64 {
-				return strconv.ErrRange
-			}
-			sv := int64(v)
-			if rv.OverflowInt(sv) {
-				return strconv.ErrRange
-			}
-			rv.SetInt(sv)
-			return nil
-		}
-	}
-	scanSigned{{.enum.Name}} := func(v int64) error {
-		rv := reflect.ValueOf(x).Elem()
-		switch kind := rv.Kind(); {
-		case kind == reflect.Float32:
-			fv, _ := strconv.ParseFloat(strconv.FormatInt(v, 10), 32)
-			rv.SetFloat(fv)
-			return nil
-		case kind == reflect.Float64:
-			rv.SetFloat(float64(v))
-			return nil
-		case kind >= reflect.Uint && kind <= reflect.Uintptr:
-			if v < 0 {
-				return strconv.ErrRange
-			}
-			return scanUnsigned{{.enum.Name}}(uint64(v))
-		default:
-			if rv.OverflowInt(v) {
-				return strconv.ErrRange
-			}
-			rv.SetInt(v)
-			return nil
-		}
-	}
-	scanFloat{{.enum.Name}} := func(value float64) error {
-		rv := reflect.ValueOf(x).Elem()
-		switch kind := rv.Kind(); {
-		case kind == reflect.Float32:
-			if math.IsNaN(value) || math.IsInf(value, 0) {
-				return strconv.ErrRange
-			}
-			tmp := reflect.New(rv.Type()).Elem()
-			tmp.SetFloat(value)
-			if math.IsInf(tmp.Float(), 0) {
-				return strconv.ErrRange
-			}
-			rv.Set(tmp)
-			return nil
-		case kind == reflect.Float64:
-			if math.IsNaN(value) || math.IsInf(value, 0) {
-				return strconv.ErrRange
-			}
-			rv.SetFloat(value)
-			return nil
-		case kind >= reflect.Uint && kind <= reflect.Uintptr:
-			n := math.Trunc(value)
-			limit := math.Ldexp(1, rv.Type().Bits())
-			if 0 <= n && n < limit {
-				rv.SetUint(uint64(n))
-				return nil
-			}
-			return strconv.ErrRange
-		default:
-			n := math.Trunc(value)
-			limit := math.Ldexp(1, rv.Type().Bits()-1)
-			if -limit <= n && n < limit {
-				rv.SetInt(int64(n))
-				return nil
-			}
-			return strconv.ErrRange
-		}
-	}
-{{if .sqlScanInt }}
-	scanString{{.enum.Name}} := func(value string) error {
-		parsed, err := {{.parseName}}{{.enum.Name}}(value)
-		if err == nil {
-			*x = parsed
-			return nil
-		}
-		targetType := reflect.TypeOf(x).Elem()
+{{- else }}
+		targetType := reflect.TypeOf({{$recv}}).Elem()
 		switch kind := targetType.Kind(); {
 		case kind == reflect.Float32 || kind == reflect.Float64:
-			if parsedFloat, floatErr := strconv.ParseFloat(value, targetType.Bits()); floatErr == nil {
-				return scanFloat{{.enum.Name}}(parsedFloat)
+			if parsedFloat, floatErr := strconv.ParseFloat({{$v}}, targetType.Bits()); floatErr == nil {
+				return {{$recv}}.Scan(parsedFloat)
 			} else if errors.Is(floatErr, strconv.ErrRange) {
 				return floatErr
 			}
 		case kind >= reflect.Uint && kind <= reflect.Uintptr:
-			if parsedUint, intErr := strconv.ParseUint(value, 10, targetType.Bits()); intErr == nil {
-				return scanUnsigned{{.enum.Name}}(parsedUint)
+			if parsedUint, intErr := strconv.ParseUint({{$v}}, 10, targetType.Bits()); intErr == nil {
+				return {{$recv}}.Scan(parsedUint)
 			} else if errors.Is(intErr, strconv.ErrRange) {
 				return intErr
 			}
 		default:
-			if parsedInt, intErr := strconv.ParseInt(value, 10, targetType.Bits()); intErr == nil {
-				return scanSigned{{.enum.Name}}(parsedInt)
+			if parsedInt, intErr := strconv.ParseInt({{$v}}, 10, targetType.Bits()); intErr == nil {
+				return {{$recv}}.Scan(parsedInt)
 			} else if errors.Is(intErr, strconv.ErrRange) {
 				return intErr
 			}
 		}
-		return err
-	}
-{{end}}
-{{end}}
-
-	// A wider range of scannable types.
-	// driver.Value values at the top of the list for expediency
-	switch v := value.(type) {
-	case int64:
-		return scanSigned{{.enum.Name}}(v)
-	case string:
-{{if .sqlScanInt }}		return scanString{{.enum.Name}}(v){{else}}		*x, err = {{.parseName}}{{.enum.Name}}(v){{end}}
+{{- end }}
+		return {{$err}}
+{{- else }}
+		if parsed, parseErr := {{.parseName}}{{.enum.Name}}({{$v}}); parseErr == nil {
+			*{{$recv}} = parsed
+		} else {
+			{{$err}} = parseErr
+		}
+{{- end }}
 	case []byte:
-{{if .sqlScanInt }}		return scanString{{.enum.Name}}(string(v)){{else}}		*x, err = {{.parseName}}{{.enum.Name}}(string(v)){{end}}
+		return {{$recv}}.Scan(string({{$v}}))
 	case {{.enum.Name}}:
-		*x = v
+		*{{$recv}} = {{$v}}
 	case int:
-		return scanSigned{{.enum.Name}}(int64(v))
+		return {{$recv}}.Scan(int64({{$v}}))
 	case *{{.enum.Name}}:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		*x = *v
+		*{{$recv}} = *{{$v}}
 	case uint:
-		return scanUnsigned{{.enum.Name}}(uint64(v))
+		return {{$recv}}.Scan(uint64({{$v}}))
 	case uint64:
-		return scanUnsigned{{.enum.Name}}(v)
+{{- if $spec.Known }}
+{{- if not (and $spec.Unsigned $spec.FullWidth) }}
+		if {{$v}} > {{$spec.MaxConst}} {
+			return strconv.ErrRange
+		}
+{{- end }}
+		*{{$recv}} = {{.enum.Name}}({{$v}})
+{{- else if $spec.Float }}
+		*{{$recv}} = {{.enum.Name}}({{$v}})
+{{- else }}
+		rv := reflect.ValueOf({{$recv}}).Elem()
+		switch kind := rv.Kind(); {
+		case kind == reflect.Float32:
+			fv, _ := strconv.ParseFloat(strconv.FormatUint({{$v}}, 10), 32)
+			rv.SetFloat(fv)
+		case kind == reflect.Float64:
+			rv.SetFloat(float64({{$v}}))
+		case kind >= reflect.Uint && kind <= reflect.Uintptr:
+			if rv.OverflowUint({{$v}}) {
+				return strconv.ErrRange
+			}
+			rv.SetUint({{$v}})
+		default:
+			if {{$v}} > math.MaxInt64 {
+				return strconv.ErrRange
+			}
+			sv := int64({{$v}})
+			if rv.OverflowInt(sv) {
+				return strconv.ErrRange
+			}
+			rv.SetInt(sv)
+		}
+{{- end }}
 	case *int:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		return scanSigned{{.enum.Name}}(int64(*v))
+		return {{$recv}}.Scan(int64(*{{$v}}))
 	case *int64:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		return scanSigned{{.enum.Name}}(*v)
+		return {{$recv}}.Scan(*{{$v}})
 	case float64: // json marshals everything as a float64 if it's a number
-		return scanFloat{{.enum.Name}}(v)
+{{- if $spec.Known }}
+		if {{$v}} = math.Trunc({{$v}}); {{$spec.FloatMin}} <= {{$v}} && {{$v}} < {{$spec.FloatMax}} {
+			*{{$recv}} = {{.enum.Name}}({{$v}})
+			return nil
+		}
+		return strconv.ErrRange
+{{- else if $spec.Float }}
+{{- if $spec.FullWidth }}
+		if math.IsNaN({{$v}}) || math.IsInf({{$v}}, 0) {
+			return strconv.ErrRange
+		}
+		*{{$recv}} = {{.enum.Name}}({{$v}})
+{{- else }}
+		if math.IsNaN({{$v}}) || math.IsInf(float64({{.enum.Name}}({{$v}})), 0) {
+			return strconv.ErrRange
+		}
+		*{{$recv}} = {{.enum.Name}}({{$v}})
+{{- end }}
+{{- else }}
+		rv := reflect.ValueOf({{$recv}}).Elem()
+		switch kind := rv.Kind(); {
+		case kind == reflect.Float32:
+			if math.IsNaN({{$v}}) || math.IsInf({{$v}}, 0) {
+				return strconv.ErrRange
+			}
+			tmp := reflect.New(rv.Type()).Elem()
+			tmp.SetFloat({{$v}})
+			if math.IsInf(tmp.Float(), 0) {
+				return strconv.ErrRange
+			}
+			rv.Set(tmp)
+		case kind == reflect.Float64:
+			if math.IsNaN({{$v}}) || math.IsInf({{$v}}, 0) {
+				return strconv.ErrRange
+			}
+			rv.SetFloat({{$v}})
+		case kind >= reflect.Uint && kind <= reflect.Uintptr:
+			if {{$v}} = math.Trunc({{$v}}); 0 <= {{$v}} && {{$v}} < math.Ldexp(1, rv.Type().Bits()) {
+				rv.SetUint(uint64({{$v}}))
+				return nil
+			}
+			return strconv.ErrRange
+		default:
+			if {{$v}} = math.Trunc({{$v}}); -math.Ldexp(1, rv.Type().Bits()-1) <= {{$v}} && {{$v}} < math.Ldexp(1, rv.Type().Bits()-1) {
+				rv.SetInt(int64({{$v}}))
+				return nil
+			}
+			return strconv.ErrRange
+		}
+{{- end }}
 	case *float64: // json marshals everything as a float64 if it's a number
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		return scanFloat{{.enum.Name}}(*v)
+		return {{$recv}}.Scan(*{{$v}})
 	case *uint:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		return scanUnsigned{{.enum.Name}}(uint64(*v))
+		return {{$recv}}.Scan(uint64(*{{$v}}))
 	case *uint64:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-		return scanUnsigned{{.enum.Name}}(*v)
+		return {{$recv}}.Scan(*{{$v}})
 	case *string:
-		if v == nil{
+		if {{$v}} == nil {
 			return err{{.enum.Name}}NilPtr
 		}
-{{if .sqlScanInt }}		return scanString{{.enum.Name}}(*v){{else}}		*x, err = {{.parseName}}{{.enum.Name}}(*v){{end}}
+		return {{$recv}}.Scan(*{{$v}})
 	default:
 		return errors.New("invalid type for {{.enum.Name}}")
 	}
-	
-	return 
+
+	return
 }
 
 {{ if not .sqlValueAsInt }}
@@ -576,12 +574,17 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 	return int64(v), nil
 {{- else if $valSpec.Known }}
 	return int64({{.expr}}), nil
+{{- else if $valSpec.Float }}
+	fv := float64({{.expr}})
+	if math.Trunc(fv) != fv || fv < -0x1p63 || fv >= 0x1p63 {
+		return nil, strconv.ErrRange
+	}
+	return int64(fv), nil
 {{- else }}
 	switch rv := reflect.ValueOf({{.expr}}); rv.Kind() {
 	case reflect.Float32, reflect.Float64:
 		fv := rv.Float()
-		limit := math.Ldexp(1, 63)
-		if math.Trunc(fv) != fv || fv < -limit || fv >= limit {
+		if math.Trunc(fv) != fv || fv < -0x1p63 || fv >= 0x1p63 {
 			return nil, strconv.ErrRange
 		}
 		return int64(fv), nil
@@ -598,9 +601,10 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 {{- end}}
 
 {{- define "_go_enum_formatInvalid"}}
-{{- if (intSpec .enum.Type).Known }}
+{{- $spec := intSpec .enum.Type }}
+{{- if $spec.Known }}
 	return fmt.Sprintf("{{.enum.Name}}(%d)", x)
-{{- else if or (eq .enum.Type "float32") (eq .enum.Type "float64") }}
+{{- else if $spec.Float }}
 	return fmt.Sprintf("{{.enum.Name}}(%g)", x)
 {{- else }}
 	switch rv := reflect.ValueOf(x); rv.Kind() {

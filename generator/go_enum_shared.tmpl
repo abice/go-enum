@@ -106,16 +106,19 @@ func NewNull{{.enum.Name}}(val any) (x Null{{.enum.Name}}) {
 {{- end}}
 
 {{- define "_go_enum_nullScan"}}
+{{- $recv := localVar "x" .enum.Name }}
+{{- $val := localVar "value" .enum.Name }}
+{{- $err := localVar "err" .enum.Name }}
 // Scan implements the Scanner interface.
-func (x *Null{{.enum.Name}}) Scan(value any) (err error) {
-	{{- if .marshal }}x.Set = true{{ end }}
-	if value == nil {
-		x.{{.enum.Name}}, x.Valid = {{.enum.Name}}({{if eq .enum.Type "string"}}""{{else}}0{{end}}), false
+func ({{$recv}} *Null{{.enum.Name}}) Scan({{$val}} any) ({{$err}} error) {
+	{{- if .marshal }}{{$recv}}.Set = true{{ end }}
+	if {{$val}} == nil {
+		{{$recv}}.{{.enum.Name}}, {{$recv}}.Valid = {{.enum.Name}}({{if eq .enum.Type "string"}}""{{else}}0{{end}}), false
 		return
 	}
 
-	err = x.{{.enum.Name}}.Scan(value)
-	x.Valid = (err == nil)
+	{{$err}} = {{$recv}}.{{.enum.Name}}.Scan({{$val}})
+	{{$recv}}.Valid = ({{$err}} == nil)
 	return
 }
 {{- end}}

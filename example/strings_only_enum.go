@@ -144,9 +144,13 @@ func (x *StrState) Scan(value any) (err error) {
 	// driver.Value values at the top of the list for expediency
 	switch v := value.(type) {
 	case string:
-		*x, err = ParseStrState(v)
+		if parsed, parseErr := ParseStrState(v); parseErr == nil {
+			*x = parsed
+		} else {
+			err = parseErr
+		}
 	case []byte:
-		*x, err = ParseStrState(string(v))
+		return x.Scan(string(v))
 	case StrState:
 		*x = v
 	case *StrState:
@@ -158,7 +162,7 @@ func (x *StrState) Scan(value any) (err error) {
 		if v == nil {
 			return errStrStateNilPtr
 		}
-		*x, err = ParseStrState(*v)
+		return x.Scan(*v)
 	default:
 		return errors.New("invalid type for StrState")
 	}
