@@ -27,6 +27,8 @@ type GeneratorConfig struct {
 	BuildTags         []string          `json:"build_tags"`
 	ReplacementNames  map[string]string `json:"replacement_names"`
 	TemplateFileNames []string          `json:"template_file_names"`
+
+	EnumOverrides map[string]GeneratorConfig `json:"enum_overrides,omitempty"`
 }
 
 func NewGeneratorConfig() *GeneratorConfig {
@@ -224,5 +226,17 @@ func WithNoParse() Option {
 func WithInitialisms(initialisms ...string) Option {
 	return func(g *GeneratorConfig) {
 		g.Initialisms = append(g.Initialisms, initialisms...)
+	}
+}
+
+// WithEnumOverrides sets per-enum GeneratorConfig overrides keyed by enum type name.
+// When generating a file containing multiple enums, any enum whose name appears in
+// overrides uses its resolved GeneratorConfig instead of the file-level defaults.
+func WithEnumOverrides(overrides map[string]GeneratorConfig) Option {
+	return func(g *GeneratorConfig) {
+		if overrides == nil {
+			return
+		}
+		g.EnumOverrides = overrides
 	}
 }

@@ -31,6 +31,7 @@ An enum generator for Go that creates type-safe enumerations with useful methods
 - [Installation](#installation)
 - [Adding it to your project](#adding-it-to-your-project)
 - [Using with coding agents](#using-with-coding-agents)
+- [Configuration file (.go-enum.yaml)](#configuration-file-go-enumyaml)
 - [Command options](#command-options)
 - [Syntax](#syntax)
 - [Examples](#example)
@@ -364,6 +365,34 @@ Paste this snippet into your project's `AGENTS.md` or `CLAUDE.md` (see [`llms.tx
 - Use the generated API (`String()`, `IsValid()`, plus `Parse<Enum>`/`ErrInvalid<Enum>` unless `--noparse` and other flag-enabled helpers) rather than writing manual switches or guessing names like `<Enum>FromString`.
 ```
 
+## Configuration file (.go-enum.yaml)
+
+An optional `.go-enum.yaml` (or `.go-enum.yml`) file at the repository root lets you share defaults across a project so `//go:generate go tool go-enum` lines stay short and uniform:
+
+```yaml
+defaults:
+  marshal: true
+  names: true
+  flag: true
+  initialisms: [HTTP, URL, ID]
+
+paths:
+  - match: "internal/store/**"
+    sql: true
+    sqlnullstr: true
+
+enums:
+  InternalCode:
+    marshal: false
+    noprefix: true
+```
+
+- **Discovery:** Unless `--config <path>` or `--no-config` is passed, `go-enum` walks upward from each input file's directory and stops at the first `go.mod` or `.git` boundary. Having both `.go-enum.yaml` and `.go-enum.yml` in the same directory returns an error.
+- **Strict layered precedence:** `CLI flag` > `per-enum override` (`enums.<Name>`) > `per-path override` (`paths`, later matches override earlier ones) > `config defaults` (`defaults`) > `built-in defaults`. Explicitly setting a flag on the CLI (including `--marshal=false`) overrides any config layer.
+- **Schema rules:** Unknown YAML keys are rejected. File-scoped options (`jsonpkg`, `output_suffix`, `templates`, `buildtags`) are allowed in `defaults` and `paths` (not `enums`), and relative `templates` paths in the config file resolve relative to the config file's directory.
+- **Path matching:** `paths[].match` is evaluated against the input file path relative to the config directory using forward slashes; it supports directory prefixes (`internal/store`), standard globs (`example/*.go`), and recursive `**` patterns (`internal/store/**`).
+- **Scope:** Keep repo-wide and directory-wide options in `.go-enum.yaml` rather than duplicating flags in source comments; reserve per-enum overrides or CLI flags for enum-local quirks.
+
 ## Command options
 
 ``` shell
@@ -406,6 +435,8 @@ GLOBAL OPTIONS:
    --buildtag value, -b value [ --buildtag value, -b value ]  Adds build tags to a generated enum file.
    --output-suffix .go                                        Changes the default filename suffix of _enum to something else.  .go will be appended to the end of the string no matter what, so that `_test.go` cases can be accommodated
    --no-iota                                                  Disables the use of iota in generated enums. (default: false)
+   --config value                                             Path to a .go-enum.yaml config file (default: auto-discover from input file up to repo root).
+   --no-config                                                Disables automatic .go-enum.yaml config file discovery. (default: false)
    --help, -h                                                 show help
    --version, -v                                              print the version
 ```

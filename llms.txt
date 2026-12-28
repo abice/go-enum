@@ -60,7 +60,16 @@ Rules:
 - `--nocomments` — omit auto-generated constant doc comments (keeps inline user comments)
 - `--buildtag, -b <tag>` — add `//go:build <tag>` lines (repeatable)
 - `--output-suffix <sfx>` — replace `_enum` filename suffix (`.go` always appended)
+- `--config <path>` — explicit `.go-enum.yaml` config file (default: auto-discover upward to `go.mod`/`.git`)
+- `--no-config` — disable automatic `.go-enum.yaml` discovery (incompatible with `--config`)
 - `--template, -t <path>` — additional Go `text/template` file(s) with Sprig text functions and `quote` (`strconv.Quote`, overriding Sprig's variadic `quote`): new template names run alphabetically per enum, while definitions matching built-in names override them in place (e.g., `header` runs once per file with header keys only and is where third-party imports are declared; `stringer` runs for numeric enums only; see `README.md`)
+
+## Configuration File (.go-enum.yaml)
+
+Optional repo-root `.go-enum.yaml` (or `.go-enum.yml`) with strict unknown-field checking (`defaults`, `paths`, `enums`):
+- Discovery walks upward from each input file and stops at `go.mod` or `.git`; override with `--config` or disable with `--no-config`.
+- Strict precedence: `CLI flag` > `enums.<Name>` > `paths` (in order, matched relative to config dir; supports prefixes, `*`, and `**`) > `defaults` > built-in defaults.
+- File-scoped keys (`jsonpkg`, `output_suffix`, `templates`, `buildtags`) belong in `defaults` or `paths` (rejected in `enums`); relative `templates` paths resolve from the config directory.
 
 ## Flag Recipes
 
