@@ -2,8 +2,10 @@ package example
 
 import (
 	"encoding/json"
+	"flag"
 	"testing"
 
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,6 +17,27 @@ func TestStrState(t *testing.T) {
 	assert.Equal(t, StrState("pending"), StrStatePending)
 	assert.Equal(t, StrState("running"), StrStateRunning)
 	assert.Equal(t, &x, StrState("").Ptr())
+	assert.Implements(t, (*flag.Value)(nil), &x)
+	assert.Implements(t, (*flag.Getter)(nil), &x)
+	assert.Implements(t, (*pflag.Value)(nil), &x)
+}
+
+func TestStrStatePFlagFlagSet(t *testing.T) {
+	var s StrState
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	fs.Var(&s, "state", "job state")
+
+	f := fs.Lookup("state")
+	require.NotNil(t, f)
+	assert.Equal(t, "StrState", f.Value.Type())
+
+	require.NoError(t, fs.Parse([]string{"--state", "completed"}))
+	assert.Equal(t, StrStateCompleted, s)
+	assert.Equal(t, "completed", f.Value.String())
+
+	err := fs.Parse([]string{"--state", "invalid"})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidStrState)
 }
 
 func TestStrStateMustParse(t *testing.T) {

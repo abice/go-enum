@@ -160,6 +160,19 @@ func (n NullXStr) MarshalJSON() ([]byte, error)
 func (n *NullXStr) UnmarshalJSON(b []byte) error
 ```
 
+## Works Out of the Box
+
+Generated enums satisfy standard-library interfaces with zero third-party imports:
+
+- `encoding/json`, `yaml.v3`, `BurntSushi/toml`: `--marshal` (`TextMarshaler`/`TextUnmarshaler`/`TextAppender`)
+- `database/sql`, `sqlx`, `pgx`, `gorm`, `ent`: `--sql` / `--sqlint` / `--sqlnullstr` / `--sqlnullint` (`sql.Scanner`/`driver.Valuer`; `pgx` also supports `--marshal`)
+- `flag`, `spf13/pflag`, `spf13/cobra`: `--flag` (`Set`, `Get`, `String`, `Type() string` satisfy `flag.Value`, `flag.Getter`, `pflag.Value`)
+- `alecthomas/kong`: `--marshal` (`TextUnmarshaler`)
+- `urfave/cli`: `--flag` (`flag.Value` / `cli.GenericFlag` in v2) or `--marshal` (`TextUnmarshaler` in v3)
+- `go-playground/validator`: always-generated `IsValid() bool` (register a custom validator on `interface{ IsValid() bool }`)
+
+Copy-paste `--template` recipes for MongoDB BSON (`mongo-driver` v2) and OpenAPI schema providers (`huma.SchemaProvider`, `kin-openapi`) live in `README.md` (`## Custom templates`).
+
 ## Common Pitfalls (Do Not Hallucinate)
 
 - Parse function is `ParseX(s)` (and `MustParseX(s)` with `--mustparse`), NOT `XFromString`, `FromString`, or `Parse`.

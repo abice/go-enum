@@ -90,7 +90,7 @@ func WithSQLInt() Option {
 	}
 }
 
-// WithFlag is used to add flag methods to the enum
+// WithFlag adds flag.Value, flag.Getter, and spf13/pflag.Value methods (Set, Get, Type) to the enum.
 func WithFlag() Option {
 	return func(g *GeneratorConfig) {
 		g.Flag = true
