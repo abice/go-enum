@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -13,6 +15,23 @@ import (
 	"github.com/labstack/gommon/color"
 	"github.com/urfave/cli/v2"
 )
+
+const appHelpExamples = `
+EXAMPLES:
+   (Inside //go:generate, omit -f; go generate sets $GOFILE automatically.)
+
+   # JSON + nullable SQL text:
+   go-enum -f order.go --marshal --sql --sqlnullstr --names
+
+   # String-backed enum with listing and pointer helpers:
+   go-enum -f state.go --marshal --names --values --ptr
+
+   # Case-insensitive parsing with CLI flag support:
+   go-enum -f level.go --marshal --nocase --flag --names --values
+
+   # Verify generated files are up to date without overwriting:
+   go-enum -f order.go --marshal --sql --sqlnullstr --names --check
+`
 
 var (
 	versionOnce sync.Once
@@ -52,6 +71,7 @@ type rootT struct {
 	NoParse           bool
 	NoIter            bool
 	OutputSuffix      string
+	Check             bool
 }
 
 func initializeVersion() {
@@ -109,10 +129,12 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 	}
 
 	return &cli.App{
-		Name:            "go-enum",
-		Usage:           "An enum generator for go",
-		HideHelpCommand: true,
-		Version:         version,
+		Name:                  "go-enum",
+		Usage:                 "An enum generator for go",
+		HideHelpCommand:       true,
+		Version:               version,
+		Suggest:               true,
+		CustomAppHelpTemplate: cli.AppHelpTemplate + appHelpExamples,
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{
 				Name:        "file",
@@ -265,11 +287,15 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				Usage:       "Disables the use of iota in generated enums.",
 				Destination: &argv.NoIota,
 			},
+			&cli.BoolFlag{
+				Name:        "check",
+				Usage:       "Verify generated files are up to date without overwriting; exits non-zero if any generated file is missing or stale.",
+				Destination: &argv.Check,
+			},
 		},
 		Action: func(ctx *cli.Context) error {
-			// Validate incompatible flag combinations
-			if argv.NoParse && argv.MustParse {
-				return fmt.Errorf("--noparse and --mustparse are incompatible: MustParse requires the Parse method to exist")
+			if err := validateFlags(argv); err != nil {
+				return err
 			}
 
 			aliases, err := generator.ParseAliases(argv.Aliases.Value())
@@ -280,23 +306,18 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 			if err != nil {
 				return err
 			}
+			templateFileNames, err := resolveTemplates(argv.TemplateFileNames.Value())
+			if err != nil {
+				return err
+			}
+
+			var checkFailures []string
 			for _, fileOption := range argv.FileNames.Value() {
 
 				// Build configuration structure
 				jsonPkg := argv.JsonPkg
 				if jsonPkg == "" {
 					jsonPkg = "encoding/json"
-				}
-
-				var templateFileNames []string
-				if templates := argv.TemplateFileNames.Value(); len(templates) > 0 {
-					for _, t := range templates {
-						if fn, err := globFilenames(t); err != nil {
-							return err
-						} else {
-							templateFileNames = append(templateFileNames, fn...)
-						}
-					}
 				}
 
 				config := generator.GeneratorConfig{
@@ -353,11 +374,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 
 					out("go-enum started. file: %s\n", color.Cyan(originalName))
 					fileName, _ = filepath.Abs(fileName)
-
-					outFilePath := fmt.Sprintf("%s%s.go", strings.TrimSuffix(fileName, filepath.Ext(fileName)), outputSuffix)
-					if strings.HasSuffix(fileName, "_test.go") {
-						outFilePath = strings.Replace(outFilePath, "_test"+outputSuffix+".go", outputSuffix+"_test.go", 1)
-					}
+					outFilePath := outputFilePath(fileName, outputSuffix)
 
 					// Parse the file given in arguments
 					g.OutputFileName = outFilePath
@@ -372,6 +389,17 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 						continue
 					}
 
+					if argv.Check {
+						failure, err := checkGeneratedFile(outFilePath, originalName, raw, out)
+						if err != nil {
+							return err
+						}
+						if failure != "" {
+							checkFailures = append(checkFailures, failure)
+						}
+						continue
+					}
+
 					mode := int(0o644)
 					err = os.WriteFile(outFilePath, raw, os.FileMode(mode))
 					if err != nil {
@@ -381,9 +409,68 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				}
 			}
 
+			if len(checkFailures) > 0 {
+				return fmt.Errorf("generated enum files are out of date:\n  - %s\nRe-run go-enum without --check (or run `go generate ./...`) to update", strings.Join(checkFailures, "\n  - "))
+			}
+
 			return nil
 		},
 	}
+}
+
+func validateFlags(argv *rootT) error {
+	if argv.NoParse && argv.MustParse {
+		return fmt.Errorf("--noparse and --mustparse are incompatible: MustParse requires the Parse method to exist; remove --noparse to generate Parse/MustParse, or remove --mustparse to omit parsing")
+	}
+	if argv.ForceLower && argv.ForceUpper {
+		return fmt.Errorf("--forcelower and --forceupper are incompatible: choose either --forcelower or --forceupper, not both")
+	}
+	return nil
+}
+
+func resolveTemplates(patterns []string) ([]string, error) {
+	var templateFileNames []string
+	for _, t := range patterns {
+		fn, err := globFilenames(t)
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(t, "*") && len(fn) == 0 {
+			return nil, fmt.Errorf("no template files matched %q; check the path passed to --template/-t", t)
+		}
+		for _, f := range fn {
+			if _, err := os.Stat(f); err != nil {
+				return nil, fmt.Errorf("template file %q cannot be read; check the path passed to --template/-t: %w", f, err)
+			}
+		}
+		templateFileNames = append(templateFileNames, fn...)
+	}
+	return templateFileNames, nil
+}
+
+func outputFilePath(fileName, outputSuffix string) string {
+	outFilePath := fmt.Sprintf("%s%s.go", strings.TrimSuffix(fileName, filepath.Ext(fileName)), outputSuffix)
+	if strings.HasSuffix(fileName, "_test.go") {
+		outFilePath = strings.Replace(outFilePath, "_test"+outputSuffix+".go", outputSuffix+"_test.go", 1)
+	}
+	return outFilePath
+}
+
+func checkGeneratedFile(outFilePath, originalName string, expected []byte, out func(string, ...any)) (string, error) {
+	existing, err := os.ReadFile(outFilePath) //nolint:gosec // G304: outFilePath is derived from the user-specified --file input path
+	if errors.Is(err, os.ErrNotExist) {
+		out("go-enum check failed (missing). file: %s\n", color.Cyan(outFilePath))
+		return fmt.Sprintf("%s: missing (generated from %s)", outFilePath, originalName), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed reading file %s: %w", outFilePath, err)
+	}
+	if !bytes.Equal(existing, expected) {
+		out("go-enum check failed (stale). file: %s\n", color.Cyan(outFilePath))
+		return fmt.Sprintf("%s: out of date (generated from %s)", outFilePath, originalName), nil
+	}
+	out("go-enum check passed. file: %s\n", color.Cyan(originalName))
+	return "", nil
 }
 
 // globFilenames gets a list of filenames matching the provided filename.

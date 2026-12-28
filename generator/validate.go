@@ -44,14 +44,24 @@ func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {
 		}
 		emitted := emittedEnumName(enum.Type, val, g.ForceLower, g.ForceUpper)
 		if prev, dup := seenExact[emitted]; dup {
-			return fmt.Errorf("enum %q has duplicate serialized name %q for values %s and %s", enum.Name, emitted, prev, val.PrefixedName)
+			hint := "; make each enum value unique in ENUM(...)"
+			if g.ForceLower {
+				hint = "; ensure values remain unique under --forcelower or remove --forcelower"
+			} else if g.ForceUpper {
+				hint = "; ensure values remain unique under --forceupper or remove --forceupper"
+			}
+			return fmt.Errorf("enum %q has duplicate serialized name %q for values %s and %s%s", enum.Name, emitted, prev, val.PrefixedName, hint)
 		}
 		seenExact[emitted] = val.PrefixedName
 
 		if checkCaseInsensitive {
 			folded := strings.ToLower(emitted)
 			if prev, dup := seenFolded[folded]; dup {
-				return fmt.Errorf("enum %q has colliding case-insensitive name %q for values %s and %s", enum.Name, folded, prev, val.PrefixedName)
+				hint := "; rename one value in ENUM(...) or remove --lower"
+				if g.CaseInsensitive {
+					hint = "; rename one value in ENUM(...) or remove --nocase"
+				}
+				return fmt.Errorf("enum %q has colliding case-insensitive name %q for values %s and %s%s", enum.Name, folded, prev, val.PrefixedName, hint)
 			}
 			seenFolded[folded] = val.PrefixedName
 		}
@@ -123,7 +133,7 @@ func checkDuplicateEnumValues(enum *Enum, kind string, key func(EnumValue) any) 
 
 		k := key(ev)
 		if prev, ok := seen[k]; ok {
-			return fmt.Errorf("%w: enum %s: enumerators %s and %s share %s %v",
+			return fmt.Errorf("%w: enum %s: enumerators %s and %s share %s %v; assign distinct values in ENUM(...)",
 				errDuplicateEnumValue, enum.Name, prev, ev.PrefixedName, kind, k)
 		}
 		seen[k] = ev.PrefixedName

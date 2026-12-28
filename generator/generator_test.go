@@ -380,7 +380,11 @@ func TestAliasParsing(t *testing.T) {
 		},
 		"bad input": {
 			input: []string{"a:b,c"},
-			err:   errors.New(`invalid formatted alias entry "c", must be in the format "key:value"`),
+			err:   errors.New(`invalid formatted alias entry "c", must be in the format "key:value" (e.g., --alias "+:Plus,#:Sharp")`),
+		},
+		"empty key": {
+			input: []string{":Plus"},
+			err:   errors.New(`invalid formatted alias entry ":Plus", key before ":" cannot be empty; use "key:value" (e.g., --alias "+:Plus")`),
 		},
 		"multiple arrays": {
 			input: []string{
@@ -441,14 +445,14 @@ func TestEnumParseFailure(t *testing.T) {
 	`
 	g := NewGenerator(WithoutSnakeToCamel())
 	f, err := parser.ParseFile(g.fileSet, "TestRequiredErrors", input, parser.ParseComments)
-	assert.Nil(t, err, "Error parsing no struct input")
+	require.NoError(t, err, "Error parsing no struct input")
 
 	output, err := g.Generate(f)
-	assert.Nil(t, err, "Error generating formatted code")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `enum "Animal"`)
+	assert.Contains(t, err.Error(), "unclosed ENUM(...) comment")
+	assert.Contains(t, err.Error(), "close the declaration with ')'")
 	assert.Empty(t, string(output))
-	if false { // Debugging statement
-		fmt.Println(string(output))
-	}
 }
 
 // TestUintInvalidParsing
@@ -461,14 +465,14 @@ func TestUintInvalidParsing(t *testing.T) {
 	`
 	g := NewGenerator(WithoutSnakeToCamel())
 	f, err := parser.ParseFile(g.fileSet, "TestRequiredErrors", input, parser.ParseComments)
-	assert.Nil(t, err, "Error parsing no struct input")
+	require.NoError(t, err, "Error parsing no struct input")
 
 	output, err := g.Generate(f)
-	assert.Nil(t, err, "Error generating formatted code")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `enum "Animal" (type uint)`)
+	assert.Contains(t, err.Error(), "unsigned enums require a non-negative integer")
+	assert.Contains(t, err.Error(), "signed integer such as int")
 	assert.Empty(t, string(output))
-	if false { // Debugging statement
-		fmt.Println(string(output))
-	}
 }
 
 // TestIntInvalidParsing
@@ -481,14 +485,14 @@ func TestIntInvalidParsing(t *testing.T) {
 	`
 	g := NewGenerator(WithoutSnakeToCamel())
 	f, err := parser.ParseFile(g.fileSet, "TestRequiredErrors", input, parser.ParseComments)
-	assert.Nil(t, err, "Error parsing no struct input")
+	require.NoError(t, err, "Error parsing no struct input")
 
 	output, err := g.Generate(f)
-	assert.Nil(t, err, "Error generating formatted code")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `enum "Animal" (type int)`)
+	assert.Contains(t, err.Error(), "numeric enums require an integer")
+	assert.Contains(t, err.Error(), "type Animal string")
 	assert.Empty(t, string(output))
-	if false { // Debugging statement
-		fmt.Println(string(output))
-	}
 }
 
 // typeCheckGenerated type-checks the input together with the generated output.
@@ -2508,23 +2512,23 @@ func TestInitialismParsing(t *testing.T) {
 		},
 		"invalid lowercase": {
 			input: []string{"Http"},
-			err:   `invalid initialism "Http": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "Http": must be all uppercase ASCII letters; use "HTTP" (e.g., --initialism HTTP)`,
 		},
 		"invalid number": {
 			input: []string{"H2"},
-			err:   `invalid initialism "H2": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "H2": must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)`,
 		},
 		"invalid underscore": {
 			input: []string{"HTTP_URL"},
-			err:   `invalid initialism "HTTP_URL": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "HTTP_URL": must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)`,
 		},
 		"invalid non-ascii uppercase": {
 			input: []string{"Ü"},
-			err:   `invalid initialism "Ü": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "Ü": must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)`,
 		},
 		"invalid entry after valid entries": {
 			input: []string{"HTTP", "URL, H2 ,ID"},
-			err:   `invalid initialism "H2": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "H2": must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)`,
 		},
 		"empty entries ignored": {
 			input:  []string{"HTTP,,URL"},
@@ -3315,8 +3319,8 @@ const (
 }
 
 // TestSkippedOnlyFileExecutesHeaderTemplate verifies that header template errors
-// still surface when every enum declaration in the file is skipped, while a valid
-// header still returns nil, nil.
+// surface before enum parsing, while a valid header still surfaces the
+// malformed ENUM(...) error.
 func TestSkippedOnlyFileExecutesHeaderTemplate(t *testing.T) {
 	const input = `package test
 
@@ -3336,13 +3340,14 @@ type Broken int
 		assert.Nil(t, output)
 	})
 
-	t.Run("valid header returns nil", func(t *testing.T) {
+	t.Run("valid header surfaces malformed enum error", func(t *testing.T) {
 		g := NewGenerator()
 		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
 		require.NoError(t, err)
 
 		output, err := g.Generate(f)
-		require.NoError(t, err)
+		require.ErrorContains(t, err, `enum "Broken"`)
+		require.ErrorContains(t, err, "unclosed ENUM(...) comment")
 		assert.Nil(t, output)
 	})
 }
@@ -5039,4 +5044,153 @@ func TestZeroAllocs(t *testing.T) {
 	testCmd.Env = append(testCmd.Environ(), "GOWORK=off")
 	testOut, err := testCmd.CombinedOutput()
 	require.NoError(t, err, "go test failed:\n%s", string(testOut))
+}
+
+func TestMalformedEnumComments(t *testing.T) {
+	errorCases := []struct {
+		name        string
+		src         string
+		errContains []string
+	}{
+		{
+			name:        "unclosed single-line ENUM(",
+			src:         "package p\n// ENUM(a, b\ntype Status int\n",
+			errContains: []string{`enum "Status"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
+			name:        "unclosed multi-line ENUM(",
+			src:         "package p\n// ENUM(\n// a,\n// b\ntype Status int\n",
+			errContains: []string{`enum "Status"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
+			name:        "empty ENUM()",
+			src:         "package p\n// ENUM()\ntype Status int\n",
+			errContains: []string{`enum "Status"`, "empty ENUM() declaration", "list at least one value"},
+		},
+		{
+			name:        "whitespace and comma only ENUM( , )",
+			src:         "package p\n// ENUM( , )\ntype Status int\n",
+			errContains: []string{`enum "Status"`, "empty ENUM() declaration", "list at least one value"},
+		},
+		{
+			name:        "missing name before equals with value",
+			src:         "package p\n// ENUM(=1)\ntype Status int\n",
+			errContains: []string{`enum "Status"`, `missing enumerator name before "="`, "Active=1"},
+		},
+		{
+			name:        "missing name before equals empty value",
+			src:         "package p\n// ENUM(=)\ntype Status int\n",
+			errContains: []string{`enum "Status"`, `missing enumerator name before "="`, "Active=1"},
+		},
+		{
+			name:        "negative value on uint",
+			src:         "package p\n// ENUM(a=-1)\ntype Count uint\n",
+			errContains: []string{`enum "Count" (type uint)`, "unsigned enums require a non-negative integer", "signed integer such as int"},
+		},
+		{
+			name:        "non-numeric value on uint",
+			src:         `package p` + "\n// ENUM(a=foo)\ntype Count uint\n",
+			errContains: []string{`enum "Count" (type uint)`, "unsigned enums require a non-negative integer", "type Count string"},
+		},
+		{
+			name:        "quoted value on int",
+			src:         `package p` + "\n// ENUM(failed=\"error\")\ntype Status int\n",
+			errContains: []string{`enum "Status" (type int)`, "numeric enums require an integer", "type Status string"},
+		},
+		{
+			name:        "fractional value on float64",
+			src:         "package p\n// ENUM(a=1.5)\ntype Ratio float64\n",
+			errContains: []string{`enum "Ratio" (type float64)`, "numeric enums require an integer", "type Ratio string"},
+		},
+		{
+			name:        "unclosed double quote on string enum",
+			src:         `package p` + "\n// ENUM(a=\"foo)\ntype Status string\n",
+			errContains: []string{`enum "Status"`, "unclosed quote", `a="foo"`},
+		},
+		{
+			name:        "unclosed single quote on string enum",
+			src:         `package p` + "\n// ENUM(a='foo)\ntype Status string\n",
+			errContains: []string{`enum "Status"`, "unclosed quote", `a="foo"`},
+		},
+		{
+			name:        "comma inside quoted string enum value",
+			src:         `package p` + "\n// ENUM(a=\"foo, bar\")\ntype Status string\n",
+			errContains: []string{`enum "Status"`, "unclosed quote", "avoid commas inside quoted ENUM(...) values"},
+		},
+		{
+			name:        "single lone double quote on string enum",
+			src:         `package p` + "\n// ENUM(a=\")\ntype Status string\n",
+			errContains: []string{`enum "Status"`, "unclosed quote", `a=""`},
+		},
+		{
+			name:        "type alias int",
+			src:         "package p\n// ENUM(a, b)\ntype Status = int\n",
+			errContains: []string{`enum "Status"`, "type aliases (type Status = int)", "type Status int"},
+		},
+		{
+			name:        "type alias string",
+			src:         "package p\n// ENUM(a, b)\ntype Status = string\n",
+			errContains: []string{`enum "Status"`, "type aliases (type Status = string)", "type Status string"},
+		},
+		{
+			name:        "unsupported struct underlying type",
+			src:         "package p\n// ENUM(a, b)\ntype Status struct{}\n",
+			errContains: []string{`enum "Status"`, "unsupported underlying type", "type Status int or type Status string"},
+		},
+		{
+			name:        "unsupported bool underlying type",
+			src:         "package p\n// ENUM(a, b)\ntype Flag bool\n",
+			errContains: []string{`enum "Flag"`, `unsupported underlying type "bool"`, "type Flag int or type Flag string"},
+		},
+		{
+			name: "multi-enum file with one valid and one malformed enum",
+			src: `package p
+// ENUM(good1, good2)
+type Good int
+// ENUM(bad=nope)
+type Bad int
+`,
+			errContains: []string{`enum "Bad" (type int)`, "numeric enums require an integer"},
+		},
+	}
+
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "test.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			for _, want := range tc.errContains {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
+
+	t.Run("custom template overriding enum allows non-standard underlying type", func(t *testing.T) {
+		dir := t.TempDir()
+		tmplPath := filepath.Join(dir, "custom.tmpl")
+		require.NoError(t, os.WriteFile(tmplPath, []byte(`{{- define "enum"}}// custom {{.enum.Name}}{{end}}`), 0o600))
+
+		g := NewGenerator(WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", "package p\n// ENUM(a, b)\ntype Custom struct{}\n", parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), "// custom Custom")
+	})
+
+	t.Run("valid trailing equals and whitespace-only entries succeed", func(t *testing.T) {
+		src := "package p\n// ENUM(alpha, , grey=, beta)\ntype Color int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "ColorAlpha")
+		assert.Contains(t, outStr, "ColorGrey")
+		assert.Contains(t, outStr, "ColorBeta")
+	})
 }

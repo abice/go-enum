@@ -626,3 +626,66 @@ func TestCollectUnboundSelectorQualifiers(t *testing.T) {
 		})
 	}
 }
+
+func TestValidationRemediationHints(t *testing.T) {
+	cases := []struct {
+		name        string
+		src         string
+		opts        []Option
+		errContains []string
+	}{
+		{
+			name:        "duplicate serialized name plain",
+			src:         "package p\n// ENUM(dup, dup)\ntype Plain int\n",
+			errContains: []string{`duplicate serialized name "dup"`, "make each enum value unique in ENUM(...)"},
+		},
+		{
+			name:        "duplicate serialized name forcelower",
+			src:         "package p\n// ENUM(Foo, foo)\ntype Lower int\n",
+			opts:        []Option{WithForceLower()},
+			errContains: []string{`duplicate serialized name "foo"`, "remove --forcelower"},
+		},
+		{
+			name:        "duplicate serialized name forceupper",
+			src:         "package p\n// ENUM(a, A)\ntype Upper int\n",
+			opts:        []Option{WithForceUpper()},
+			errContains: []string{`duplicate serialized name "A"`, "remove --forceupper"},
+		},
+		{
+			name:        "case-insensitive collision nocase",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype NC int\n",
+			opts:        []Option{WithCaseInsensitiveParse()},
+			errContains: []string{`colliding case-insensitive name "foo"`, "remove --nocase"},
+		},
+		{
+			name:        "case-insensitive collision lower",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype LC int\n",
+			opts:        []Option{WithLowercaseVariant()},
+			errContains: []string{`colliding case-insensitive name "foo"`, "remove --lower"},
+		},
+		{
+			name:        "duplicate value",
+			src:         "package p\n// ENUM(A=1, B=1)\ntype DupVal int\n",
+			errContains: []string{"duplicate enum value", "assign distinct values in ENUM(...)"},
+		},
+		{
+			name:        "implicit overflow",
+			src:         "package p\n// ENUM(A=127, B)\ntype Tiny int8\n",
+			errContains: []string{"enum value overflow", "assign an explicit value (e.g., name=0) or use a wider integer type"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			for _, want := range tc.errContains {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
+}

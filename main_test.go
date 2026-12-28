@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abice/go-enum/generator"
 	"github.com/stretchr/testify/assert"
@@ -197,6 +199,7 @@ func TestRootTStruct(t *testing.T) {
 	assert.False(t, argv.NoParse)
 	assert.False(t, argv.NoIter)
 	assert.Empty(t, argv.OutputSuffix)
+	assert.False(t, argv.Check)
 }
 
 func TestCliApp(t *testing.T) {
@@ -215,10 +218,22 @@ func TestCliApp(t *testing.T) {
 			outContains: []string{"go-enum"},
 		},
 		{
-			name:        "help flag",
-			args:        []string{"go-enum", "--help"},
-			wantErr:     false,
-			outContains: []string{"go-enum", "--len", "--noparse", "--noiter", "--no-iota", "--initialism"},
+			name:    "help flag",
+			args:    []string{"go-enum", "--help"},
+			wantErr: false,
+			outContains: []string{
+				"go-enum",
+				"--len",
+				"--noparse",
+				"--noiter",
+				"--no-iota",
+				"--initialism",
+				"--check",
+				"EXAMPLES:",
+				"--marshal --sql --sqlnullstr --names",
+				"--nocase",
+				"$GOFILE",
+			},
 		},
 		{
 			name:        "version flag",
@@ -288,7 +303,6 @@ type Color int
 			"--sqlnullstr",
 			"--mustparse",
 			"--forcelower",
-			"--forceupper",
 			"--nocomments",
 		}
 
@@ -311,7 +325,7 @@ type Color int
 		assert.True(t, argv.SQLNullStr)
 		assert.True(t, argv.MustParse)
 		assert.True(t, argv.ForceLower)
-		assert.True(t, argv.ForceUpper)
+		assert.False(t, argv.ForceUpper)
 		assert.True(t, argv.NoComments)
 		assert.False(t, argv.NoParse)
 
@@ -322,6 +336,32 @@ type Color int
 		assert.Regexp(t, `Red\s+Color = 0`, generatedStr)
 		assert.Contains(t, generatedStr, "Blue Color = 1")
 		assert.Contains(t, generatedStr, "MustParseColor")
+	})
+
+	t.Run("forceupper flag set", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte(enumSource), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		args := []string{
+			"go-enum",
+			"--file", "test.go",
+			"--forceupper",
+		}
+
+		require.NoError(t, app.Run(args))
+
+		assert.True(t, argv.ForceUpper)
+		assert.False(t, argv.ForceLower)
+
+		generated, err := os.ReadFile(filepath.Join(tmpDir, "test_enum.go"))
+		require.NoError(t, err)
+		generatedStr := string(generated)
+		assert.Contains(t, generatedStr, `"REDBLUE"`)
 	})
 
 	t.Run("noparse and no-iota flags set", func(t *testing.T) {
@@ -638,6 +678,7 @@ func TestCliAppConfiguration(t *testing.T) {
 		"buildtag", "b",
 		"output-suffix",
 		"no-iota",
+		"check",
 	}
 
 	var foundFlags []string
@@ -660,6 +701,7 @@ func TestCliAppConfiguration(t *testing.T) {
 	require.Contains(t, boolFlags, "noparse")
 	require.Contains(t, boolFlags, "noiter")
 	require.Contains(t, boolFlags, "no-iota")
+	require.Contains(t, boolFlags, "check")
 }
 
 func TestMultipleFileProcessing(t *testing.T) {
@@ -780,6 +822,7 @@ func TestRootTStructFieldTypes(t *testing.T) {
 	assert.IsType(t, false, argv.ForceUpper)
 	assert.IsType(t, false, argv.NoComments)
 	assert.IsType(t, false, argv.NoParse)
+	assert.IsType(t, false, argv.Check)
 
 	// Test string fields
 	assert.IsType(t, "", argv.JsonPkg)
@@ -2066,4 +2109,308 @@ type TestFoo int
 		require.NoError(t, err)
 		assert.Contains(t, string(content), "func TestFooIter() iter.Seq[TestFoo]")
 	})
+}
+
+func TestCliErgonomicsErrors(t *testing.T) {
+	enumSource := `package test
+
+// ENUM(Red, Blue)
+type Color int
+`
+
+	t.Run("forcelower and forceupper incompatible", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		testFile := filepath.Join(tmpDir, "color.go")
+		require.NoError(t, os.WriteFile(testFile, []byte(enumSource), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", testFile, "--forcelower", "--forceupper"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--forcelower and --forceupper are incompatible")
+		assert.Contains(t, err.Error(), "choose either --forcelower or --forceupper")
+		assert.NoFileExists(t, filepath.Join(tmpDir, "color_enum.go"))
+	})
+
+	t.Run("noparse and mustparse include remediation guidance", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		testFile := filepath.Join(tmpDir, "color.go")
+		require.NoError(t, os.WriteFile(testFile, []byte(enumSource), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", testFile, "--noparse", "--mustparse"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "remove --noparse")
+		assert.Contains(t, err.Error(), "remove --mustparse")
+		assert.NoFileExists(t, filepath.Join(tmpDir, "color_enum.go"))
+	})
+
+	t.Run("typoed flag suggests closest match", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		testFile := filepath.Join(tmpDir, "color.go")
+		require.NoError(t, os.WriteFile(testFile, []byte(enumSource), 0o644))
+
+		var argv rootT
+		app, stdout, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", testFile, "--marshl"})
+		require.Error(t, err)
+		assert.Contains(t, stdout.String(), `Did you mean "--marshal"?`)
+	})
+
+	t.Run("missing template file returns actionable error", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		testFile := filepath.Join(tmpDir, "color.go")
+		require.NoError(t, os.WriteFile(testFile, []byte(enumSource), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", testFile, "--template", filepath.Join(tmpDir, "missing.tmpl")})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot be read")
+		assert.Contains(t, err.Error(), "--template/-t")
+	})
+
+	t.Run("unmatched template glob returns actionable error", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "color.go"), []byte(enumSource), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", "color.go", "--template", "*.tmpl"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no template files matched")
+		assert.Contains(t, err.Error(), "--template/-t")
+	})
+
+	t.Run("malformed ENUM fails without overwriting output", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		testFile := filepath.Join(tmpDir, "bad.go")
+		outFile := filepath.Join(tmpDir, "bad_enum.go")
+		sentinel := "// keep me\n"
+		require.NoError(t, os.WriteFile(testFile, []byte("package test\n// ENUM(a, b\ntype Bad int\n"), 0o644))
+		require.NoError(t, os.WriteFile(outFile, []byte(sentinel), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", testFile})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `enum "Bad"`)
+		assert.Contains(t, err.Error(), "unclosed ENUM(...) comment")
+
+		got, readErr := os.ReadFile(outFile)
+		require.NoError(t, readErr)
+		assert.Equal(t, sentinel, string(got))
+	})
+}
+
+func TestCheckMode(t *testing.T) {
+	colorSrc := "package test\n\n// ENUM(Red, Blue)\ntype Color int\n"
+	statusSrc := "package test\n\n// ENUM(Open, Closed)\ntype Status int\n"
+	shapeSrc := "package test\n\n// ENUM(Circle, Square)\ntype Shape int\n"
+	regularSrc := "package test\n\ntype Plain struct{}\n"
+	oldTime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	t.Run("up-to-date file passes without modifying content or mtime", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		srcFile := filepath.Join(tmpDir, "color.go")
+		outFile := filepath.Join(tmpDir, "color_enum.go")
+		require.NoError(t, os.WriteFile(srcFile, []byte(colorSrc), 0o644))
+
+		var genArgv rootT
+		genApp, _, _ := newTestApp(&genArgv, nil)
+		require.NoError(t, genApp.Run([]string{"go-enum", "--file", srcFile}))
+
+		expected, err := os.ReadFile(outFile)
+		require.NoError(t, err)
+		require.NoError(t, os.Chtimes(outFile, oldTime, oldTime))
+
+		var outBuf bytes.Buffer
+		out := func(format string, args ...any) { _, _ = fmt.Fprintf(&outBuf, format, args...) }
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, out)
+		require.NoError(t, checkApp.Run([]string{"go-enum", "--file", srcFile, "--check"}))
+		assert.Contains(t, outBuf.String(), "go-enum check passed.")
+
+		got, err := os.ReadFile(outFile)
+		require.NoError(t, err)
+		assert.Equal(t, expected, got)
+		info, err := os.Stat(outFile)
+		require.NoError(t, err)
+		assert.True(t, info.ModTime().Equal(oldTime), "expected mtime %v, got %v", oldTime, info.ModTime())
+	})
+
+	t.Run("missing output file fails without creating it", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		srcFile := filepath.Join(tmpDir, "color.go")
+		outFile := filepath.Join(tmpDir, "color_enum.go")
+		require.NoError(t, os.WriteFile(srcFile, []byte(colorSrc), 0o644))
+
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, nil)
+		err := checkApp.Run([]string{"go-enum", "--file", srcFile, "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "missing")
+		assert.Contains(t, err.Error(), outFile)
+		assert.Contains(t, err.Error(), "without --check")
+		assert.NoFileExists(t, outFile)
+	})
+
+	t.Run("stale output file fails without overwriting content or mtime", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		srcFile := filepath.Join(tmpDir, "color.go")
+		outFile := filepath.Join(tmpDir, "color_enum.go")
+		stale := "// stale content\n"
+		require.NoError(t, os.WriteFile(srcFile, []byte(colorSrc), 0o644))
+		require.NoError(t, os.WriteFile(outFile, []byte(stale), 0o644))
+		require.NoError(t, os.Chtimes(outFile, oldTime, oldTime))
+
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, nil)
+		err := checkApp.Run([]string{"go-enum", "--file", srcFile, "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "out of date")
+		assert.Contains(t, err.Error(), outFile)
+		assert.Contains(t, err.Error(), "without --check")
+
+		got, readErr := os.ReadFile(outFile)
+		require.NoError(t, readErr)
+		assert.Equal(t, stale, string(got))
+		info, statErr := os.Stat(outFile)
+		require.NoError(t, statErr)
+		assert.True(t, info.ModTime().Equal(oldTime), "expected mtime %v, got %v", oldTime, info.ModTime())
+	})
+
+	t.Run("file with no enums is ignored and passes", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		srcFile := filepath.Join(tmpDir, "regular.go")
+		require.NoError(t, os.WriteFile(srcFile, []byte(regularSrc), 0o644))
+
+		var outBuf bytes.Buffer
+		out := func(format string, args ...any) { _, _ = fmt.Fprintf(&outBuf, format, args...) }
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, out)
+		require.NoError(t, checkApp.Run([]string{"go-enum", "--file", srcFile, "--check"}))
+		assert.Contains(t, outBuf.String(), "go-enum ignored.")
+		assert.NoFileExists(t, filepath.Join(tmpDir, "regular_enum.go"))
+	})
+
+	t.Run("glob reports both missing and stale files in one error", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+
+		require.NoError(t, os.WriteFile("color.go", []byte(colorSrc), 0o644))
+		require.NoError(t, os.WriteFile("status.go", []byte(statusSrc), 0o644))
+		require.NoError(t, os.WriteFile("shape.go", []byte(shapeSrc), 0o644))
+		require.NoError(t, os.WriteFile("regular.go", []byte(regularSrc), 0o644))
+
+		// Generate only color_enum.go so it is up to date.
+		var genArgv rootT
+		genApp, _, _ := newTestApp(&genArgv, nil)
+		require.NoError(t, genApp.Run([]string{"go-enum", "--file", "color.go"}))
+
+		// Write stale status_enum.go; leave shape_enum.go missing.
+		stale := "package test\n\n// stale status\n"
+		require.NoError(t, os.WriteFile("status_enum.go", []byte(stale), 0o644))
+
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, nil)
+		err := checkApp.Run([]string{"go-enum", "--file", "*.go", "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "status_enum.go: out of date")
+		assert.Contains(t, err.Error(), "shape_enum.go: missing")
+		assert.NotContains(t, err.Error(), "color_enum.go")
+		assert.NotContains(t, err.Error(), "regular_enum.go")
+
+		// Verify no files were created or overwritten.
+		assert.NoFileExists(t, filepath.Join(tmpDir, "shape_enum.go"))
+		gotStatus, readErr := os.ReadFile("status_enum.go")
+		require.NoError(t, readErr)
+		assert.Equal(t, stale, string(gotStatus))
+	})
+
+	t.Run("works with output-suffix, test files, and GOFILE", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+		t.Setenv("GOFILE", "sample_test.go")
+
+		require.NoError(t, os.WriteFile("sample_test.go", []byte(colorSrc), 0o644))
+
+		var genArgv rootT
+		genApp, _, _ := newTestApp(&genArgv, nil)
+		require.NoError(t, genApp.Run([]string{"go-enum", "--output-suffix", "_custom"}))
+
+		outFile := filepath.Join(tmpDir, "sample_custom_test.go")
+		assert.FileExists(t, outFile)
+
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, nil)
+		require.NoError(t, checkApp.Run([]string{"go-enum", "--output-suffix", "_custom", "--check"}))
+
+		require.NoError(t, os.Remove(outFile))
+		err := checkApp.Run([]string{"go-enum", "--output-suffix", "_custom", "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "sample_custom_test.go: missing")
+		assert.NoFileExists(t, outFile)
+	})
+}
+
+func TestCheckModeSubprocessExitCode(t *testing.T) {
+	unsetEnvForTest(t, "GOFILE")
+	repoDir, err := os.Getwd()
+	require.NoError(t, err)
+
+	tmpDir := t.TempDir()
+	binPath := filepath.Join(tmpDir, "go-enum")
+	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-o", binPath, ".")
+	buildCmd.Dir = repoDir
+	buildCmd.Env = append(os.Environ(), "GOWORK=off")
+	buildOut, err := buildCmd.CombinedOutput()
+	require.NoError(t, err, "build failed: %s", buildOut)
+
+	srcFile := filepath.Join(tmpDir, "color.go")
+	outFile := filepath.Join(tmpDir, "color_enum.go")
+	require.NoError(t, os.WriteFile(srcFile, []byte("package test\n\n// ENUM(Red, Blue)\ntype Color int\n"), 0o644))
+
+	// Missing -> non-zero exit code without creating output.
+	checkMissing := exec.CommandContext(t.Context(), binPath, "--file", srcFile, "--check")
+	missingOut, err := checkMissing.CombinedOutput()
+	require.Error(t, err, "expected non-zero exit for missing file, output: %s", missingOut)
+	assert.Contains(t, string(missingOut), "missing")
+	assert.NoFileExists(t, outFile)
+
+	// Generate -> exit code 0.
+	genCmd := exec.CommandContext(t.Context(), binPath, "--file", srcFile)
+	genOut, err := genCmd.CombinedOutput()
+	require.NoError(t, err, "generate failed: %s", genOut)
+	assert.FileExists(t, outFile)
+
+	// Up to date -> exit code 0.
+	checkOK := exec.CommandContext(t.Context(), binPath, "--file", srcFile, "--check")
+	okOut, err := checkOK.CombinedOutput()
+	require.NoError(t, err, "expected zero exit for up-to-date file, output: %s", okOut)
+
+	// Stale -> non-zero exit code without overwriting.
+	stale := "// stale\n"
+	require.NoError(t, os.WriteFile(outFile, []byte(stale), 0o644))
+	checkStale := exec.CommandContext(t.Context(), binPath, "--file", srcFile, "--check")
+	staleOut, err := checkStale.CombinedOutput()
+	require.Error(t, err, "expected non-zero exit for stale file, output: %s", staleOut)
+	assert.Contains(t, string(staleOut), "out of date")
+
+	got, readErr := os.ReadFile(outFile)
+	require.NoError(t, readErr)
+	assert.Equal(t, stale, string(got))
 }

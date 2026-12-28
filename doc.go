@@ -69,4 +69,11 @@
 //     in the same input file, and
 //   - emitted <Enum>Iter or <Enum>Len functions in *_test.go output files
 //     whose names match Go's Test/Benchmark/Fuzz/Example discovery rules.
+//
+// # Check Mode
+//
+// Pass --check with the same generation flags to verify generated files are
+// present and up to date without writing or overwriting any file. go-enum
+// exits non-zero and lists every missing or out-of-date generated file, which
+// is useful in CI pipelines and coding-agent verification workflows.
 package main

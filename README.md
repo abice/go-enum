@@ -210,6 +210,16 @@ Change the default `_enum.go` suffix to something else:
 go-enum --output-suffix="_generated" -f your_file.go  # Creates your_file_generated.go
 ```
 
+### Check Mode (`--check`)
+
+Verify that generated `*_enum.go` files exist and match the current source declarations without overwriting any files:
+
+```shell
+go-enum --check -f your_file.go --marshal --names
+```
+
+Exits non-zero if any generated file is missing or out of date, making it safe for CI pipelines and coding agents.
+
 ## Goal
 
 The goal of go-enum is to create an easy to use enum generator that will take a decorated type declaration like `type EnumName int` and create the associated constant values and funcs that will make life a little easier for adding new values.
@@ -361,7 +371,7 @@ Paste this snippet into your project's `AGENTS.md` or `CLAUDE.md` (see [`llms.tx
 ```markdown
 - Use `go-enum` for Go enums: add `//go:generate go tool go-enum ...` and an `// ENUM(...)` comment above a named integer or `string` type.
 - If `go-enum` is not yet a tool dependency in `go.mod`, add it with `go get -tool github.com/abice/go-enum@latest`.
-- Run `go generate ./...` after adding or modifying any `ENUM(...)` declaration or `//go:generate` flags.
+- Run `go generate ./...` after adding or modifying any `ENUM(...)` declaration or `//go:generate` flags (verify without overwriting using `--check`).
 - Never hand-edit generated `*_enum.go` files; update the source declaration and re-run `go generate ./...`.
 - Use the generated API (`String()`, `IsValid()`, `<Enum>Iter()` unless `--noiter`, plus `Parse<Enum>`/`ErrInvalid<Enum>` unless `--noparse` and other flag-enabled helpers) rather than writing manual switches or guessing names like `<Enum>FromString`.
 ```
@@ -410,8 +420,24 @@ GLOBAL OPTIONS:
    --buildtag value, -b value [ --buildtag value, -b value ]  Adds build tags to a generated enum file.
    --output-suffix .go                                        Changes the default filename suffix of _enum to something else.  .go will be appended to the end of the string no matter what, so that `_test.go` cases can be accommodated
    --no-iota                                                  Disables the use of iota in generated enums. (default: false)
+   --check                                                    Verify generated files are up to date without overwriting; exits non-zero if any generated file is missing or stale. (default: false)
    --help, -h                                                 show help
    --version, -v                                              print the version
+
+EXAMPLES:
+   (Inside //go:generate, omit -f; go generate sets $GOFILE automatically.)
+
+   # JSON + nullable SQL text:
+   go-enum -f order.go --marshal --sql --sqlnullstr --names
+
+   # String-backed enum with listing and pointer helpers:
+   go-enum -f state.go --marshal --names --values --ptr
+
+   # Case-insensitive parsing with CLI flag support:
+   go-enum -f level.go --marshal --nocase --flag --names --values
+
+   # Verify generated files are up to date without overwriting:
+   go-enum -f order.go --marshal --sql --sqlnullstr --names --check
 ```
 
 ### Initialism notes

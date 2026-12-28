@@ -185,7 +185,10 @@ func ParseAliases(aliases []string) (map[string]string, error) {
 		for kvp := range kvps {
 			parts := strings.Split(kvp, ":")
 			if len(parts) != 2 {
-				return nil, fmt.Errorf("invalid formatted alias entry %q, must be in the format \"key:value\"", kvp)
+				return nil, fmt.Errorf("invalid formatted alias entry %q, must be in the format \"key:value\" (e.g., --alias \"+:Plus,#:Sharp\")", kvp)
+			}
+			if parts[0] == "" {
+				return nil, fmt.Errorf("invalid formatted alias entry %q, key before \":\" cannot be empty; use \"key:value\" (e.g., --alias \"+:Plus\")", kvp)
 			}
 			aliasMap[parts[0]] = parts[1]
 		}
@@ -208,7 +211,18 @@ func ParseInitialisms(entries []string) ([]string, error) {
 			}
 			for _, r := range initialism {
 				if r < 'A' || r > 'Z' {
-					return nil, fmt.Errorf("invalid initialism %q: must be all uppercase ASCII letters", initialism)
+					allASCIILetters := true
+					for _, check := range initialism {
+						if (check < 'A' || check > 'Z') && (check < 'a' || check > 'z') {
+							allASCIILetters = false
+							break
+						}
+					}
+					if allASCIILetters {
+						upper := strings.ToUpper(initialism)
+						return nil, fmt.Errorf("invalid initialism %q: must be all uppercase ASCII letters; use %q (e.g., --initialism %s)", initialism, upper, upper)
+					}
+					return nil, fmt.Errorf("invalid initialism %q: must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)", initialism)
 				}
 			}
 			if _, ok := seen[initialism]; !ok {
@@ -389,12 +403,7 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 		// Parse the enum doc statement
 		enum, pErr := g.parseEnum(ts, initialismReplacements)
 		if pErr != nil {
-			// Overflowing implicit values cannot be skipped like the other parse
-			// errors: the enum would silently go missing from the output.
-			if errors.Is(pErr, errEnumValueOverflow) {
-				return nil, pErr
-			}
-			continue
+			return nil, pErr
 		}
 
 		// Determine parse method generation logic. --sqlint only adds SQL methods to
@@ -456,11 +465,6 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 			enum: enum,
 			data: data,
 		})
-	}
-
-	if len(prepared) < 1 {
-		// Don't save anything if we didn't actually generate any successful enums.
-		return nil, nil
 	}
 
 	if len(initialismReplacements) > 0 {
@@ -535,7 +539,23 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 	enum := &Enum{}
 
 	enum.Name = ts.Name.Name
-	enum.Type = fmt.Sprintf("%s", ts.Type)
+	if ident, ok := ts.Type.(*ast.Ident); ok {
+		enum.Type = ident.Name
+		if g.usesBuiltinTemplate(enum.Type) {
+			if ts.Assign.IsValid() {
+				return nil, fmt.Errorf("enum %q: type aliases (type %s = %s) cannot have generated methods; declare a defined type instead (type %s %s)", enum.Name, enum.Name, enum.Type, enum.Name, enum.Type)
+			}
+			switch enum.Type {
+			case "bool", "complex64", "complex128", "any", "error":
+				return nil, fmt.Errorf("enum %q: unsupported underlying type %q; declare a named integer, float, or string type (e.g., type %s int or type %s string)", enum.Name, enum.Type, enum.Name, enum.Name)
+			}
+		}
+	} else {
+		if g.usesBuiltinTemplate("enum") {
+			return nil, fmt.Errorf("enum %q: unsupported underlying type; declare a named integer, float, or string type (e.g., type %s int or type %s string)", enum.Name, enum.Name, enum.Name)
+		}
+		enum.Type = fmt.Sprintf("%s", ts.Type)
+	}
 	if !g.NoPrefix {
 		enum.Prefix = ts.Name.Name
 	}
@@ -546,9 +566,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 	commentPreEnumDecl, _, _ := strings.Cut(ts.Doc.Text(), `ENUM(`)
 	enum.Comment = strings.TrimSpace(commentPreEnumDecl)
 
-	enumDecl := getEnumDeclFromComments(ts.Doc.List)
-	if enumDecl == "" {
-		return nil, errors.New("failed parsing enum")
+	enumDecl, err := getEnumDeclFromComments(ts.Doc.List)
+	if err != nil {
+		return nil, fmt.Errorf("enum %q: %w", enum.Name, err)
 	}
 
 	values := strings.Split(strings.TrimSuffix(strings.TrimPrefix(enumDecl, `ENUM(`), `)`), `,`)
@@ -579,7 +599,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 		}
 
 		// Make sure to leave out any empty parts
-		if value != "" {
+		if strings.TrimSpace(value) != "" {
 			rawName := value
 			valueStr := value
 
@@ -588,6 +608,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 			// it takes the value that follows the previous enumerator.
 			hasValue := false
 			if before, after, ok := strings.Cut(value, `=`); ok {
+				if strings.TrimSpace(before) == "" {
+					return nil, fmt.Errorf("enum %q: missing enumerator name before \"=\" in %q; use \"name=value\" syntax (e.g., Active=1)", enum.Name, strings.TrimSpace(value))
+				}
 				// Get the value specified and set the data to that value.
 				dataVal := strings.TrimSpace(after)
 				if dataVal != "" {
@@ -602,22 +625,23 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 						if q := identifyQuoted(dataVal); q != "" {
 							valueStr = trimQuotes(q, dataVal)
 							isQuoted = true
+						} else if strings.HasPrefix(dataVal, `"`) || strings.HasPrefix(dataVal, `'`) {
+							return nil, fmt.Errorf("enum %q: unclosed quote in value %q; wrap the value in matching quotes (e.g., %s=%q) and avoid commas inside quoted ENUM(...) values", enum.Name, strings.TrimSpace(value), strings.TrimSpace(before), strings.TrimLeft(dataVal, `"'`))
 						}
 					} else if unsigned {
 						newData, err := strconv.ParseUint(dataVal, 0, 64)
 						if err != nil {
-							err = fmt.Errorf("failed parsing the data part of enum value '%s': %w", value, err)
-							fmt.Println(err)
-							return nil, err
+							if strings.HasPrefix(dataVal, "-") {
+								return nil, fmt.Errorf("enum %q (type %s): invalid value %q: unsigned enums require a non-negative integer after \"=\" (e.g., %s=0), or change the underlying type to a signed integer such as int: %w", enum.Name, enum.Type, strings.TrimSpace(value), strings.TrimSpace(before), err)
+							}
+							return nil, fmt.Errorf("enum %q (type %s): invalid value %q: unsigned enums require a non-negative integer after \"=\" (e.g., %s=1); for custom string values, declare the type as string (type %s string): %w", enum.Name, enum.Type, strings.TrimSpace(value), strings.TrimSpace(before), enum.Name, err)
 						}
 						data = newData
 						hasValue = true
 					} else {
 						newData, err := strconv.ParseInt(dataVal, 0, 64)
 						if err != nil {
-							err = fmt.Errorf("failed parsing the data part of enum value '%s': %w", value, err)
-							fmt.Println(err)
-							return nil, err
+							return nil, fmt.Errorf("enum %q (type %s): invalid value %q: numeric enums require an integer after \"=\" (e.g., %s=1); for custom string values, declare the type as string (type %s string): %w", enum.Name, enum.Type, strings.TrimSpace(value), strings.TrimSpace(before), enum.Name, err)
 						}
 						data = newData
 						hasValue = true
@@ -668,6 +692,10 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 		}
 	}
 
+	if len(enum.Values) == 0 {
+		return nil, fmt.Errorf("enum %q: empty ENUM() declaration; list at least one value inside ENUM(...) (e.g., // ENUM(value1, value2))", enum.Name)
+	}
+
 	// fmt.Printf("###\nENUM: %+v\n###\n", enum)
 
 	return enum, nil
@@ -695,7 +723,7 @@ func enumValueOverflowError(enum *Enum, name string, largest uint64, largestType
 	if enum.Type == "string" {
 		kind = "SQL integer value"
 	}
-	return fmt.Errorf("%w: enum %s: enumerator %s has no explicit %s and cannot follow %d, the largest value of %s",
+	return fmt.Errorf("%w: enum %s: enumerator %s has no explicit %s and cannot follow %d, the largest value of %s; assign an explicit value (e.g., name=0) or use a wider integer type",
 		errEnumValueOverflow, enum.Name, name, kind, largest, largestType)
 }
 
@@ -718,10 +746,10 @@ func (g *Generator) usesBuiltinTemplate(enumType string) bool {
 
 func identifyQuoted(s string) string {
 	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) {
+	if len(s) >= 2 && strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) {
 		return `"`
 	}
-	if strings.HasPrefix(s, `'`) && strings.HasSuffix(s, `'`) {
+	if len(s) >= 2 && strings.HasPrefix(s, `'`) && strings.HasSuffix(s, `'`) {
 		return `'`
 	}
 	return ""
@@ -802,12 +830,13 @@ func snakeToCamelCase(value string) string {
 // getEnumDeclFromComments parses the array of comment strings and creates a single Enum Declaration statement
 // that is easier to deal with for the remainder of parsing.  It turns multi line declarations and makes a single
 // string declaration.
-func getEnumDeclFromComments(comments []*ast.Comment) string {
+func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 	const EnumPrefix = "ENUM("
 	var (
 		parts          []string
 		lines          []string
 		store          bool
+		foundEnum      bool
 		enumParamLevel int
 		filteredLines  []string
 	)
@@ -827,6 +856,7 @@ func getEnumDeclFromComments(comments []*ast.Comment) string {
 		if !store {
 			// We must have had the start value in here
 			store = true
+			foundEnum = true
 			enumParamLevel = 1
 			start := strings.Index(line, EnumPrefix)
 			line = line[start+len(EnumPrefix):]
@@ -854,14 +884,18 @@ func getEnumDeclFromComments(comments []*ast.Comment) string {
 					}
 				}
 			}
+		} else {
+			enumParamLevel += lineParamLevel
 		}
 
 		filteredLines = append(filteredLines, line)
 	}
 
+	if !foundEnum {
+		return "", errors.New("missing ENUM(...) comment; add // ENUM(value1, value2) above the type declaration")
+	}
 	if enumParamLevel > 0 {
-		fmt.Println("ENUM Parse error, there is a dangling '(' in your comment.")
-		return ""
+		return "", errors.New("unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')' (e.g., // ENUM(value1, value2))")
 	}
 
 	// Go over all the lines in this comment block
@@ -873,7 +907,7 @@ func getEnumDeclFromComments(comments []*ast.Comment) string {
 	}
 
 	joined := fmt.Sprintf("ENUM(%s)", strings.Join(parts, `,`))
-	return joined
+	return joined, nil
 }
 
 func parseLinePart(line string) (paramLevel int, trimmed string) {
