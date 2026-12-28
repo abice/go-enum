@@ -152,7 +152,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 			},
 			&cli.BoolFlag{
 				Name:        "flag",
-				Usage:       "Adds golang flag functions.",
+				Usage:       "Adds flag.Value, flag.Getter, and spf13/pflag.Value functions.",
 				Destination: &argv.Flag,
 			},
 			&cli.StringFlag{

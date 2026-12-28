@@ -157,6 +157,24 @@ func TestFlagInterface(t *testing.T) {
 	}
 }
 
+func TestPFlagFlagSet(t *testing.T) {
+	var m Make
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	fs.Var(&m, "make", "vehicle make")
+
+	f := fs.Lookup("make")
+	require.NotNil(t, f)
+	assert.Equal(t, "Make", f.Value.Type())
+
+	require.NoError(t, fs.Parse([]string{"--make", "Ford"}))
+	assert.Equal(t, MakeFord, m)
+	assert.Equal(t, "Ford", f.Value.String())
+
+	err := fs.Parse([]string{"--make", "Porsche"})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidMake)
+}
+
 func TestNoZeroValues(t *testing.T) {
 	t.Run("base", func(tt *testing.T) {
 		assert.Equal(tt, 20, int(NoZerosStart))
