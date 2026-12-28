@@ -5148,6 +5148,16 @@ func TestMalformedEnumComments(t *testing.T) {
 			errContains: []string{`enum "Flag"`, `unsupported underlying type "bool"`, "type Flag int or type Flag string"},
 		},
 		{
+			name:        "parenthesized predeclared alias rejected",
+			src:         "package p\n// ENUM(a, b)\ntype Flag = (int)\n",
+			errContains: []string{`enum "Flag"`, "type aliases (type Flag = int)", "type Flag int"},
+		},
+		{
+			name:        "slice underlying type rejected",
+			src:         "package p\n// ENUM(a, b)\ntype Bad []int\n",
+			errContains: []string{`enum "Bad"`, "unsupported underlying type", "type Bad int or type Bad string"},
+		},
+		{
 			name: "multi-enum file with one valid and one malformed enum",
 			src: `package p
 // ENUM(good1, good2)
@@ -5210,6 +5220,42 @@ type Bad int
 		out, err := g.Generate(f)
 		require.NoError(t, err)
 		assert.Contains(t, string(out), "StatusA Status = iota")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("selector underlying type succeeds", func(t *testing.T) {
+		src := "package p\n\nimport \"time\"\n\n// ENUM(Short, Long)\ntype Delay time.Duration\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), "DelayShort Delay = iota")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("parenthesized numeric underlying type succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(A, B)\ntype Status (int)\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), "StatusA Status = iota")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("parenthesized string underlying type succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(A, B)\ntype Label (string)\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), `LabelA Label = "A"`)
 		_, err = checkGenerated(src, out, nil)
 		require.NoError(t, err)
 	})

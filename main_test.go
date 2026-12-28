@@ -2473,6 +2473,33 @@ func TestCheckMode(t *testing.T) {
 		got, readErr := os.ReadFile("handwritten_enum.go")
 		require.NoError(t, readErr)
 		assert.Equal(t, handwrittenOut, string(got))
+
+		require.NoError(t, os.WriteFile("obsolete_crlf.go", []byte(regularSrc), 0o644))
+		obsoleteCRLF := generatedHeaderPrefix + "\r\n\r\npackage test\r\nconst Old = 1\r\n"
+		require.NoError(t, os.WriteFile("obsolete_crlf_enum.go", []byte(obsoleteCRLF), 0o644))
+
+		var crlfArgv rootT
+		crlfApp, _, _ := newTestApp(&crlfArgv, nil)
+		err = crlfApp.Run([]string{"go-enum", "--file", "obsolete_crlf.go", "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "obsolete_crlf_enum.go: obsolete generated file")
+		assert.FileExists(t, filepath.Join(tmpDir, "obsolete_crlf_enum.go"))
+	})
+
+	t.Run("unmatched file glob fails in check mode but succeeds in normal mode", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, nil)
+		err := checkApp.Run([]string{"go-enum", "--file", "missing*.go", "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no files matched pattern")
+
+		var genArgv rootT
+		genApp, _, _ := newTestApp(&genArgv, nil)
+		require.NoError(t, genApp.Run([]string{"go-enum", "--file", "missing*.go"}))
 	})
 }
 

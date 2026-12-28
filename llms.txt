@@ -63,7 +63,7 @@ Rules:
 - `--nocomments` — omit auto-generated constant doc comments (keeps inline user comments)
 - `--buildtag, -b <tag>` — add `//go:build <tag>` lines (repeatable)
 - `--output-suffix <sfx>` — replace `_enum` filename suffix (`.go` always appended)
-- `--check` — verify generated files are present and up to date without overwriting (ignores leading build-metadata header lines; reports obsolete `go-enum`-generated files; aggregates failures and exits non-zero)
+- `--check` — verify generated files are present and up to date without overwriting (ignores leading build-metadata header lines; reports obsolete `go-enum`-generated files and unmatched `--file` globs; aggregates failures and exits non-zero)
 - `--template, -t <path>` — additional Go `text/template` file(s) with Sprig text functions and `quote` (`strconv.Quote`, overriding Sprig's variadic `quote`): new template names run alphabetically per enum, while definitions matching built-in names override them in place (e.g., `header` runs once per file with header keys only and is where third-party imports are declared; `stringer` runs for numeric enums only; see `README.md`)
 
 ## Flag Recipes

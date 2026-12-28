@@ -79,7 +79,8 @@
 // depend on the checker binary's build provenance. When a source file defines
 // no enums but its sibling output file carries the go-enum generated header,
 // --check reports it as obsolete without deleting it. go-enum exits non-zero
-// and aggregates all missing, out-of-date, obsolete, and generation/read errors.
+// and aggregates all unmatched --file globs, missing, out-of-date, obsolete,
+// and generation/read errors.
 //
 // Note that --forcelower and --forceupper are mutually exclusive and return an
 // error if combined, as do --noparse and --mustparse.

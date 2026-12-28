@@ -647,6 +647,25 @@ func TestValidationRemediationHints(t *testing.T) {
 			errContains: []string{`duplicate serialized name "foo"`, "remove --forcelower"},
 		},
 		{
+			name:        "duplicate serialized name forcelower and lower",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Lower int\n",
+			opts:        []Option{WithForceLower(), WithLowercaseVariant()},
+			errContains: []string{`duplicate serialized name "foo"`, "remove --forcelower and --lower"},
+		},
+		{
+			name:        "duplicate serialized name forcelower and nocase",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Lower int\n",
+			opts:        []Option{WithForceLower(), WithCaseInsensitiveParse()},
+			errContains: []string{`duplicate serialized name "foo"`, "remove --forcelower and --nocase (and --lower if set)"},
+		},
+		{
+			name:           "duplicate serialized name forcelower nocase noparse",
+			src:            "package p\n// ENUM(Foo, FOO)\ntype Lower int\n",
+			opts:           []Option{WithForceLower(), WithCaseInsensitiveParse(), WithNoParse()},
+			errContains:    []string{`duplicate serialized name "foo"`, "remove --forcelower"},
+			errNotContains: []string{"--nocase"},
+		},
+		{
 			name:           "duplicate serialized name forcelower with colliding identifiers",
 			src:            "package p\n// ENUM(Foo, foo)\ntype Lower int\n",
 			opts:           []Option{WithForceLower()},
@@ -658,6 +677,18 @@ func TestValidationRemediationHints(t *testing.T) {
 			src:         "package p\n// ENUM(Foo, FOO)\ntype Upper int\n",
 			opts:        []Option{WithForceUpper()},
 			errContains: []string{`duplicate serialized name "FOO"`, "remove --forceupper"},
+		},
+		{
+			name:        "duplicate serialized name forceupper and lower",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Upper int\n",
+			opts:        []Option{WithForceUpper(), WithLowercaseVariant()},
+			errContains: []string{`duplicate serialized name "FOO"`, "remove --forceupper and --lower"},
+		},
+		{
+			name:        "duplicate serialized name forceupper and nocase",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Upper int\n",
+			opts:        []Option{WithForceUpper(), WithCaseInsensitiveParse()},
+			errContains: []string{`duplicate serialized name "FOO"`, "remove --forceupper and --nocase (and --lower if set)"},
 		},
 		{
 			name:           "duplicate serialized name forceupper with colliding identifiers",

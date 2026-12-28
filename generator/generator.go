@@ -539,8 +539,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 	enum := &Enum{}
 
 	enum.Name = ts.Name.Name
-	if ident, ok := ts.Type.(*ast.Ident); ok {
-		enum.Type = ident.Name
+	switch t := ast.Unparen(ts.Type).(type) {
+	case *ast.Ident:
+		enum.Type = t.Name
 		if g.usesBuiltinTemplate(enum.Type) {
 			if isUnsupportedUnderlyingType(enum.Type) {
 				return nil, fmt.Errorf("enum %q: unsupported underlying type %q; declare a named integer, float, or string type (e.g., type %s int or type %s string)", enum.Name, enum.Type, enum.Name, enum.Name)
@@ -549,10 +550,12 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 				return nil, fmt.Errorf("enum %q: type aliases (type %s = %s) cannot have generated methods; declare a defined type instead (type %s %s)", enum.Name, enum.Name, enum.Type, enum.Name, enum.Type)
 			}
 		}
-	} else {
+	case *ast.StructType, *ast.InterfaceType, *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType, *ast.StarExpr:
 		if g.usesBuiltinTemplate("enum") {
 			return nil, fmt.Errorf("enum %q: unsupported underlying type; declare a named integer, float, or string type (e.g., type %s int or type %s string)", enum.Name, enum.Name, enum.Name)
 		}
+		enum.Type = fmt.Sprintf("%s", ts.Type)
+	default:
 		enum.Type = fmt.Sprintf("%s", ts.Type)
 	}
 	if !g.NoPrefix {

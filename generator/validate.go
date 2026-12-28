@@ -47,9 +47,25 @@ func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {
 			hint := "; make each enum value unique in ENUM(...)"
 			if enum.Type != "string" && prev != val.PrefixedName {
 				if g.ForceLower {
-					hint = "; ensure values remain unique under --forcelower or remove --forcelower"
+					if checkCaseInsensitive {
+						if g.CaseInsensitive {
+							hint = "; ensure values remain unique under --forcelower, or remove --forcelower and --nocase (and --lower if set)"
+						} else {
+							hint = "; ensure values remain unique under --forcelower, or remove --forcelower and --lower"
+						}
+					} else {
+						hint = "; ensure values remain unique under --forcelower or remove --forcelower"
+					}
 				} else if g.ForceUpper {
-					hint = "; ensure values remain unique under --forceupper or remove --forceupper"
+					if checkCaseInsensitive {
+						if g.CaseInsensitive {
+							hint = "; ensure values remain unique under --forceupper, or remove --forceupper and --nocase (and --lower if set)"
+						} else {
+							hint = "; ensure values remain unique under --forceupper, or remove --forceupper and --lower"
+						}
+					} else {
+						hint = "; ensure values remain unique under --forceupper or remove --forceupper"
+					}
 				}
 			}
 			return fmt.Errorf("enum %q has duplicate serialized name %q for values %s and %s%s", enum.Name, emitted, prev, val.PrefixedName, hint)
