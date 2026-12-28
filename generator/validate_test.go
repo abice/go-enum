@@ -629,10 +629,11 @@ func TestCollectUnboundSelectorQualifiers(t *testing.T) {
 
 func TestValidationRemediationHints(t *testing.T) {
 	cases := []struct {
-		name        string
-		src         string
-		opts        []Option
-		errContains []string
+		name           string
+		src            string
+		opts           []Option
+		errContains    []string
+		errNotContains []string
 	}{
 		{
 			name:        "duplicate serialized name plain",
@@ -641,21 +642,49 @@ func TestValidationRemediationHints(t *testing.T) {
 		},
 		{
 			name:        "duplicate serialized name forcelower",
-			src:         "package p\n// ENUM(Foo, foo)\ntype Lower int\n",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Lower int\n",
 			opts:        []Option{WithForceLower()},
 			errContains: []string{`duplicate serialized name "foo"`, "remove --forcelower"},
 		},
 		{
+			name:           "duplicate serialized name forcelower with colliding identifiers",
+			src:            "package p\n// ENUM(Foo, foo)\ntype Lower int\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
 			name:        "duplicate serialized name forceupper",
-			src:         "package p\n// ENUM(a, A)\ntype Upper int\n",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Upper int\n",
 			opts:        []Option{WithForceUpper()},
-			errContains: []string{`duplicate serialized name "A"`, "remove --forceupper"},
+			errContains: []string{`duplicate serialized name "FOO"`, "remove --forceupper"},
+		},
+		{
+			name:           "duplicate serialized name forceupper with colliding identifiers",
+			src:            "package p\n// ENUM(a, A)\ntype Upper int\n",
+			opts:           []Option{WithForceUpper()},
+			errContains:    []string{`duplicate serialized name "A"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forceupper"},
+		},
+		{
+			name:           "duplicate string enum with forcelower",
+			src:            "package p\n// ENUM(A=\"same\", B=\"same\")\ntype Str string\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "same"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
 		},
 		{
 			name:        "case-insensitive collision nocase",
 			src:         "package p\n// ENUM(Foo, FOO)\ntype NC int\n",
 			opts:        []Option{WithCaseInsensitiveParse()},
-			errContains: []string{`colliding case-insensitive name "foo"`, "remove --nocase"},
+			errContains: []string{`colliding case-insensitive name "foo"`, "remove --nocase (and --lower if set)"},
+		},
+		{
+			name:           "case-insensitive collision with colliding identifiers",
+			src:            "package p\n// ENUM(Foo, foo)\ntype NC int\n",
+			opts:           []Option{WithCaseInsensitiveParse()},
+			errContains:    []string{`colliding case-insensitive name "foo"`, "rename one value in ENUM(...)"},
+			errNotContains: []string{"remove --nocase"},
 		},
 		{
 			name:        "case-insensitive collision lower",
@@ -685,6 +714,9 @@ func TestValidationRemediationHints(t *testing.T) {
 			assert.Nil(t, out)
 			for _, want := range tc.errContains {
 				assert.Contains(t, err.Error(), want)
+			}
+			for _, unwant := range tc.errNotContains {
+				assert.NotContains(t, err.Error(), unwant)
 			}
 		})
 	}

@@ -218,7 +218,7 @@ Verify that generated `*_enum.go` files exist and match the current source decla
 go-enum --check -f your_file.go --marshal --names
 ```
 
-Exits non-zero if any generated file is missing or out of date, making it safe for CI pipelines and coding agents.
+The comparison ignores the four optional build-metadata lines (`Version`, `Revision`, `Build Date`, `Built By`) in the leading generated header block so checks do not depend on the checker binary's build provenance. If a source file no longer defines any enums but its sibling output file still carries the `go-enum` generated header, `--check` reports it as obsolete without deleting it. All missing, out-of-date, obsolete, and generation/read errors are aggregated and exit non-zero, making `--check` safe for CI pipelines and coding agents.
 
 ## Goal
 
@@ -412,8 +412,8 @@ GLOBAL OPTIONS:
    --alias value, -a value [ --alias value, -a value ]        Adds or replaces aliases for a non alphanumeric value that needs to be accounted for. [Format should be "key:value,key2:value2", or specify multiple entries, or both!]
    --initialism value [ --initialism value ]                  Initialism(s) to keep fully uppercased in generated const names (e.g., HTTP,URL,ID). Repeatable.
    --mustparse                                                Adds a Must version of the Parse that will panic on failure. (default: false)
-   --forcelower                                               Forces a camel cased comment to generate lowercased names. (default: false)
-   --forceupper                                               Forces a camel cased comment to generate uppercased names. (default: false)
+   --forcelower                                               Forces a camel cased comment to generate lowercased names (incompatible with --forceupper). (default: false)
+   --forceupper                                               Forces a camel cased comment to generate uppercased names (incompatible with --forcelower). (default: false)
    --nocomments                                               Removes auto generated comments.  If you add your own comments, these will still be created. (default: false)
    --noparse                                                  Prevents generating the Parse method, or generates it as unexported if other methods depend on it. (default: false)
    --noiter                                                   Prevents generating the '{{ENUM}}Iter() iter.Seq[{{ENUM}}]' function. (default: false)

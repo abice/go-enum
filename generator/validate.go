@@ -45,10 +45,12 @@ func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {
 		emitted := emittedEnumName(enum.Type, val, g.ForceLower, g.ForceUpper)
 		if prev, dup := seenExact[emitted]; dup {
 			hint := "; make each enum value unique in ENUM(...)"
-			if g.ForceLower {
-				hint = "; ensure values remain unique under --forcelower or remove --forcelower"
-			} else if g.ForceUpper {
-				hint = "; ensure values remain unique under --forceupper or remove --forceupper"
+			if enum.Type != "string" && prev != val.PrefixedName {
+				if g.ForceLower {
+					hint = "; ensure values remain unique under --forcelower or remove --forcelower"
+				} else if g.ForceUpper {
+					hint = "; ensure values remain unique under --forceupper or remove --forceupper"
+				}
 			}
 			return fmt.Errorf("enum %q has duplicate serialized name %q for values %s and %s%s", enum.Name, emitted, prev, val.PrefixedName, hint)
 		}
@@ -57,9 +59,13 @@ func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {
 		if checkCaseInsensitive {
 			folded := strings.ToLower(emitted)
 			if prev, dup := seenFolded[folded]; dup {
-				hint := "; rename one value in ENUM(...) or remove --lower"
-				if g.CaseInsensitive {
-					hint = "; rename one value in ENUM(...) or remove --nocase"
+				hint := "; rename one value in ENUM(...)"
+				if prev != val.PrefixedName {
+					if g.CaseInsensitive {
+						hint = "; rename one value in ENUM(...) or remove --nocase (and --lower if set)"
+					} else {
+						hint = "; rename one value in ENUM(...) or remove --lower"
+					}
 				}
 				return fmt.Errorf("enum %q has colliding case-insensitive name %q for values %s and %s%s", enum.Name, folded, prev, val.PrefixedName, hint)
 			}

@@ -2175,7 +2175,7 @@ type Color int
 		assert.Contains(t, err.Error(), "--template/-t")
 	})
 
-	t.Run("unmatched template glob returns actionable error", func(t *testing.T) {
+	t.Run("unmatched template glob succeeds without error", func(t *testing.T) {
 		unsetEnvForTest(t, "GOFILE")
 		tmpDir := t.TempDir()
 		t.Chdir(tmpDir)
@@ -2183,10 +2183,8 @@ type Color int
 
 		var argv rootT
 		app, _, _ := newTestApp(&argv, nil)
-		err := app.Run([]string{"go-enum", "--file", "color.go", "--template", "*.tmpl"})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "no template files matched")
-		assert.Contains(t, err.Error(), "--template/-t")
+		require.NoError(t, app.Run([]string{"go-enum", "--file", "color.go", "--template", "*.tmpl"}))
+		assert.FileExists(t, filepath.Join(tmpDir, "color_enum.go"))
 	})
 
 	t.Run("malformed ENUM fails without overwriting output", func(t *testing.T) {
@@ -2364,6 +2362,117 @@ func TestCheckMode(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "sample_custom_test.go: missing")
 		assert.NoFileExists(t, outFile)
+	})
+
+	t.Run("ignores leading build metadata differences but detects code, tag, and blank-line changes", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		srcFile := filepath.Join(tmpDir, "color.go")
+		outFile := filepath.Join(tmpDir, "color_enum.go")
+		require.NoError(t, os.WriteFile(srcFile, []byte(colorSrc), 0o644))
+
+		var genArgv rootT
+		genApp, _, _ := newTestApp(&genArgv, nil)
+		require.NoError(t, genApp.Run([]string{"go-enum", "--file", srcFile, "--buildtag", "custom"}))
+
+		base, err := os.ReadFile(outFile)
+		require.NoError(t, err)
+		_, afterMarker, ok := strings.Cut(string(base), generatedHeaderMarker)
+		require.True(t, ok)
+		_, afterBuildTag, ok := strings.Cut(afterMarker, "\n\n//go:build custom\n")
+		require.True(t, ok)
+		bodyPart := "\n\n//go:build custom\n" + afterBuildTag
+
+		runCheck := func(args ...string) error {
+			var argv rootT
+			app, _, _ := newTestApp(&argv, nil)
+			return app.Run(args)
+		}
+
+		// 4 metadata lines -> passes.
+		fourLine := generatedHeaderMarker + "// Version: v9.9.9\n// Revision: deadbeef\n// Build Date: 2026-01-01\n// Built By: ci" + bodyPart
+		require.NoError(t, os.WriteFile(outFile, []byte(fourLine), 0o644))
+		require.NoError(t, runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check"))
+
+		// 2 metadata lines with blank line between -> passes.
+		twoLine := generatedHeaderMarker + "// Version: (devel)\n\n// Built By: go install" + bodyPart
+		require.NoError(t, os.WriteFile(outFile, []byte(twoLine), 0o644))
+		require.NoError(t, runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check"))
+
+		// Empty metadata lines -> passes.
+		emptyMeta := generatedHeaderMarker + strings.TrimPrefix(bodyPart, "\n")
+		require.NoError(t, os.WriteFile(outFile, []byte(emptyMeta), 0o644))
+		require.NoError(t, runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check"))
+
+		// Extra blank line after metadata -> fails.
+		extraBlank := generatedHeaderMarker + "// Version: v1.0.0\n" + bodyPart
+		require.NoError(t, os.WriteFile(outFile, []byte(extraBlank), 0o644))
+		err = runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "out of date")
+
+		// Different build tag -> fails.
+		diffTag := generatedHeaderMarker + strings.Replace(strings.TrimPrefix(bodyPart, "\n"), "//go:build custom", "//go:build other", 1)
+		require.NoError(t, os.WriteFile(outFile, []byte(diffTag), 0o644))
+		err = runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "out of date")
+
+		// Added // Version: comment inside body -> fails.
+		bodyComment := string(base) + "// Version: user-comment\n"
+		require.NoError(t, os.WriteFile(outFile, []byte(bodyComment), 0o644))
+		err = runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "out of date")
+	})
+
+	t.Run("aggregates missing, malformed, and stale failures in one error", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+
+		require.NoError(t, os.WriteFile("a.go", []byte(colorSrc), 0o644))
+		require.NoError(t, os.WriteFile("b.go", []byte("package test\n\n// ENUM(open, closed\ntype Broken int\n"), 0o644))
+		require.NoError(t, os.WriteFile("c.go", []byte(statusSrc), 0o644))
+		require.NoError(t, os.WriteFile("c_enum.go", []byte("package test\n\n// stale status\n"), 0o644))
+
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, nil)
+		err := checkApp.Run([]string{"go-enum", "--file", "*.go", "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "go-enum --check failed:")
+		assert.Contains(t, err.Error(), "a_enum.go: missing")
+		assert.Contains(t, err.Error(), "b.go: failed generating enums:")
+		assert.Contains(t, err.Error(), "c_enum.go: out of date")
+		assert.NoFileExists(t, filepath.Join(tmpDir, "a_enum.go"))
+	})
+
+	t.Run("detects obsolete generated file without deleting it and ignores handwritten sibling", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+
+		require.NoError(t, os.WriteFile("obsolete.go", []byte(regularSrc), 0o644))
+		obsoleteOut := generatedHeaderMarker + "\npackage test\n\nconst Old = 1\n"
+		require.NoError(t, os.WriteFile("obsolete_enum.go", []byte(obsoleteOut), 0o644))
+
+		require.NoError(t, os.WriteFile("handwritten.go", []byte(regularSrc), 0o644))
+		handwrittenOut := "package test\n\n// Handwritten helper\nconst Keep = 2\n"
+		require.NoError(t, os.WriteFile("handwritten_enum.go", []byte(handwrittenOut), 0o644))
+
+		var obsArgv rootT
+		obsApp, _, _ := newTestApp(&obsArgv, nil)
+		err := obsApp.Run([]string{"go-enum", "--file", "obsolete.go", "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "obsolete_enum.go: obsolete generated file")
+		assert.FileExists(t, filepath.Join(tmpDir, "obsolete_enum.go"))
+
+		var handArgv rootT
+		handApp, _, _ := newTestApp(&handArgv, nil)
+		require.NoError(t, handApp.Run([]string{"go-enum", "--file", "handwritten.go", "--check"}))
+		got, readErr := os.ReadFile("handwritten_enum.go")
+		require.NoError(t, readErr)
+		assert.Equal(t, handwrittenOut, string(got))
 	})
 }
 

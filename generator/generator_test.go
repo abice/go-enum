@@ -5143,6 +5143,11 @@ func TestMalformedEnumComments(t *testing.T) {
 			errContains: []string{`enum "Flag"`, `unsupported underlying type "bool"`, "type Flag int or type Flag string"},
 		},
 		{
+			name:        "type alias bool suggests int or string",
+			src:         "package p\n// ENUM(a, b)\ntype Flag = bool\n",
+			errContains: []string{`enum "Flag"`, `unsupported underlying type "bool"`, "type Flag int or type Flag string"},
+		},
+		{
 			name: "multi-enum file with one valid and one malformed enum",
 			src: `package p
 // ENUM(good1, good2)
@@ -5164,6 +5169,9 @@ type Bad int
 			assert.Nil(t, out)
 			for _, want := range tc.errContains {
 				assert.Contains(t, err.Error(), want)
+			}
+			if tc.name == "type alias bool suggests int or string" {
+				assert.NotContains(t, err.Error(), "type Flag bool")
 			}
 		})
 	}
@@ -5192,5 +5200,43 @@ type Bad int
 		assert.Contains(t, outStr, "ColorAlpha")
 		assert.Contains(t, outStr, "ColorGrey")
 		assert.Contains(t, outStr, "ColorBeta")
+	})
+
+	t.Run("alias to local defined type succeeds", func(t *testing.T) {
+		src := "package p\n\ntype Base int\n\n// ENUM(A, B)\ntype Status = Base\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), "StatusA Status = iota")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("quoted parentheses do not affect ENUM depth", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Open=\"(\",\n// Close=\")\",\n// Word=\"word\",\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted apostrophe in enum value succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(O'Brien, Foo)\ntype Name string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), `NameOBrien Name = "O'Brien"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
 	})
 }

@@ -542,12 +542,11 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 	if ident, ok := ts.Type.(*ast.Ident); ok {
 		enum.Type = ident.Name
 		if g.usesBuiltinTemplate(enum.Type) {
-			if ts.Assign.IsValid() {
-				return nil, fmt.Errorf("enum %q: type aliases (type %s = %s) cannot have generated methods; declare a defined type instead (type %s %s)", enum.Name, enum.Name, enum.Type, enum.Name, enum.Type)
-			}
-			switch enum.Type {
-			case "bool", "complex64", "complex128", "any", "error":
+			if isUnsupportedUnderlyingType(enum.Type) {
 				return nil, fmt.Errorf("enum %q: unsupported underlying type %q; declare a named integer, float, or string type (e.g., type %s int or type %s string)", enum.Name, enum.Type, enum.Name, enum.Name)
+			}
+			if ts.Assign.IsValid() && isPredeclaredType(enum.Type) {
+				return nil, fmt.Errorf("enum %q: type aliases (type %s = %s) cannot have generated methods; declare a defined type instead (type %s %s)", enum.Name, enum.Name, enum.Type, enum.Name, enum.Type)
 			}
 		}
 	} else {
@@ -827,6 +826,61 @@ func snakeToCamelCase(value string) string {
 	return value
 }
 
+func isUnsupportedUnderlyingType(typeName string) bool {
+	switch typeName {
+	case "bool", "complex64", "complex128", "any", "error":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPredeclaredType(typeName string) bool {
+	if typeName == "string" || isUnsupportedUnderlyingType(typeName) {
+		return true
+	}
+	spec := intSpec(typeName)
+	return spec.Known || spec.Float
+}
+
+// isValueQuoteStart reports whether line[idx] (a '"' or '\'') immediately
+// follows '=' (with optional horizontal whitespace), indicating a quoted enum value.
+func isValueQuoteStart(line string, idx int) bool {
+	for i := idx - 1; i >= 0; i-- {
+		if line[i] == ' ' || line[i] == '\t' {
+			continue
+		}
+		return line[i] == '='
+	}
+	return false
+}
+
+// scanEnumLine scans line (already stripped of inline // comments) starting at
+// parenthesis depth level, skipping parentheses inside matched "..." or '...'
+// value quotes after '='. It returns the updated depth and, if depth reaches 0,
+// the byte index of the closing ')' (otherwise -1).
+func scanEnumLine(line string, level int) (int, int) {
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if (ch == '"' || ch == '\'') && isValueQuoteStart(line, i) {
+			if end := strings.IndexByte(line[i+1:], ch); end >= 0 {
+				i += 1 + end
+				continue
+			}
+		}
+		switch ch {
+		case '(':
+			level++
+		case ')':
+			level--
+			if level == 0 {
+				return 0, i
+			}
+		}
+	}
+	return level, -1
+}
+
 // getEnumDeclFromComments parses the array of comment strings and creates a single Enum Declaration statement
 // that is easier to deal with for the remainder of parsing.  It turns multi line declarations and makes a single
 // string declaration.
@@ -863,29 +917,11 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 		}
 		// we need to ignore anything after the value comment
 		lineWithoutCommentSuffix, _, _ := strings.Cut(line, parseCommentPrefix)
-		lineParamLevel := strings.Count(lineWithoutCommentSuffix, "(")
-		lineParamLevel = lineParamLevel - strings.Count(lineWithoutCommentSuffix, ")")
-
-		if enumParamLevel+lineParamLevel < 1 {
-			// We've ended, either with more than we need, or with just enough.  Now we need to find the end.
-			for lineIdx, ch := range lineWithoutCommentSuffix {
-				if ch == '(' {
-					enumParamLevel = enumParamLevel + 1
-					continue
-				}
-				if ch == ')' {
-					enumParamLevel = enumParamLevel - 1
-					if enumParamLevel == 0 {
-						// We've found the end of the ENUM() definition,
-						// Cut off the suffix and break out of the loop
-						line = lineWithoutCommentSuffix[:lineIdx]
-						store = false
-						break
-					}
-				}
-			}
-		} else {
-			enumParamLevel += lineParamLevel
+		newLevel, closeIdx := scanEnumLine(lineWithoutCommentSuffix, enumParamLevel)
+		enumParamLevel = newLevel
+		if closeIdx >= 0 {
+			line = lineWithoutCommentSuffix[:closeIdx]
+			store = false
 		}
 
 		filteredLines = append(filteredLines, line)
