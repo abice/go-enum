@@ -33,6 +33,31 @@ func {{.enum.Name}}Values() []{{.enum.Name}} {
 {{ end -}}
 {{- end}}
 
+{{- define "_go_enum_len"}}
+{{ if .len }}
+
+// {{.enum.Name}}Len returns the number of valid values for {{.enum.Name}}.
+func {{.enum.Name}}Len() int {
+	return {{enumLen .enum}}
+}
+{{ end -}}
+{{- end}}
+
+{{- define "_go_enum_iter"}}
+{{ if .iter }}
+
+var _{{.enum.Name}}IterValues = [...]{{.enum.Name}}{ {{ range $rIndex, $value := .enum.Values }}{{ if ne $value.Name "_"}}
+	{{$value.PrefixedName}},{{ end }}
+{{- end}}
+}
+
+// {{.enum.Name}}Iter returns an iterator over the valid values for {{.enum.Name}}.
+func {{.enum.Name}}Iter() iter.Seq[{{.enum.Name}}] {
+	return slices.Values(_{{.enum.Name}}IterValues[:])
+}
+{{ end -}}
+{{- end}}
+
 {{- define "_go_enum_mustparse"}}
 {{ if .mustparse }}
 // MustParse{{.enum.Name}} converts a string to a {{.enum.Name}}, and panics if is not valid.

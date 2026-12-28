@@ -562,6 +562,10 @@ func (x Null{{.enum.Name}}) Value() (driver.Value, error) {
 
 {{ template "_go_enum_values" . }}
 
+{{ template "_go_enum_len" . }}
+
+{{ template "_go_enum_iter" . }}
+
 {{end}}
 
 {{- define "sqlIntValue"}}

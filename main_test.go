@@ -619,6 +619,8 @@ func TestCliAppConfiguration(t *testing.T) {
 		"prefix",
 		"names",
 		"values",
+		"len",
+		"iter",
 		"nocamel",
 		"ptr",
 		"sqlnullint",
@@ -652,6 +654,8 @@ func TestCliAppConfiguration(t *testing.T) {
 	}
 
 	assert.ElementsMatch(t, expectedFlags, foundFlags)
+	require.Contains(t, boolFlags, "len")
+	require.Contains(t, boolFlags, "iter")
 	require.Contains(t, boolFlags, "noparse")
 	require.Contains(t, boolFlags, "no-iota")
 }
@@ -1882,4 +1886,96 @@ type Endpoint string
 		require.NoError(t, readErr)
 		assert.Equal(t, sentinel, string(got))
 	})
+}
+
+func TestLenAndIterFlags(t *testing.T) {
+	const source = `package test
+
+// ENUM(_, low, high)
+type Priority int
+
+// ENUM(_, open, closed)
+type State string
+`
+	tests := []struct {
+		name      string
+		args      []string
+		wantLen   bool
+		wantIter  bool
+		wantParse bool
+	}{
+		{
+			name:      "defaults disabled",
+			args:      nil,
+			wantLen:   false,
+			wantIter:  false,
+			wantParse: true,
+		},
+		{
+			name:      "len only",
+			args:      []string{"--len"},
+			wantLen:   true,
+			wantIter:  false,
+			wantParse: true,
+		},
+		{
+			name:      "iter only",
+			args:      []string{"--iter"},
+			wantLen:   false,
+			wantIter:  true,
+			wantParse: true,
+		},
+		{
+			name:      "len and iter with noparse",
+			args:      []string{"--len", "--iter", "--noparse"},
+			wantLen:   true,
+			wantIter:  true,
+			wantParse: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			unsetEnvForTest(t, "GOFILE")
+			tmpDir := t.TempDir()
+			inFile := filepath.Join(tmpDir, "test.go")
+			outFile := filepath.Join(tmpDir, "test_enum.go")
+			require.NoError(t, os.WriteFile(inFile, []byte(source), 0o644))
+
+			var argv rootT
+			app, _, _ := newTestApp(&argv, nil)
+			cliArgs := append([]string{"go-enum", "--file", inFile}, tc.args...)
+			require.NoError(t, app.Run(cliArgs))
+
+			assert.Equal(t, tc.wantLen, argv.Len)
+			assert.Equal(t, tc.wantIter, argv.Iter)
+
+			contentBytes, err := os.ReadFile(outFile)
+			require.NoError(t, err)
+			content := string(contentBytes)
+
+			for _, enumName := range []string{"Priority", "State"} {
+				if tc.wantLen {
+					assert.Contains(t, content, "func "+enumName+"Len() int")
+				} else {
+					assert.NotContains(t, content, "func "+enumName+"Len() int")
+				}
+				if tc.wantIter {
+					assert.Contains(t, content, "func "+enumName+"Iter() iter.Seq["+enumName+"]")
+				} else {
+					assert.NotContains(t, content, "func "+enumName+"Iter() iter.Seq["+enumName+"]")
+				}
+				if tc.wantParse {
+					assert.Contains(t, content, "func Parse"+enumName+"(")
+				} else {
+					assert.NotContains(t, content, "func Parse"+enumName+"(")
+				}
+			}
+
+			if !tc.wantIter {
+				assert.NotContains(t, content, `"iter"`)
+				assert.NotContains(t, content, `"slices"`)
+			}
+		})
+	}
 }

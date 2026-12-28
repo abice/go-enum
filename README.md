@@ -391,6 +391,8 @@ GLOBAL OPTIONS:
    --prefix value                                             Adds a prefix with a user one. If you would like to replace the prefix, then combine this option with --noprefix.
    --names                                                    Generates a 'Names() []string' function, and adds the possible enum values in the error response during parsing (default: false)
    --values                                                   Generates a 'Values() []{{ENUM}}' function. (default: false)
+   --len                                                      Generates a '{{ENUM}}Len() int' function returning the number of valid enum values. (default: false)
+   --iter                                                     Generates an '{{ENUM}}Iter() iter.Seq[{{ENUM}}]' function for iterating over valid enum values. (default: false)
    --nocamel                                                  Removes the snake_case to CamelCase name changing (default: false)
    --ptr                                                      Adds a pointer method to get a pointer from const values (default: false)
    --sqlnullint                                               Adds a Null{{ENUM}} type for marshalling a nullable int value to sql (default: false)
@@ -645,6 +647,8 @@ These reflect the configured `GeneratorConfig` options (and corresponding CLI fl
 - `names`
 - `ptr`
 - `values`
+- `len`
+- `iter`
 - `mustparse`
 - `forcelower`
 - `forceupper`

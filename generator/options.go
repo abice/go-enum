@@ -12,6 +12,8 @@ type GeneratorConfig struct {
 	Flag              bool              `json:"flag"`
 	Names             bool              `json:"names"`
 	Values            bool              `json:"values"`
+	Len               bool              `json:"len"`
+	Iter              bool              `json:"iter"`
 	LeaveSnakeCase    bool              `json:"leave_snake_case"`
 	JSONPkg           string            `json:"json_pkg"`
 	Prefix            string            `json:"prefix"`
@@ -108,6 +110,20 @@ func WithNames() Option {
 func WithValues() Option {
 	return func(g *GeneratorConfig) {
 		g.Values = true
+	}
+}
+
+// WithLen enables generating an <Enum>Len() int function returning the number of valid enum values.
+func WithLen() Option {
+	return func(g *GeneratorConfig) {
+		g.Len = true
+	}
+}
+
+// WithIter enables generating an <Enum>Iter() iter.Seq[<Enum>] function for iterating over valid enum values.
+func WithIter() Option {
+	return func(g *GeneratorConfig) {
+		g.Iter = true
 	}
 }
 

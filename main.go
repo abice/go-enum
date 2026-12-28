@@ -36,6 +36,8 @@ type rootT struct {
 	Prefix            string
 	Names             bool
 	Values            bool
+	Len               bool
+	Iter              bool
 	LeaveSnakeCase    bool
 	SQLNullStr        bool
 	SQLNullInt        bool
@@ -176,6 +178,16 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				Destination: &argv.Values,
 			},
 			&cli.BoolFlag{
+				Name:        "len",
+				Usage:       "Generates a '{{ENUM}}Len() int' function returning the number of valid enum values.",
+				Destination: &argv.Len,
+			},
+			&cli.BoolFlag{
+				Name:        "iter",
+				Usage:       "Generates an '{{ENUM}}Iter() iter.Seq[{{ENUM}}]' function for iterating over valid enum values.",
+				Destination: &argv.Iter,
+			},
+			&cli.BoolFlag{
 				Name:        "nocamel",
 				Usage:       "Removes the snake_case to CamelCase name changing",
 				Destination: &argv.LeaveSnakeCase,
@@ -298,6 +310,8 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 					Flag:              argv.Flag,
 					Names:             argv.Names,
 					Values:            argv.Values,
+					Len:               argv.Len,
+					Iter:              argv.Iter,
 					LeaveSnakeCase:    argv.LeaveSnakeCase,
 					JSONPkg:           jsonPkg,
 					Prefix:            argv.Prefix,

@@ -4313,3 +4313,252 @@ type Status int
 	assert.Contains(t, outStr, "func StatusCustomValues() string")
 	assert.Contains(t, outStr, "func StatusCustomFlag() string")
 }
+
+func TestWithLen(t *testing.T) {
+	cfg := NewGeneratorConfig()
+	assert.False(t, cfg.Len)
+	WithLen()(cfg)
+	assert.True(t, cfg.Len)
+}
+
+func TestWithIter(t *testing.T) {
+	cfg := NewGeneratorConfig()
+	assert.False(t, cfg.Iter)
+	WithIter()(cfg)
+	assert.True(t, cfg.Iter)
+}
+
+func TestLenAndIterIsolatedAndMixed(t *testing.T) {
+	const numericOnly = "package probe\n\n// ENUM(alpha, beta)\ntype Num int\n"
+	const stringOnly = "package probe\n\n// ENUM(alpha, beta)\ntype Str string\n"
+	const mixed = "package probe\n\n// ENUM(_, alpha, beta = 10)\ntype Num int\n\n// ENUM(_, alpha, beta = other)\ntype Str string\n"
+
+	cases := []struct {
+		name     string
+		src      string
+		opts     []Option
+		enums    []string
+		wantLen  bool
+		wantIter bool
+	}{
+		{name: "numeric len only", src: numericOnly, opts: []Option{WithLen()}, enums: []string{"Num"}, wantLen: true},
+		{name: "numeric iter only", src: numericOnly, opts: []Option{WithIter()}, enums: []string{"Num"}, wantIter: true},
+		{name: "numeric len+iter+noparse", src: numericOnly, opts: []Option{WithLen(), WithIter(), WithNoParse()}, enums: []string{"Num"}, wantLen: true, wantIter: true},
+		{name: "string len only", src: stringOnly, opts: []Option{WithLen()}, enums: []string{"Str"}, wantLen: true},
+		{name: "string iter only", src: stringOnly, opts: []Option{WithIter()}, enums: []string{"Str"}, wantIter: true},
+		{name: "string len+iter+noparse", src: stringOnly, opts: []Option{WithLen(), WithIter(), WithNoParse()}, enums: []string{"Str"}, wantLen: true, wantIter: true},
+		{
+			name: "mixed with interacting flags",
+			src:  mixed,
+			opts: []Option{
+				WithLen(), WithIter(), WithNoParse(), WithMarshal(), WithFlag(),
+				WithSQLDriver(), WithSQLNullInt(), WithSQLNullStr(),
+				WithNoIota(), WithNoComments(), WithNames(), WithValues(),
+			},
+			enums:    []string{"Num", "Str"},
+			wantLen:  true,
+			wantIter: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			f, err := parser.ParseFile(g.fileSet, "probe.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotEmpty(t, out)
+			require.NoError(t, typeCheckGenerated(t, tc.src, out))
+
+			outStr := string(out)
+			for _, name := range tc.enums {
+				if tc.wantLen {
+					assert.Contains(t, outStr, "func "+name+"Len() int")
+					assert.Contains(t, outStr, "return 2")
+				} else {
+					assert.NotContains(t, outStr, "func "+name+"Len() int")
+				}
+				if tc.wantIter {
+					assert.Contains(t, outStr, "func "+name+"Iter() iter.Seq["+name+"]")
+					assert.Contains(t, outStr, "slices.Values(_"+name+"IterValues[:])")
+				} else {
+					assert.NotContains(t, outStr, "func "+name+"Iter() iter.Seq["+name+"]")
+				}
+			}
+			if !tc.wantIter {
+				assert.NotContains(t, outStr, `"iter"`)
+				assert.NotContains(t, outStr, `"slices"`)
+			}
+		})
+	}
+}
+
+func TestLenAndIterEdgeCases(t *testing.T) {
+	t.Run("skipped and all-skipped values", func(t *testing.T) {
+		const src = `package probe
+
+// ENUM(_, a, _, b)
+type Sparse int
+
+// ENUM(_)
+type EmptyNum int
+
+// ENUM(_)
+type EmptyStr string
+`
+		g := NewGenerator(WithLen(), WithIter())
+		f, err := parser.ParseFile(g.fileSet, "probe.go", src, parser.ParseComments)
+		require.NoError(t, err)
+
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		require.NoError(t, typeCheckGenerated(t, src, out))
+		outStr := string(out)
+
+		assert.Contains(t, outStr, "func SparseLen() int {\n\treturn 2\n}")
+		assert.Contains(t, outStr, "func EmptyNumLen() int {\n\treturn 0\n}")
+		assert.Contains(t, outStr, "func EmptyStrLen() int {\n\treturn 0\n}")
+		assert.Contains(t, outStr, "var _EmptyNumIterValues = [...]EmptyNum{}")
+		assert.Contains(t, outStr, "var _EmptyStrIterValues = [...]EmptyStr{}")
+	})
+
+	t.Run("initialism helper collision rejected for Len and Iter", func(t *testing.T) {
+		cases := []struct {
+			name string
+			src  string
+			opts []Option
+			want string
+		}{
+			{
+				name: "collides with Len",
+				src:  "package probe\n\n// ENUM(len)\ntype Method int\n",
+				opts: []Option{WithLen(), WithInitialisms("HTTP")},
+				want: "MethodLen",
+			},
+			{
+				name: "collides with Iter",
+				src:  "package probe\n\n// ENUM(iter)\ntype Method int\n",
+				opts: []Option{WithIter(), WithInitialisms("HTTP")},
+				want: "MethodIter",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewGenerator(tc.opts...)
+				f, err := parser.ParseFile(g.fileSet, "probe.go", tc.src, parser.ParseComments)
+				require.NoError(t, err)
+
+				_, err = g.Generate(f)
+				require.Error(t, err)
+				assert.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.Contains(t, err.Error(), tc.want)
+			})
+		}
+	})
+}
+
+func TestLenAndIterTempModule(t *testing.T) {
+	const input = `package iterprobe
+
+// ENUM(_, low, mid = 10, high)
+type Num int
+
+// ENUM(_, draft, active = live, done)
+type Str string
+
+// ENUM(_)
+type Empty int
+`
+	g := NewGenerator(WithLen(), WithIter(), WithValues(), WithNames())
+	f, err := parser.ParseFile(g.fileSet, "probe.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	generated, err := g.Generate(f)
+	require.NoError(t, err)
+	require.NoError(t, typeCheckGenerated(t, input, generated))
+
+	const tests = `package iterprobe
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestIteration(t *testing.T) {
+	if NumLen() != len(NumValues()) || NumLen() != len(NumNames()) || NumLen() != 3 {
+		t.Fatalf("unexpected NumLen()=%d", NumLen())
+	}
+	if StrLen() != len(StrValues()) || StrLen() != len(StrNames()) || StrLen() != 3 {
+		t.Fatalf("unexpected StrLen()=%d", StrLen())
+	}
+	if EmptyLen() != 0 || len(EmptyValues()) != 0 || len(EmptyNames()) != 0 {
+		t.Fatalf("unexpected EmptyLen()=%d", EmptyLen())
+	}
+
+	if got := slices.Collect(NumIter()); !slices.Equal(got, NumValues()) {
+		t.Fatalf("NumIter() = %v, want %v", got, NumValues())
+	}
+	if got := slices.Collect(StrIter()); !slices.Equal(got, StrValues()) {
+		t.Fatalf("StrIter() = %v, want %v", got, StrValues())
+	}
+	if got := slices.Collect(EmptyIter()); len(got) != 0 {
+		t.Fatalf("EmptyIter() = %v, want empty", got)
+	}
+
+	seq := NumIter()
+	if got1, got2 := slices.Collect(seq), slices.Collect(seq); !slices.Equal(got1, got2) {
+		t.Fatalf("saved seq mismatch: %v vs %v", got1, got2)
+	}
+
+	count := 0
+	for range StrIter() {
+		count++
+		break
+	}
+	if count != 1 {
+		t.Fatalf("early break iterated %d times, want 1", count)
+	}
+}
+
+func TestZeroAllocs(t *testing.T) {
+	if allocs := testing.AllocsPerRun(20, func() {
+		_ = NumLen()
+		_ = StrLen()
+		_ = EmptyLen()
+	}); allocs != 0 {
+		t.Fatalf("Len() allocated %v times, want 0", allocs)
+	}
+
+	if allocs := testing.AllocsPerRun(20, func() {
+		for range NumIter() {
+		}
+		for range StrIter() {
+		}
+		for range EmptyIter() {
+		}
+	}); allocs != 0 {
+		t.Fatalf("Iter() allocated %v times, want 0", allocs)
+	}
+}
+`
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module iterprobe\n\ngo 1.26.0\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe.go"), []byte(input), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe_enum.go"), generated, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe_test.go"), []byte(tests), 0o600))
+
+	raceCmd := exec.CommandContext(t.Context(), "go", "test", "-race", "-run", "TestIteration", ".")
+	raceCmd.Dir = dir
+	raceCmd.Env = append(os.Environ(), "GOWORK=off")
+	out, err := raceCmd.CombinedOutput()
+	require.NoError(t, err, "go test -race failed:\n%s", string(out))
+
+	allocCmd := exec.CommandContext(t.Context(), "go", "test", "-run", "TestZeroAllocs", ".")
+	allocCmd.Dir = dir
+	allocCmd.Env = append(os.Environ(), "GOWORK=off")
+	out, err = allocCmd.CombinedOutput()
+	require.NoError(t, err, "go test TestZeroAllocs failed:\n%s", string(out))
+}

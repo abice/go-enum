@@ -110,6 +110,7 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 	funcs["mapifyCase"] = mapifyForEnum
 	funcs["unmapifyCase"] = unmapifyForEnum
 	funcs["namifyCase"] = namifyForEnum
+	funcs["enumLen"] = enumLen
 
 	g.t.Funcs(funcs)
 
@@ -416,6 +417,8 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"names":         g.Names,
 			"ptr":           g.Ptr,
 			"values":        g.Values,
+			"len":           g.Len,
+			"iter":          g.Iter,
 			"anySQLEnabled": sqlMode.enabled,
 			"sqlnullint":    g.SQLNullInt,
 			"sqlnullstr":    g.SQLNullStr,
