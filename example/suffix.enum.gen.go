@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -17,6 +19,15 @@ const (
 )
 
 var ErrInvalidSuffix = errors.New("not a valid Suffix")
+
+var _SuffixIterValues = [...]Suffix{
+	SuffixGen,
+}
+
+// SuffixIter returns an iterator over the valid values for Suffix.
+func SuffixIter() iter.Seq[Suffix] {
+	return slices.Values(_SuffixIterValues[:])
+}
 
 // String implements the Stringer interface.
 func (x Suffix) String() string {

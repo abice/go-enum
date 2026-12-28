@@ -181,6 +181,7 @@ func TestRootTStruct(t *testing.T) {
 	assert.Empty(t, argv.Prefix)
 	assert.False(t, argv.Names)
 	assert.False(t, argv.Values)
+	assert.False(t, argv.Len)
 	assert.False(t, argv.LeaveSnakeCase)
 	assert.False(t, argv.SQLNullStr)
 	assert.False(t, argv.SQLNullInt)
@@ -194,6 +195,7 @@ func TestRootTStruct(t *testing.T) {
 	assert.False(t, argv.ForceUpper)
 	assert.False(t, argv.NoComments)
 	assert.False(t, argv.NoParse)
+	assert.False(t, argv.NoIter)
 	assert.Empty(t, argv.OutputSuffix)
 }
 
@@ -216,7 +218,7 @@ func TestCliApp(t *testing.T) {
 			name:        "help flag",
 			args:        []string{"go-enum", "--help"},
 			wantErr:     false,
-			outContains: []string{"go-enum", "--noparse", "--no-iota", "--initialism"},
+			outContains: []string{"go-enum", "--len", "--noparse", "--noiter", "--no-iota", "--initialism"},
 		},
 		{
 			name:        "version flag",
@@ -620,7 +622,6 @@ func TestCliAppConfiguration(t *testing.T) {
 		"names",
 		"values",
 		"len",
-		"iter",
 		"nocamel",
 		"ptr",
 		"sqlnullint",
@@ -633,6 +634,7 @@ func TestCliAppConfiguration(t *testing.T) {
 		"forceupper",
 		"nocomments",
 		"noparse",
+		"noiter",
 		"buildtag", "b",
 		"output-suffix",
 		"no-iota",
@@ -655,8 +657,8 @@ func TestCliAppConfiguration(t *testing.T) {
 
 	assert.ElementsMatch(t, expectedFlags, foundFlags)
 	require.Contains(t, boolFlags, "len")
-	require.Contains(t, boolFlags, "iter")
 	require.Contains(t, boolFlags, "noparse")
+	require.Contains(t, boolFlags, "noiter")
 	require.Contains(t, boolFlags, "no-iota")
 }
 
@@ -1035,6 +1037,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 		Flag:           true,
 		Names:          true,
 		Values:         true,
+		Len:            true,
 		LeaveSnakeCase: true,
 		SQLNullStr:     true,
 		SQLNullInt:     true,
@@ -1044,6 +1047,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 		ForceUpper:     true,
 		NoComments:     true,
 		NoParse:        true,
+		NoIter:         true,
 		Prefix:         "TEST_",
 		JsonPkg:        "custom/json",
 		OutputSuffix:   "_custom",
@@ -1070,6 +1074,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 		"Flag":            argv.Flag,
 		"Names":           argv.Names,
 		"Values":          argv.Values,
+		"Len":             argv.Len,
 		"LeaveSnakeCase":  argv.LeaveSnakeCase,
 		"JSONPkg":         jsonPkg,
 		"Prefix":          argv.Prefix,
@@ -1081,6 +1086,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 		"ForceUpper":      argv.ForceUpper,
 		"NoComments":      argv.NoComments,
 		"NoParse":         argv.NoParse,
+		"NoIter":          argv.NoIter,
 		"BuildTags":       argv.BuildTags.Value(),
 	}
 
@@ -1095,6 +1101,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 	assert.True(t, expectedConfig["Flag"].(bool))
 	assert.True(t, expectedConfig["Names"].(bool))
 	assert.True(t, expectedConfig["Values"].(bool))
+	assert.True(t, expectedConfig["Len"].(bool))
 	assert.True(t, expectedConfig["LeaveSnakeCase"].(bool))
 	assert.Equal(t, "custom/json", expectedConfig["JSONPkg"])
 	assert.Equal(t, "TEST_", expectedConfig["Prefix"])
@@ -1106,6 +1113,7 @@ func TestGeneratorConfigCreation(t *testing.T) {
 	assert.True(t, expectedConfig["ForceUpper"].(bool))
 	assert.True(t, expectedConfig["NoComments"].(bool))
 	assert.True(t, expectedConfig["NoParse"].(bool))
+	assert.True(t, expectedConfig["NoIter"].(bool))
 	assert.Contains(t, expectedConfig["BuildTags"], "tag1")
 	assert.Contains(t, expectedConfig["BuildTags"], "tag2")
 }
@@ -1898,39 +1906,52 @@ type Priority int
 type State string
 `
 	tests := []struct {
-		name      string
-		args      []string
-		wantLen   bool
-		wantIter  bool
-		wantParse bool
+		name       string
+		args       []string
+		wantLen    bool
+		wantNoIter bool
+		wantIter   bool
+		wantParse  bool
 	}{
 		{
-			name:      "defaults disabled",
-			args:      nil,
-			wantLen:   false,
-			wantIter:  false,
-			wantParse: true,
+			name:       "defaults enable iter and disable len",
+			args:       nil,
+			wantLen:    false,
+			wantNoIter: false,
+			wantIter:   true,
+			wantParse:  true,
 		},
 		{
-			name:      "len only",
-			args:      []string{"--len"},
-			wantLen:   true,
-			wantIter:  false,
-			wantParse: true,
+			name:       "len only keeps default iter",
+			args:       []string{"--len"},
+			wantLen:    true,
+			wantNoIter: false,
+			wantIter:   true,
+			wantParse:  true,
 		},
 		{
-			name:      "iter only",
-			args:      []string{"--iter"},
-			wantLen:   false,
-			wantIter:  true,
-			wantParse: true,
+			name:       "noiter disables iter",
+			args:       []string{"--noiter"},
+			wantLen:    false,
+			wantNoIter: true,
+			wantIter:   false,
+			wantParse:  true,
 		},
 		{
-			name:      "len and iter with noparse",
-			args:      []string{"--len", "--iter", "--noparse"},
-			wantLen:   true,
-			wantIter:  true,
-			wantParse: false,
+			name:       "len with noiter and noparse",
+			args:       []string{"--len", "--noiter", "--noparse"},
+			wantLen:    true,
+			wantNoIter: true,
+			wantIter:   false,
+			wantParse:  false,
+		},
+		{
+			name:       "len and default iter with noparse",
+			args:       []string{"--len", "--noparse"},
+			wantLen:    true,
+			wantNoIter: false,
+			wantIter:   true,
+			wantParse:  false,
 		},
 	}
 
@@ -1948,7 +1969,7 @@ type State string
 			require.NoError(t, app.Run(cliArgs))
 
 			assert.Equal(t, tc.wantLen, argv.Len)
-			assert.Equal(t, tc.wantIter, argv.Iter)
+			assert.Equal(t, tc.wantNoIter, argv.NoIter)
 
 			contentBytes, err := os.ReadFile(outFile)
 			require.NoError(t, err)
@@ -1962,8 +1983,10 @@ type State string
 				}
 				if tc.wantIter {
 					assert.Contains(t, content, "func "+enumName+"Iter() iter.Seq["+enumName+"]")
+					assert.Contains(t, content, "var _"+enumName+"IterValues")
 				} else {
 					assert.NotContains(t, content, "func "+enumName+"Iter() iter.Seq["+enumName+"]")
+					assert.NotContains(t, content, "var _"+enumName+"IterValues")
 				}
 				if tc.wantParse {
 					assert.Contains(t, content, "func Parse"+enumName+"(")

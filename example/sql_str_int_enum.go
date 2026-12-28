@@ -10,7 +10,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -42,6 +44,18 @@ func GreekGodNames() []string {
 	tmp := make([]string, len(_GreekGodNames))
 	copy(tmp, _GreekGodNames)
 	return tmp
+}
+
+var _GreekGodIterValues = [...]GreekGod{
+	GreekGodZeus,
+	GreekGodApollo,
+	GreekGodAthena,
+	GreekGodAres,
+}
+
+// GreekGodIter returns an iterator over the valid values for GreekGod.
+func GreekGodIter() iter.Seq[GreekGod] {
+	return slices.Values(_GreekGodIterValues[:])
 }
 
 // String implements the Stringer interface.
@@ -259,6 +273,18 @@ func GreekGodCustomNames() []string {
 	tmp := make([]string, len(_GreekGodCustomNames))
 	copy(tmp, _GreekGodCustomNames)
 	return tmp
+}
+
+var _GreekGodCustomIterValues = [...]GreekGodCustom{
+	GreekGodCustomZeus,
+	GreekGodCustomApollo,
+	GreekGodCustomAthena,
+	GreekGodCustomAres,
+}
+
+// GreekGodCustomIter returns an iterator over the valid values for GreekGodCustom.
+func GreekGodCustomIter() iter.Seq[GreekGodCustom] {
+	return slices.Values(_GreekGodCustomIterValues[:])
 }
 
 // String implements the Stringer interface.

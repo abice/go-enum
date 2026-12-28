@@ -361,7 +361,7 @@ Paste this snippet into your project's `AGENTS.md` or `CLAUDE.md` (see [`llms.tx
 - If `go-enum` is not yet a tool dependency in `go.mod`, add it with `go get -tool github.com/abice/go-enum@latest`.
 - Run `go generate ./...` after adding or modifying any `ENUM(...)` declaration or `//go:generate` flags.
 - Never hand-edit generated `*_enum.go` files; update the source declaration and re-run `go generate ./...`.
-- Use the generated API (`String()`, `IsValid()`, plus `Parse<Enum>`/`ErrInvalid<Enum>` unless `--noparse` and other flag-enabled helpers) rather than writing manual switches or guessing names like `<Enum>FromString`.
+- Use the generated API (`String()`, `IsValid()`, `<Enum>Iter()` unless `--noiter`, plus `Parse<Enum>`/`ErrInvalid<Enum>` unless `--noparse` and other flag-enabled helpers) rather than writing manual switches or guessing names like `<Enum>FromString`.
 ```
 
 ## Command options
@@ -392,7 +392,6 @@ GLOBAL OPTIONS:
    --names                                                    Generates a 'Names() []string' function, and adds the possible enum values in the error response during parsing (default: false)
    --values                                                   Generates a 'Values() []{{ENUM}}' function. (default: false)
    --len                                                      Generates a '{{ENUM}}Len() int' function returning the number of valid enum values. (default: false)
-   --iter                                                     Generates an '{{ENUM}}Iter() iter.Seq[{{ENUM}}]' function for iterating over valid enum values. (default: false)
    --nocamel                                                  Removes the snake_case to CamelCase name changing (default: false)
    --ptr                                                      Adds a pointer method to get a pointer from const values (default: false)
    --sqlnullint                                               Adds a Null{{ENUM}} type for marshalling a nullable int value to sql (default: false)
@@ -405,6 +404,7 @@ GLOBAL OPTIONS:
    --forceupper                                               Forces a camel cased comment to generate uppercased names. (default: false)
    --nocomments                                               Removes auto generated comments.  If you add your own comments, these will still be created. (default: false)
    --noparse                                                  Prevents generating the Parse method, or generates it as unexported if other methods depend on it. (default: false)
+   --noiter                                                   Prevents generating the '{{ENUM}}Iter() iter.Seq[{{ENUM}}]' function. (default: false)
    --buildtag value, -b value [ --buildtag value, -b value ]  Adds build tags to a generated enum file.
    --output-suffix .go                                        Changes the default filename suffix of _enum to something else.  .go will be appended to the end of the string no matter what, so that `_test.go` cases can be accommodated
    --no-iota                                                  Disables the use of iota in generated enums. (default: false)
@@ -648,11 +648,11 @@ These reflect the configured `GeneratorConfig` options (and corresponding CLI fl
 - `ptr`
 - `values`
 - `len`
-- `iter`
 - `mustparse`
 - `forcelower`
 - `forceupper`
 - `noparse`
+- `noiter`
 
 #### Per-enum computed values
 

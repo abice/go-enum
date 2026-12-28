@@ -10,7 +10,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
+	"slices"
 	"strconv"
 )
 
@@ -28,6 +30,18 @@ const (
 var ErrInvalidJobState = errors.New("not a valid JobState")
 
 const _JobStateName = "pendingprocessingcompletedfailed"
+
+var _JobStateIterValues = [...]JobState{
+	JobStatePending,
+	JobStateProcessing,
+	JobStateCompleted,
+	JobStateFailed,
+}
+
+// JobStateIter returns an iterator over the valid values for JobState.
+func JobStateIter() iter.Seq[JobState] {
+	return slices.Values(_JobStateIterValues[:])
+}
 
 var _JobStateIndex = [...]uint8{0, 7, 17, 26, 32}
 

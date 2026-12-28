@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 	"strings"
 )
 
@@ -26,6 +28,18 @@ const (
 var ErrInvalidAllNegative = errors.New("not a valid AllNegative")
 
 const _AllNegativeName = "UnknownGoodBadUgly"
+
+var _AllNegativeIterValues = [...]AllNegative{
+	AllNegativeUnknown,
+	AllNegativeGood,
+	AllNegativeBad,
+	AllNegativeUgly,
+}
+
+// AllNegativeIter returns an iterator over the valid values for AllNegative.
+func AllNegativeIter() iter.Seq[AllNegative] {
+	return slices.Values(_AllNegativeIterValues[:])
+}
 
 var _AllNegativeIndex = [...]uint8{0, 7, 11, 14, 18}
 
@@ -88,6 +102,17 @@ const (
 var ErrInvalidStatus = errors.New("not a valid Status")
 
 const _StatusName = "UnknownGoodBad"
+
+var _StatusIterValues = [...]Status{
+	StatusUnknown,
+	StatusGood,
+	StatusBad,
+}
+
+// StatusIter returns an iterator over the valid values for Status.
+func StatusIter() iter.Seq[Status] {
+	return slices.Values(_StatusIterValues[:])
+}
 
 var _StatusIndex = [...]uint8{0, 7, 11, 14}
 

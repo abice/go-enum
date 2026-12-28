@@ -9,4 +9,4 @@ ENUM(
 
 )
 */
-type TestOnlyEnum string
+type OnlyInTestEnum string

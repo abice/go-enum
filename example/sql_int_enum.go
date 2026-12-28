@@ -10,7 +10,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
+	"slices"
 	"strconv"
 )
 
@@ -30,6 +32,19 @@ const (
 var ErrInvalidImageType = errors.New("not a valid ImageType")
 
 const _ImageTypeName = "jpegjpgpngtiffgif"
+
+var _ImageTypeIterValues = [...]ImageType{
+	ImageTypeJpeg,
+	ImageTypeJpg,
+	ImageTypePng,
+	ImageTypeTiff,
+	ImageTypeGif,
+}
+
+// ImageTypeIter returns an iterator over the valid values for ImageType.
+func ImageTypeIter() iter.Seq[ImageType] {
+	return slices.Values(_ImageTypeIterValues[:])
+}
 
 var _ImageTypeIndex = [...]uint8{0, 4, 7, 10, 14, 17}
 

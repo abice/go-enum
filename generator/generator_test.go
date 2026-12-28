@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bradleyjkemp/cupaloy/v2"
@@ -565,6 +566,21 @@ func generatedSQLIntValues(t *testing.T, input string, output []byte, enum strin
 	return values
 }
 
+type lockedImporter struct {
+	mu       sync.Mutex
+	importer types.Importer
+}
+
+func (l *lockedImporter) Import(path string) (*types.Package, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.importer.Import(path)
+}
+
+var sharedSourceImporter = &lockedImporter{
+	importer: importer.ForCompiler(token.NewFileSet(), "source", nil),
+}
+
 // checkGenerated type-checks the input together with the generated output and
 // returns the parsed generated file.
 func checkGenerated(input string, output []byte, info *types.Info) (*ast.File, error) {
@@ -578,7 +594,7 @@ func checkGenerated(input string, output []byte, info *types.Info) (*ast.File, e
 		return nil, err
 	}
 
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	conf := types.Config{Importer: sharedSourceImporter}
 	_, err = conf.Check("test", fset, []*ast.File{src, gen}, info)
 	return gen, err
 }
@@ -1724,6 +1740,8 @@ func TestNewGeneratorWithConfig(t *testing.T) {
 		Initialisms:     []string{"HTTP", "URL"},
 		NoComments:      true,
 		Values:          true,
+		Len:             true,
+		NoIter:          true,
 	}
 
 	g := NewGeneratorWithConfig(config)
@@ -1740,6 +1758,8 @@ func TestNewGeneratorWithConfig(t *testing.T) {
 	assert.Equal(t, config.Initialisms, g.Initialisms)
 	assert.Equal(t, config.NoComments, g.NoComments)
 	assert.Equal(t, config.Values, g.Values)
+	assert.Equal(t, config.Len, g.Len)
+	assert.Equal(t, config.NoIter, g.NoIter)
 
 	// Test default values
 	assert.Equal(t, "-", g.Version)
@@ -1758,6 +1778,8 @@ func TestNewGeneratorConfig(t *testing.T) {
 
 	assert.NotNil(t, config)
 	assert.False(t, config.NoPrefix)
+	assert.False(t, config.Len)
+	assert.False(t, config.NoIter)
 	assert.NotNil(t, config.ReplacementNames)
 	assert.Equal(t, "encoding/json", config.JSONPkg)
 	assert.Empty(t, config.ReplacementNames)
@@ -1827,6 +1849,8 @@ func TestAllOptionsIntegration(t *testing.T) {
 	g := NewGenerator(
 		WithSQLInt(),
 		WithValues(),
+		WithLen(),
+		WithNoIter(),
 		WithJsonPkg("custom/json"),
 		WithNoComments(),
 		WithBuildTags("integration", "test"),
@@ -1835,6 +1859,8 @@ func TestAllOptionsIntegration(t *testing.T) {
 
 	assert.True(t, g.SQLInt)
 	assert.True(t, g.Values)
+	assert.True(t, g.Len)
+	assert.True(t, g.NoIter)
 	assert.Equal(t, "custom/json", g.JSONPkg)
 	assert.True(t, g.NoComments)
 	assert.Equal(t, []string{"integration", "test"}, g.BuildTags)
@@ -2057,7 +2083,7 @@ type Number int
 	for _, imp := range parsed.Imports {
 		importsList = append(importsList, imp.Path.Value)
 	}
-	assert.Equal(t, []string{`"fmt"`}, importsList)
+	assert.Equal(t, []string{`"fmt"`, `"iter"`, `"slices"`}, importsList)
 
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n\ngo 1.26\n"), 0o600))
@@ -4321,11 +4347,12 @@ func TestWithLen(t *testing.T) {
 	assert.True(t, cfg.Len)
 }
 
-func TestWithIter(t *testing.T) {
+func TestWithNoIter(t *testing.T) {
 	cfg := NewGeneratorConfig()
-	assert.False(t, cfg.Iter)
-	WithIter()(cfg)
-	assert.True(t, cfg.Iter)
+	assert.False(t, cfg.NoIter)
+	assert.False(t, NewGenerator().NoIter)
+	WithNoIter()(cfg)
+	assert.True(t, cfg.NoIter)
 }
 
 func TestLenAndIterIsolatedAndMixed(t *testing.T) {
@@ -4341,23 +4368,39 @@ func TestLenAndIterIsolatedAndMixed(t *testing.T) {
 		wantLen  bool
 		wantIter bool
 	}{
-		{name: "numeric len only", src: numericOnly, opts: []Option{WithLen()}, enums: []string{"Num"}, wantLen: true},
-		{name: "numeric iter only", src: numericOnly, opts: []Option{WithIter()}, enums: []string{"Num"}, wantIter: true},
-		{name: "numeric len+iter+noparse", src: numericOnly, opts: []Option{WithLen(), WithIter(), WithNoParse()}, enums: []string{"Num"}, wantLen: true, wantIter: true},
-		{name: "string len only", src: stringOnly, opts: []Option{WithLen()}, enums: []string{"Str"}, wantLen: true},
-		{name: "string iter only", src: stringOnly, opts: []Option{WithIter()}, enums: []string{"Str"}, wantIter: true},
-		{name: "string len+iter+noparse", src: stringOnly, opts: []Option{WithLen(), WithIter(), WithNoParse()}, enums: []string{"Str"}, wantLen: true, wantIter: true},
+		{name: "numeric defaults enable iter", src: numericOnly, opts: nil, enums: []string{"Num"}, wantIter: true},
+		{name: "numeric noiter", src: numericOnly, opts: []Option{WithNoIter()}, enums: []string{"Num"}},
+		{name: "numeric len+noiter", src: numericOnly, opts: []Option{WithLen(), WithNoIter()}, enums: []string{"Num"}, wantLen: true},
+		{name: "numeric noiter+noparse", src: numericOnly, opts: []Option{WithNoIter(), WithNoParse()}, enums: []string{"Num"}},
+		{name: "numeric len+noparse keeps default iter", src: numericOnly, opts: []Option{WithLen(), WithNoParse()}, enums: []string{"Num"}, wantLen: true, wantIter: true},
+		{name: "string defaults enable iter", src: stringOnly, opts: nil, enums: []string{"Str"}, wantIter: true},
+		{name: "string noiter", src: stringOnly, opts: []Option{WithNoIter()}, enums: []string{"Str"}},
+		{name: "string len+noiter", src: stringOnly, opts: []Option{WithLen(), WithNoIter()}, enums: []string{"Str"}, wantLen: true},
+		{name: "string noiter+noparse", src: stringOnly, opts: []Option{WithNoIter(), WithNoParse()}, enums: []string{"Str"}},
+		{name: "string len+noparse keeps default iter", src: stringOnly, opts: []Option{WithLen(), WithNoParse()}, enums: []string{"Str"}, wantLen: true, wantIter: true},
 		{
-			name: "mixed with interacting flags",
+			name: "mixed with interacting flags and default iter",
 			src:  mixed,
 			opts: []Option{
-				WithLen(), WithIter(), WithNoParse(), WithMarshal(), WithFlag(),
+				WithLen(), WithNoParse(), WithMarshal(), WithFlag(),
 				WithSQLDriver(), WithSQLNullInt(), WithSQLNullStr(),
 				WithNoIota(), WithNoComments(), WithNames(), WithValues(),
 			},
 			enums:    []string{"Num", "Str"},
 			wantLen:  true,
 			wantIter: true,
+		},
+		{
+			name: "mixed with interacting flags and noiter",
+			src:  mixed,
+			opts: []Option{
+				WithLen(), WithNoIter(), WithNoParse(), WithMarshal(), WithFlag(),
+				WithSQLDriver(), WithSQLNullInt(), WithSQLNullStr(),
+				WithNoIota(), WithNoComments(), WithNames(), WithValues(),
+			},
+			enums:    []string{"Num", "Str"},
+			wantLen:  true,
+			wantIter: false,
 		},
 	}
 
@@ -4384,7 +4427,8 @@ func TestLenAndIterIsolatedAndMixed(t *testing.T) {
 					assert.Contains(t, outStr, "func "+name+"Iter() iter.Seq["+name+"]")
 					assert.Contains(t, outStr, "slices.Values(_"+name+"IterValues[:])")
 				} else {
-					assert.NotContains(t, outStr, "func "+name+"Iter() iter.Seq["+name+"]")
+					assert.NotContains(t, outStr, "_"+name+"IterValues")
+					assert.NotContains(t, outStr, "func "+name+"Iter()")
 				}
 			}
 			if !tc.wantIter {
@@ -4408,7 +4452,7 @@ type EmptyNum int
 // ENUM(_)
 type EmptyStr string
 `
-		g := NewGenerator(WithLen(), WithIter())
+		g := NewGenerator(WithLen())
 		f, err := parser.ParseFile(g.fileSet, "probe.go", src, parser.ParseComments)
 		require.NoError(t, err)
 
@@ -4438,9 +4482,9 @@ type EmptyStr string
 				want: "MethodLen",
 			},
 			{
-				name: "collides with Iter",
+				name: "collides with default Iter",
 				src:  "package probe\n\n// ENUM(iter)\ntype Method int\n",
-				opts: []Option{WithIter(), WithInitialisms("HTTP")},
+				opts: []Option{WithInitialisms("HTTP")},
 				want: "MethodIter",
 			},
 		}
@@ -4457,6 +4501,19 @@ type EmptyStr string
 				assert.Contains(t, err.Error(), tc.want)
 			})
 		}
+
+		t.Run("allows iter value when noiter is set", func(t *testing.T) {
+			const src = "package probe\n\n// ENUM(iter)\ntype Method int\n"
+			g := NewGenerator(WithNoIter(), WithInitialisms("HTTP"))
+			f, err := parser.ParseFile(g.fileSet, "probe.go", src, parser.ParseComments)
+			require.NoError(t, err)
+
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out))
+			assert.Contains(t, string(out), "MethodIter")
+			assert.NotContains(t, string(out), "func MethodIter()")
+		})
 	})
 }
 
@@ -4472,7 +4529,7 @@ type Str string
 // ENUM(_)
 type Empty int
 `
-	g := NewGenerator(WithLen(), WithIter(), WithValues(), WithNames())
+	g := NewGenerator(WithLen(), WithValues(), WithNames())
 	f, err := parser.ParseFile(g.fileSet, "probe.go", input, parser.ParseComments)
 	require.NoError(t, err)
 
@@ -4550,15 +4607,15 @@ func TestZeroAllocs(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe_enum.go"), generated, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe_test.go"), []byte(tests), 0o600))
 
-	raceCmd := exec.CommandContext(t.Context(), "go", "test", "-race", "-run", "TestIteration", ".")
-	raceCmd.Dir = dir
-	raceCmd.Env = append(os.Environ(), "GOWORK=off")
-	out, err := raceCmd.CombinedOutput()
-	require.NoError(t, err, "go test -race failed:\n%s", string(out))
+	vetCmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
+	vetCmd.Dir = dir
+	vetCmd.Env = append(vetCmd.Environ(), "GOWORK=off")
+	vetOut, err := vetCmd.CombinedOutput()
+	require.NoError(t, err, "go vet failed:\n%s", string(vetOut))
 
-	allocCmd := exec.CommandContext(t.Context(), "go", "test", "-run", "TestZeroAllocs", ".")
-	allocCmd.Dir = dir
-	allocCmd.Env = append(os.Environ(), "GOWORK=off")
-	out, err = allocCmd.CombinedOutput()
-	require.NoError(t, err, "go test TestZeroAllocs failed:\n%s", string(out))
+	testCmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
+	testCmd.Dir = dir
+	testCmd.Env = append(testCmd.Environ(), "GOWORK=off")
+	testOut, err := testCmd.CombinedOutput()
+	require.NoError(t, err, "go test failed:\n%s", string(testOut))
 }

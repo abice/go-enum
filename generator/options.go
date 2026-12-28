@@ -13,7 +13,6 @@ type GeneratorConfig struct {
 	Names             bool              `json:"names"`
 	Values            bool              `json:"values"`
 	Len               bool              `json:"len"`
-	Iter              bool              `json:"iter"`
 	LeaveSnakeCase    bool              `json:"leave_snake_case"`
 	JSONPkg           string            `json:"json_pkg"`
 	Prefix            string            `json:"prefix"`
@@ -25,6 +24,7 @@ type GeneratorConfig struct {
 	ForceUpper        bool              `json:"force_upper"`
 	NoComments        bool              `json:"no_comments"`
 	NoParse           bool              `json:"no_parse"`
+	NoIter            bool              `json:"no_iter"`
 	Initialisms       []string          `json:"initialisms"`
 	BuildTags         []string          `json:"build_tags"`
 	ReplacementNames  map[string]string `json:"replacement_names"`
@@ -117,13 +117,6 @@ func WithValues() Option {
 func WithLen() Option {
 	return func(g *GeneratorConfig) {
 		g.Len = true
-	}
-}
-
-// WithIter enables generating an <Enum>Iter() iter.Seq[<Enum>] function for iterating over valid enum values.
-func WithIter() Option {
-	return func(g *GeneratorConfig) {
-		g.Iter = true
 	}
 }
 
@@ -227,6 +220,13 @@ func WithTemplates(filenames ...string) Option {
 func WithNoParse() Option {
 	return func(g *GeneratorConfig) {
 		g.NoParse = true
+	}
+}
+
+// WithNoIter disables generating the <Enum>Iter() iter.Seq[<Enum>] function.
+func WithNoIter() Option {
+	return func(g *GeneratorConfig) {
+		g.NoIter = true
 	}
 }
 

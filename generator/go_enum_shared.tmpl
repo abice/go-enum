@@ -44,7 +44,7 @@ func {{.enum.Name}}Len() int {
 {{- end}}
 
 {{- define "_go_enum_iter"}}
-{{ if .iter }}
+{{ if not .noiter }}
 
 var _{{.enum.Name}}IterValues = [...]{{.enum.Name}}{ {{ range $rIndex, $value := .enum.Values }}{{ if ne $value.Name "_"}}
 	{{$value.PrefixedName}},{{ end }}

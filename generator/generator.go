@@ -418,7 +418,6 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"ptr":           g.Ptr,
 			"values":        g.Values,
 			"len":           g.Len,
-			"iter":          g.Iter,
 			"anySQLEnabled": sqlMode.enabled,
 			"sqlnullint":    g.SQLNullInt,
 			"sqlnullstr":    g.SQLNullStr,
@@ -426,6 +425,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"forcelower":    g.ForceLower,
 			"forceupper":    g.ForceUpper,
 			"noparse":       g.NoParse,
+			"noiter":        g.NoIter,
 			// Computed values for cleaner templates
 			"generateParse":     generateParse,
 			"parseIsPublic":     parseIsPublic,

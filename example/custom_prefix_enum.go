@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -23,6 +25,17 @@ const (
 var ErrInvalidProduct = errors.New("not a valid Product")
 
 const _ProductName = "AnvilDynamiteGlue"
+
+var _ProductIterValues = [...]Product{
+	AcmeIncProductAnvil,
+	AcmeIncProductDynamite,
+	AcmeIncProductGlue,
+}
+
+// ProductIter returns an iterator over the valid values for Product.
+func ProductIter() iter.Seq[Product] {
+	return slices.Values(_ProductIterValues[:])
+}
 
 var _ProductIndex = [...]uint8{0, 5, 13, 17}
 

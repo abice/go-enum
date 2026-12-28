@@ -37,7 +37,6 @@ type rootT struct {
 	Names             bool
 	Values            bool
 	Len               bool
-	Iter              bool
 	LeaveSnakeCase    bool
 	SQLNullStr        bool
 	SQLNullInt        bool
@@ -51,6 +50,7 @@ type rootT struct {
 	ForceUpper        bool
 	NoComments        bool
 	NoParse           bool
+	NoIter            bool
 	OutputSuffix      string
 }
 
@@ -183,11 +183,6 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				Destination: &argv.Len,
 			},
 			&cli.BoolFlag{
-				Name:        "iter",
-				Usage:       "Generates an '{{ENUM}}Iter() iter.Seq[{{ENUM}}]' function for iterating over valid enum values.",
-				Destination: &argv.Iter,
-			},
-			&cli.BoolFlag{
 				Name:        "nocamel",
 				Usage:       "Removes the snake_case to CamelCase name changing",
 				Destination: &argv.LeaveSnakeCase,
@@ -248,6 +243,11 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				Name:        "noparse",
 				Usage:       "Prevents generating the Parse method, or generates it as unexported if other methods depend on it.",
 				Destination: &argv.NoParse,
+			},
+			&cli.BoolFlag{
+				Name:        "noiter",
+				Usage:       "Prevents generating the '{{ENUM}}Iter() iter.Seq[{{ENUM}}]' function.",
+				Destination: &argv.NoIter,
 			},
 			&cli.StringSliceFlag{
 				Name:        "buildtag",
@@ -311,7 +311,6 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 					Names:             argv.Names,
 					Values:            argv.Values,
 					Len:               argv.Len,
-					Iter:              argv.Iter,
 					LeaveSnakeCase:    argv.LeaveSnakeCase,
 					JSONPkg:           jsonPkg,
 					Prefix:            argv.Prefix,
@@ -323,6 +322,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 					ForceUpper:        argv.ForceUpper,
 					NoComments:        argv.NoComments,
 					NoParse:           argv.NoParse,
+					NoIter:            argv.NoIter,
 					Initialisms:       initialisms,
 					BuildTags:         argv.BuildTags.Value(),
 					ReplacementNames:  aliases,

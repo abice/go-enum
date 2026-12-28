@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -35,6 +37,23 @@ const (
 var ErrInvalidDiffBase = errors.New("not a valid DiffBase")
 
 const _DiffBaseName = "b3b4b5b6b7b8b9b10b11"
+
+var _DiffBaseIterValues = [...]DiffBase{
+	DiffBaseB3,
+	DiffBaseB4,
+	DiffBaseB5,
+	DiffBaseB6,
+	DiffBaseB7,
+	DiffBaseB8,
+	DiffBaseB9,
+	DiffBaseB10,
+	DiffBaseB11,
+}
+
+// DiffBaseIter returns an iterator over the valid values for DiffBase.
+func DiffBaseIter() iter.Seq[DiffBase] {
+	return slices.Values(_DiffBaseIterValues[:])
+}
 
 var _DiffBaseIndex = [...]uint8{0, 2, 4, 6, 8, 10, 12, 14, 17, 20}
 

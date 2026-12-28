@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -21,6 +23,16 @@ const (
 var ErrInvalidForceUpperType = errors.New("not a valid ForceUpperType")
 
 const _ForceUpperTypeName = "DATASWAPBOOTNODE"
+
+var _ForceUpperTypeIterValues = [...]ForceUpperType{
+	ForceUpperTypeDataSwap,
+	ForceUpperTypeBootNode,
+}
+
+// ForceUpperTypeIter returns an iterator over the valid values for ForceUpperType.
+func ForceUpperTypeIter() iter.Seq[ForceUpperType] {
+	return slices.Values(_ForceUpperTypeIterValues[:])
+}
 
 var _ForceUpperTypeIndex = [...]uint8{0, 8, 16}
 
