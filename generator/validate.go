@@ -21,7 +21,7 @@ func emittedEnumName(enumType string, val EnumValue, forceLower, forceUpper bool
 	return enumValueName(val, forceLower, forceUpper)
 }
 
-func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {
+func (g *Generator) validateEnumWithConfig(enum *Enum, cfg GeneratorConfig, generateParse bool) error {
 	if !g.usesBuiltinTemplate(enum.Type) {
 		// A user template redefined the built-in template for this enum type.
 		// It decides which lookups, if any, it emits, so the uniqueness
@@ -31,7 +31,7 @@ func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {
 
 	seenExact := make(map[string]string, len(enum.Values))
 	var seenFolded map[string]string
-	checkCaseInsensitive := g.LowercaseLookup && (generateParse || enum.Type == "string")
+	checkCaseInsensitive := cfg.LowercaseLookup && (generateParse || enum.Type == "string")
 	if checkCaseInsensitive {
 		seenFolded = make(map[string]string, len(enum.Values))
 	}
@@ -40,7 +40,7 @@ func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {
 		if val.Name == skipHolder {
 			continue
 		}
-		emitted := emittedEnumName(enum.Type, val, g.ForceLower, g.ForceUpper)
+		emitted := emittedEnumName(enum.Type, val, cfg.ForceLower, cfg.ForceUpper)
 		if prev, dup := seenExact[emitted]; dup {
 			return fmt.Errorf("enum %q has duplicate serialized name %q for values %s and %s", enum.Name, emitted, prev, val.PrefixedName)
 		}
@@ -55,16 +55,16 @@ func (g *Generator) validateEnum(enum *Enum, generateParse bool) error {
 		}
 	}
 
-	return g.validateUniqueValues(enum)
+	return validateUniqueValuesWithConfig(enum, cfg)
 }
 
-// validateUniqueValues rejects enums in which two or more non-skipped
+// validateUniqueValuesWithConfig rejects enums in which two or more non-skipped
 // enumerators share the same value. The lookup maps of the built-in templates
 // are keyed by that value, so duplicates would produce map literals with
 // duplicate constant keys, which the Go compiler rejects.
-func (g *Generator) validateUniqueValues(enum *Enum) error {
+func validateUniqueValuesWithConfig(enum *Enum, cfg GeneratorConfig) error {
 	if enum.Type == "string" {
-		if g.SQLInt || g.SQLNullInt {
+		if cfg.SQLInt || cfg.SQLNullInt {
 			// sqlInt<Enum>Map is keyed by the integer mapping of every enumerator.
 			return checkDuplicateEnumValues(enum, "SQL integer value", func(ev EnumValue) any { return ev.ValueInt })
 		}

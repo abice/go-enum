@@ -57,4 +57,12 @@
 // collisions within the same input file (including collisions across enums,
 // with input-file package-level declarations, or with generated package-level
 // declarations); cross-file collisions within the same package are not checked.
+//
+// # Configuration File
+//
+// An optional .go-enum.yaml (or .go-enum.yml) config file is auto-discovered by
+// walking upward from each input file up to the first go.mod or .git boundary.
+// Use --config <path> to specify an explicit file or --no-config to disable
+// discovery. Options are resolved with strict layered precedence:
+// CLI flag > per-enum override (enums) > per-path override (paths) > config defaults > built-in defaults.
 package main

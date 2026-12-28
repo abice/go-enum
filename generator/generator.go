@@ -38,6 +38,8 @@ type Generator struct {
 	builtinTemplates  map[string]*template.Template
 	fileSet           *token.FileSet
 	userTemplateNames []string
+	activeForceLower  bool
+	activeForceUpper  bool
 }
 
 // Enum holds data for a discovered enum in the parsed source
@@ -85,19 +87,21 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 		fileSet:           token.NewFileSet(),
 		userTemplateNames: make([]string, 0),
 		GeneratorConfig:   config,
+		activeForceLower:  config.ForceLower,
+		activeForceUpper:  config.ForceUpper,
 	}
 
 	funcs := sprig.TxtFuncMap()
 
 	funcs["stringify"] = Stringify
 	funcs["mapify"] = func(e Enum) (string, error) {
-		return mapifyForEnum(e, g.ForceLower, g.ForceUpper)
+		return mapifyForEnum(e, g.activeForceLower, g.activeForceUpper)
 	}
 	funcs["unmapify"] = func(e Enum, lowercase bool) (string, error) {
-		return unmapifyForEnum(e, lowercase, g.ForceLower, g.ForceUpper)
+		return unmapifyForEnum(e, lowercase, g.activeForceLower, g.activeForceUpper)
 	}
 	funcs["namify"] = func(e Enum) (string, error) {
-		return namifyForEnum(e, g.ForceLower, g.ForceUpper)
+		return namifyForEnum(e, g.activeForceLower, g.activeForceUpper)
 	}
 	funcs["offset"] = Offset
 	funcs["quote"] = strconv.Quote
@@ -149,24 +153,33 @@ type enumSQLMode struct {
 	nullStrEnabled bool
 }
 
+// configForEnum returns the effective GeneratorConfig for the named enum,
+// preferring any per-enum override over the file-level GeneratorConfig.
+func (g *Generator) configForEnum(name string) GeneratorConfig {
+	if override, ok := g.EnumOverrides[name]; ok {
+		return override
+	}
+	return g.GeneratorConfig
+}
+
 // sqlModeFor computes the per-enum SQL generation flags.
 // --sqlint selects an integer SQL mapping for string enums only, while
 // --sqlnullint also requires the enum itself to scan integer IDs.
-func (g *Generator) sqlModeFor(enum *Enum) enumSQLMode {
+func sqlModeForConfig(cfg GeneratorConfig, enum *Enum) enumSQLMode {
 	isString := enum.Type == "string"
-	nullEnabled := g.SQLNullInt || g.SQLNullStr
-	enabled := g.SQL || nullEnabled || (isString && g.SQLInt)
-	scanInt := g.SQLNullInt || (isString && g.SQLInt)
+	nullEnabled := cfg.SQLNullInt || cfg.SQLNullStr
+	enabled := cfg.SQL || nullEnabled || (isString && cfg.SQLInt)
+	scanInt := cfg.SQLNullInt || (isString && cfg.SQLInt)
 	// Preserve numeric enums' text Value when explicitly requested.
 	// String enums need the integer mapping for Null<Enum>.Value.
-	valueAsInt := scanInt && (isString || (!g.SQL && !g.SQLNullStr))
+	valueAsInt := scanInt && (isString || (!cfg.SQL && !cfg.SQLNullStr))
 	return enumSQLMode{
 		enabled:        enabled,
 		scanInt:        scanInt,
 		valueAsInt:     valueAsInt,
 		nullEnabled:    nullEnabled,
-		nullValueAsInt: g.SQLNullInt,
-		nullStrEnabled: g.SQLNullInt && g.SQLNullStr,
+		nullValueAsInt: cfg.SQLNullInt,
+		nullStrEnabled: cfg.SQLNullInt && cfg.SQLNullStr,
 	}
 }
 
@@ -329,12 +342,13 @@ func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 type preparedEnum struct {
 	name string
 	enum *Enum
+	cfg  GeneratorConfig
 	data map[string]any
 }
 
 // Generate does the heavy lifting for the code generation starting from the parsed AST file.
 func (g *Generator) Generate(f *ast.File) ([]byte, error) {
-	initialismReplacements, err := buildInitialismReplacements(g.Initialisms)
+	fileInitialisms, err := buildInitialismReplacements(g.Initialisms)
 	if err != nil {
 		return nil, err
 	}
@@ -369,12 +383,29 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	sort.Strings(keys)
 
 	prepared := make([]preparedEnum, 0, len(keys))
+	anyInitialisms := len(fileInitialisms) > 0
 
 	for _, name := range keys {
 		ts := enums[name]
+		cfg := g.configForEnum(name)
+
+		if cfg.NoParse && cfg.MustParse {
+			return nil, fmt.Errorf("enum %q: --noparse and --mustparse are incompatible: MustParse requires the Parse method to exist", name)
+		}
+
+		initialismReplacements := fileInitialisms
+		if _, hasOverride := g.EnumOverrides[name]; hasOverride {
+			initialismReplacements, err = buildInitialismReplacements(cfg.Initialisms)
+			if err != nil {
+				return nil, fmt.Errorf("enum %q: %w", name, err)
+			}
+		}
+		if len(initialismReplacements) > 0 {
+			anyInitialisms = true
+		}
 
 		// Parse the enum doc statement
-		enum, pErr := g.parseEnum(ts, initialismReplacements)
+		enum, pErr := g.parseEnumWithConfig(ts, cfg, initialismReplacements)
 		if pErr != nil {
 			// Overflowing implicit values cannot be skipped like the other parse
 			// errors: the enum would silently go missing from the output.
@@ -386,16 +417,16 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 
 		// Determine parse method generation logic. --sqlint only adds SQL methods to
 		// string enums, so it applies to SQL and parse generation only there.
-		sqlMode := g.sqlModeFor(enum)
-		parseNeeded := g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
-		generateParse := !g.NoParse || parseNeeded
-		parseIsPublic := !g.NoParse
+		sqlMode := sqlModeForConfig(cfg, enum)
+		parseNeeded := cfg.MustParse || cfg.Marshal || sqlMode.enabled || cfg.Flag
+		generateParse := !cfg.NoParse || parseNeeded
+		parseIsPublic := !cfg.NoParse
 		parseName := "Parse"
 		if !parseIsPublic && generateParse {
 			parseName = "parse"
 		}
 
-		if err := g.validateEnum(enum, generateParse); err != nil {
+		if err := g.validateEnumWithConfig(enum, cfg, generateParse); err != nil {
 			return nil, err
 		}
 
@@ -405,24 +436,24 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		data := map[string]any{
 			"enum":          enum,
 			"name":          name,
-			"lowercase":     g.LowercaseLookup,
-			"nocase":        g.CaseInsensitive,
-			"nocomments":    g.NoComments,
-			"noIota":        g.NoIota,
-			"marshal":       g.Marshal,
-			"sql":           g.SQL,
-			"sqlint":        g.SQLInt,
-			"flag":          g.Flag,
-			"names":         g.Names,
-			"ptr":           g.Ptr,
-			"values":        g.Values,
+			"lowercase":     cfg.LowercaseLookup,
+			"nocase":        cfg.CaseInsensitive,
+			"nocomments":    cfg.NoComments,
+			"noIota":        cfg.NoIota,
+			"marshal":       cfg.Marshal,
+			"sql":           cfg.SQL,
+			"sqlint":        cfg.SQLInt,
+			"flag":          cfg.Flag,
+			"names":         cfg.Names,
+			"ptr":           cfg.Ptr,
+			"values":        cfg.Values,
 			"anySQLEnabled": sqlMode.enabled,
-			"sqlnullint":    g.SQLNullInt,
-			"sqlnullstr":    g.SQLNullStr,
-			"mustparse":     g.MustParse,
-			"forcelower":    g.ForceLower,
-			"forceupper":    g.ForceUpper,
-			"noparse":       g.NoParse,
+			"sqlnullint":    cfg.SQLNullInt,
+			"sqlnullstr":    cfg.SQLNullStr,
+			"mustparse":     cfg.MustParse,
+			"forcelower":    cfg.ForceLower,
+			"forceupper":    cfg.ForceUpper,
+			"noparse":       cfg.NoParse,
 			// Computed values for cleaner templates
 			"generateParse":     generateParse,
 			"parseIsPublic":     parseIsPublic,
@@ -439,6 +470,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		prepared = append(prepared, preparedEnum{
 			name: name,
 			enum: enum,
+			cfg:  cfg,
 			data: data,
 		})
 	}
@@ -448,18 +480,26 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		return nil, nil
 	}
 
-	if len(initialismReplacements) > 0 {
+	if anyInitialisms {
 		if err := g.validateConstantIdentifiers(f, prepared); err != nil {
 			return nil, err
 		}
 	}
 
 	var itemRanges []renderedRange
-	if len(initialismReplacements) > 0 {
+	if anyInitialisms {
 		itemRanges = make([]renderedRange, len(prepared))
 	}
 
+	defer func() {
+		g.activeForceLower = g.ForceLower
+		g.activeForceUpper = g.ForceUpper
+	}()
+
 	for i, item := range prepared {
+		g.activeForceLower = item.cfg.ForceLower
+		g.activeForceUpper = item.cfg.ForceUpper
+
 		start := vBuff.Len()
 		err = g.t.ExecuteTemplate(vBuff, enumTemplateName(item.enum.Type), item.data)
 		if err != nil {
@@ -472,12 +512,12 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 				return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q, template: %v: %w", item.name, userTemplateName, err)
 			}
 		}
-		if len(initialismReplacements) > 0 {
+		if anyInitialisms {
 			itemRanges[i] = renderedRange{start: start, end: vBuff.Len()}
 		}
 	}
 
-	if len(initialismReplacements) > 0 {
+	if anyInitialisms {
 		if err := g.validateRenderedHelperCollisions(prepared, vBuff.Bytes(), headerEnd, itemRanges); err != nil {
 			return nil, err
 		}
@@ -504,8 +544,8 @@ func (g *Generator) parseFile(fileName string) (*ast.File, error) {
 	return parser.ParseFile(g.fileSet, fileName, nil, parser.ParseComments)
 }
 
-// parseEnum looks for the ENUM(x,y,z) formatted documentation from the type definition
-func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[string]string) (*Enum, error) {
+// parseEnumWithConfig looks for the ENUM(x,y,z) formatted documentation from the type definition
+func (g *Generator) parseEnumWithConfig(ts *ast.TypeSpec, cfg GeneratorConfig, initialismReplacements map[string]string) (*Enum, error) {
 	if ts.Doc == nil {
 		return nil, errors.New("no doc on enum")
 	}
@@ -514,11 +554,11 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 
 	enum.Name = ts.Name.Name
 	enum.Type = fmt.Sprintf("%s", ts.Type)
-	if !g.NoPrefix {
+	if !cfg.NoPrefix {
 		enum.Prefix = ts.Name.Name
 	}
-	if g.Prefix != "" {
-		enum.Prefix = g.Prefix + enum.Prefix
+	if cfg.Prefix != "" {
+		enum.Prefix = cfg.Prefix + enum.Prefix
 	}
 
 	commentPreEnumDecl, _, _ := strings.Cut(ts.Doc.Text(), `ENUM(`)
@@ -614,8 +654,8 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 			prefixedName := name
 			if name != skipHolder {
 				prefixedName = enum.Prefix + name
-				prefixedName = g.sanitizeValue(prefixedName)
-				if !g.LeaveSnakeCase {
+				prefixedName = sanitizeValueWithAliases(prefixedName, cfg.ReplacementNames)
+				if !cfg.LeaveSnakeCase {
 					prefixedName = snakeToCamelCase(prefixedName)
 				}
 				prefixedName = applyInitialisms(prefixedName, initialismReplacements)
@@ -626,7 +666,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 			// enumerator has no value of its own to take. The parser would
 			// either wrap around to the smallest value or emit a constant
 			// that overflows the enum type.
-			exhausted := overflowed && !hasValue && g.usesIntegerValues(enum.Type)
+			exhausted := overflowed && !hasValue && usesIntegerValuesForConfig(cfg, enum.Type)
 
 			// A skipped enumerator of a string enum emits only a string
 			// constant and is left out of the SQL integer maps, so it needs
@@ -657,11 +697,11 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 // of skipping the enum.
 var errEnumValueOverflow = errors.New("enum value overflow")
 
-// usesIntegerValues reports whether the generated code of an enum of the given
+// usesIntegerValuesForConfig reports whether the generated code of an enum of the given
 // type uses the integer value of its enumerators: the constants of a numeric
 // enum, or the SQL integer mapping of a string enum.
-func (g *Generator) usesIntegerValues(enumType string) bool {
-	return enumType != "string" || g.SQLInt || g.SQLNullInt
+func usesIntegerValuesForConfig(cfg GeneratorConfig, enumType string) bool {
+	return enumType != "string" || cfg.SQLInt || cfg.SQLNullInt
 }
 
 // enumValueOverflowError returns an errEnumValueOverflow error for the
@@ -732,18 +772,18 @@ func unescapeComment(comment string) string {
 	return val
 }
 
-// sanitizeValue will ensure the value name generated adheres to golang's
+// sanitizeValueWithAliases ensures the value name generated adheres to golang's
 // identifier syntax as described here: https://golang.org/ref/spec#Identifiers
 // identifier = letter { letter | unicode_digit }
 // where letter can be unicode_letter or '_'
-func (g *Generator) sanitizeValue(value string) string {
+func sanitizeValueWithAliases(value string, replacementNames map[string]string) string {
 	// Keep skip value holders
 	if value == skipHolder {
 		return skipHolder
 	}
 
 	replacedValue := value
-	for k, v := range g.ReplacementNames {
+	for k, v := range replacementNames {
 		replacedValue = strings.ReplaceAll(replacedValue, k, v)
 	}
 

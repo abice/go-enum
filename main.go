@@ -50,6 +50,8 @@ type rootT struct {
 	NoComments        bool
 	NoParse           bool
 	OutputSuffix      string
+	ConfigPath        string
+	NoConfig          bool
 }
 
 func initializeVersion() {
@@ -253,11 +255,24 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				Usage:       "Disables the use of iota in generated enums.",
 				Destination: &argv.NoIota,
 			},
+			&cli.StringFlag{
+				Name:        "config",
+				Usage:       "Path to a .go-enum.yaml config file (default: auto-discover from input file up to repo root).",
+				Destination: &argv.ConfigPath,
+			},
+			&cli.BoolFlag{
+				Name:        "no-config",
+				Usage:       "Disables automatic .go-enum.yaml config file discovery.",
+				Destination: &argv.NoConfig,
+			},
 		},
 		Action: func(ctx *cli.Context) error {
 			// Validate incompatible flag combinations
 			if argv.NoParse && argv.MustParse {
 				return fmt.Errorf("--noparse and --mustparse are incompatible: MustParse requires the Parse method to exist")
+			}
+			if argv.ConfigPath != "" && argv.NoConfig {
+				return fmt.Errorf("--config and --no-config are incompatible")
 			}
 
 			aliases, err := generator.ParseAliases(argv.Aliases.Value())
@@ -268,60 +283,19 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 			if err != nil {
 				return err
 			}
+
+			cliOverrides := buildCLIOptionSet(ctx, argv, aliases, initialisms)
+
+			var explicitCfg *generator.FileConfig
+			if argv.ConfigPath != "" {
+				explicitCfg, err = generator.LoadFileConfig(argv.ConfigPath)
+				if err != nil {
+					return err
+				}
+			}
+			discoveredCfgs := make(map[string]*generator.FileConfig)
+
 			for _, fileOption := range argv.FileNames.Value() {
-
-				// Build configuration structure
-				jsonPkg := argv.JsonPkg
-				if jsonPkg == "" {
-					jsonPkg = "encoding/json"
-				}
-
-				var templateFileNames []string
-				if templates := argv.TemplateFileNames.Value(); len(templates) > 0 {
-					for _, t := range templates {
-						if fn, err := globFilenames(t); err != nil {
-							return err
-						} else {
-							templateFileNames = append(templateFileNames, fn...)
-						}
-					}
-				}
-
-				config := generator.GeneratorConfig{
-					NoPrefix:          argv.NoPrefix,
-					NoIota:            argv.NoIota,
-					LowercaseLookup:   argv.Lowercase || argv.NoCase,
-					CaseInsensitive:   argv.NoCase,
-					Marshal:           argv.Marshal,
-					SQL:               argv.SQL,
-					SQLInt:            argv.SQLInt,
-					Flag:              argv.Flag,
-					Names:             argv.Names,
-					Values:            argv.Values,
-					LeaveSnakeCase:    argv.LeaveSnakeCase,
-					JSONPkg:           jsonPkg,
-					Prefix:            argv.Prefix,
-					SQLNullInt:        argv.SQLNullInt,
-					SQLNullStr:        argv.SQLNullStr,
-					Ptr:               argv.Ptr,
-					MustParse:         argv.MustParse,
-					ForceLower:        argv.ForceLower,
-					ForceUpper:        argv.ForceUpper,
-					NoComments:        argv.NoComments,
-					NoParse:           argv.NoParse,
-					Initialisms:       initialisms,
-					BuildTags:         argv.BuildTags.Value(),
-					ReplacementNames:  aliases,
-					TemplateFileNames: templateFileNames,
-				}
-
-				// Create generator with configuration
-				g := generator.NewGeneratorWithConfig(config)
-				g.Version = version
-				g.Revision = commit
-				g.BuildDate = date
-				g.BuiltBy = builtBy
-
 				var filenames []string
 				if fn, err := globFilenames(fileOption); err != nil {
 					return err
@@ -329,26 +303,68 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 					filenames = fn
 				}
 
-				outputSuffix := `_enum`
-				if argv.OutputSuffix != "" {
-					outputSuffix = argv.OutputSuffix
-				}
-
 				for _, fileName := range filenames {
 					originalName := fileName
 
 					out("go-enum started. file: %s\n", color.Cyan(originalName))
-					fileName, _ = filepath.Abs(fileName)
+					absFile, err := filepath.Abs(fileName)
+					if err != nil {
+						return fmt.Errorf("failed resolving input path %q: %w", fileName, err)
+					}
 
-					outFilePath := fmt.Sprintf("%s%s.go", strings.TrimSuffix(fileName, filepath.Ext(fileName)), outputSuffix)
-					if strings.HasSuffix(fileName, "_test.go") {
+					fileCfg := explicitCfg
+					if fileCfg == nil && !argv.NoConfig {
+						cfgPath, err := generator.DiscoverConfigFile(filepath.Dir(absFile))
+						if err != nil {
+							return err
+						}
+						if cfgPath != "" {
+							cached, ok := discoveredCfgs[cfgPath]
+							if !ok {
+								cached, err = generator.LoadFileConfig(cfgPath)
+								if err != nil {
+									return err
+								}
+								discoveredCfgs[cfgPath] = cached
+							}
+							fileCfg = cached
+						}
+					}
+
+					resolved, err := fileCfg.Resolve(absFile, cliOverrides)
+					if err != nil {
+						return err
+					}
+
+					if len(resolved.Config.TemplateFileNames) > 0 {
+						var expandedTemplates []string
+						for _, t := range resolved.Config.TemplateFileNames {
+							fn, err := globFilenames(t)
+							if err != nil {
+								return err
+							}
+							expandedTemplates = append(expandedTemplates, fn...)
+						}
+						resolved.Config.TemplateFileNames = expandedTemplates
+					}
+
+					// Create generator with resolved configuration
+					g := generator.NewGeneratorWithConfig(resolved.Config)
+					g.Version = version
+					g.Revision = commit
+					g.BuildDate = date
+					g.BuiltBy = builtBy
+
+					outputSuffix := resolved.OutputSuffix
+					outFilePath := fmt.Sprintf("%s%s.go", strings.TrimSuffix(absFile, filepath.Ext(absFile)), outputSuffix)
+					if strings.HasSuffix(absFile, "_test.go") {
 						outFilePath = strings.Replace(outFilePath, "_test"+outputSuffix+".go", outputSuffix+"_test.go", 1)
 					}
 
 					// Parse the file given in arguments
-					raw, err := g.GenerateFromFile(fileName)
+					raw, err := g.GenerateFromFile(absFile)
 					if err != nil {
-						return fmt.Errorf("failed generating enums\nInputFile=%s\nError=%s", color.Cyan(fileName), color.RedBg(err))
+						return fmt.Errorf("failed generating enums\nInputFile=%s\nError=%s", color.Cyan(absFile), color.RedBg(err))
 					}
 
 					// Nothing was generated, ignore the output and don't create a file.
@@ -369,6 +385,117 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 			return nil
 		},
 	}
+}
+
+// buildCLIOptionSet records only the flags explicitly passed on the command line
+// so unset flags inherit from .go-enum.yaml and built-in defaults.
+func buildCLIOptionSet(ctx *cli.Context, argv *rootT, aliases map[string]string, initialisms []string) generator.OptionSet {
+	var opts generator.OptionSet
+	if ctx.IsSet("noprefix") {
+		v := argv.NoPrefix
+		opts.NoPrefix = &v
+	}
+	if ctx.IsSet("no-iota") {
+		v := argv.NoIota
+		opts.NoIota = &v
+	}
+	if ctx.IsSet("lower") {
+		v := argv.Lowercase
+		opts.Lower = &v
+	}
+	if ctx.IsSet("nocase") {
+		v := argv.NoCase
+		opts.NoCase = &v
+	}
+	if ctx.IsSet("marshal") {
+		v := argv.Marshal
+		opts.Marshal = &v
+	}
+	if ctx.IsSet("sql") {
+		v := argv.SQL
+		opts.SQL = &v
+	}
+	if ctx.IsSet("sqlint") {
+		v := argv.SQLInt
+		opts.SQLInt = &v
+	}
+	if ctx.IsSet("flag") {
+		v := argv.Flag
+		opts.Flag = &v
+	}
+	if ctx.IsSet("jsonpkg") {
+		v := argv.JsonPkg
+		opts.JSONPkg = &v
+	}
+	if ctx.IsSet("prefix") {
+		v := argv.Prefix
+		opts.Prefix = &v
+	}
+	if ctx.IsSet("names") {
+		v := argv.Names
+		opts.Names = &v
+	}
+	if ctx.IsSet("values") {
+		v := argv.Values
+		opts.Values = &v
+	}
+	if ctx.IsSet("nocamel") {
+		v := argv.LeaveSnakeCase
+		opts.NoCamel = &v
+	}
+	if ctx.IsSet("ptr") {
+		v := argv.Ptr
+		opts.Ptr = &v
+	}
+	if ctx.IsSet("sqlnullint") {
+		v := argv.SQLNullInt
+		opts.SQLNullInt = &v
+	}
+	if ctx.IsSet("sqlnullstr") {
+		v := argv.SQLNullStr
+		opts.SQLNullStr = &v
+	}
+	if ctx.IsSet("mustparse") {
+		v := argv.MustParse
+		opts.MustParse = &v
+	}
+	if ctx.IsSet("forcelower") {
+		v := argv.ForceLower
+		opts.ForceLower = &v
+	}
+	if ctx.IsSet("forceupper") {
+		v := argv.ForceUpper
+		opts.ForceUpper = &v
+	}
+	if ctx.IsSet("nocomments") {
+		v := argv.NoComments
+		opts.NoComments = &v
+	}
+	if ctx.IsSet("noparse") {
+		v := argv.NoParse
+		opts.NoParse = &v
+	}
+	if ctx.IsSet("output-suffix") {
+		v := argv.OutputSuffix
+		opts.OutputSuffix = &v
+	}
+	if ctx.IsSet("template") {
+		v := argv.TemplateFileNames.Value()
+		opts.Templates = &v
+	}
+	if ctx.IsSet("alias") {
+		v := aliases
+		opts.Aliases = &v
+	}
+	if ctx.IsSet("initialism") {
+		v := initialisms
+		opts.Initialisms = &v
+	}
+	if ctx.IsSet("buildtag") {
+		v := argv.BuildTags.Value()
+		opts.BuildTags = &v
+	}
+	return opts
 }
 
 // globFilenames gets a list of filenames matching the provided filename.

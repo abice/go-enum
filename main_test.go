@@ -195,6 +195,8 @@ func TestRootTStruct(t *testing.T) {
 	assert.False(t, argv.NoComments)
 	assert.False(t, argv.NoParse)
 	assert.Empty(t, argv.OutputSuffix)
+	assert.Empty(t, argv.ConfigPath)
+	assert.False(t, argv.NoConfig)
 }
 
 func TestCliApp(t *testing.T) {
@@ -634,6 +636,8 @@ func TestCliAppConfiguration(t *testing.T) {
 		"buildtag", "b",
 		"output-suffix",
 		"no-iota",
+		"config",
+		"no-config",
 	}
 
 	var foundFlags []string
@@ -1881,5 +1885,132 @@ type Endpoint string
 		got, readErr := os.ReadFile(outFile)
 		require.NoError(t, readErr)
 		assert.Equal(t, sentinel, string(got))
+	})
+}
+
+func TestConfigFileIntegration(t *testing.T) {
+	const mixedSrc = `package enums
+
+// ENUM(pending, done)
+type Status string
+
+// ENUM(Low, High)
+type Priority int
+`
+
+	t.Run("auto-discovers root .go-enum.yaml and applies layered precedence", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+
+		repo := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/cfgtest\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, ".go-enum.yaml"), []byte(`
+defaults:
+  marshal: true
+  names: true
+paths:
+  - match: "internal/api/**"
+    flag: true
+enums:
+  Priority:
+    marshal: false
+    ptr: true
+`), 0o644))
+
+		pkgDir := filepath.Join(repo, "internal", "api")
+		require.NoError(t, os.MkdirAll(pkgDir, 0o755))
+		inFile := filepath.Join(pkgDir, "types.go")
+		require.NoError(t, os.WriteFile(inFile, []byte(mixedSrc), 0o644))
+
+		// CLI --names=false must override defaults.names=true; --ptr=false must override enums.Priority.ptr=true.
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{
+			"go-enum",
+			"--file", inFile,
+			"--names=false",
+			"--ptr=false",
+		})
+		require.NoError(t, err)
+
+		gotBytes, err := os.ReadFile(filepath.Join(pkgDir, "types_enum.go"))
+		require.NoError(t, err)
+		got := string(gotBytes)
+
+		// Status: marshal (defaults) + flag (path), names disabled by CLI.
+		assert.Contains(t, got, "func (x Status) MarshalText() ([]byte, error)")
+		assert.Contains(t, got, "func (x *Status) Type() string")
+		assert.NotContains(t, got, "func StatusNames()")
+
+		// Priority: marshal=false (enum) + flag (path), ptr disabled by CLI.
+		assert.NotContains(t, got, "func (x Priority) MarshalText()")
+		assert.Contains(t, got, "func (x *Priority) Type() string")
+		assert.NotContains(t, got, "func (x Priority) Ptr() *Priority")
+	})
+
+	t.Run("--no-config ignores repo .go-enum.yaml", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+
+		repo := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(repo, ".go-enum.yaml"), []byte("defaults:\n  marshal: true\n  names: true\n"), 0o644))
+		inFile := filepath.Join(repo, "types.go")
+		require.NoError(t, os.WriteFile(inFile, []byte(mixedSrc), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", inFile, "--no-config"})
+		require.NoError(t, err)
+
+		gotBytes, err := os.ReadFile(filepath.Join(repo, "types_enum.go"))
+		require.NoError(t, err)
+		got := string(gotBytes)
+		assert.NotContains(t, got, "MarshalText")
+		assert.NotContains(t, got, "StatusNames")
+	})
+
+	t.Run("--config loads explicit file and resolves relative templates from config dir", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+
+		repo := t.TempDir()
+		tmplDir := filepath.Join(repo, "templates")
+		require.NoError(t, os.MkdirAll(tmplDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(tmplDir, "marker.tmpl"), []byte("// CustomMarker{{.enum.Name}}\n"), 0o644))
+
+		cfgFile := filepath.Join(repo, "custom.yaml")
+		require.NoError(t, os.WriteFile(cfgFile, []byte("defaults:\n  output_suffix: _custom\n  templates:\n    - templates/marker.tmpl\n"), 0o644))
+
+		subDir := filepath.Join(repo, "pkg", "sub")
+		require.NoError(t, os.MkdirAll(subDir, 0o755))
+		inFile := filepath.Join(subDir, "types.go")
+		require.NoError(t, os.WriteFile(inFile, []byte(mixedSrc), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", inFile, "--config", cfgFile})
+		require.NoError(t, err)
+
+		gotBytes, err := os.ReadFile(filepath.Join(subDir, "types_custom.go"))
+		require.NoError(t, err)
+		assert.Contains(t, string(gotBytes), "// CustomMarkerStatus")
+		assert.Contains(t, string(gotBytes), "// CustomMarkerPriority")
+	})
+
+	t.Run("--config and --no-config are incompatible", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", "dummy.go", "--config", "a.yaml", "--no-config"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--config and --no-config are incompatible")
+	})
+
+	t.Run("--config fails fast on missing file", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", "dummy.go", "--config", filepath.Join(t.TempDir(), "missing.yaml")})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "load config")
 	})
 }
