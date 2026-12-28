@@ -32,7 +32,7 @@ Rules:
   - Default string value is the raw enumerator name (`pending` -> `XPending X = "pending"`).
   - Custom string value: `failed=error`. Wrap in `"..."` or `'...'` to preserve whitespace or force a numeric-looking string (`athena="20"`).
   - SQL integer ID mapping: an unquoted integer (`athena=20`) sets the SQL `int64` ID (for `--sqlint`/`--sqlnullint`) while keeping string value `"athena"`; subsequent entries auto-increment.
-- Validation (built-in templates): rejects duplicate values (including string SQL int IDs), duplicate emitted names (and case-folded collisions under `--lower`/`--nocase`), implicit value overflow past the declared integer type's maximum, and (when `--initialism` is enabled) constant identifier collisions within the same input file.
+- Validation (built-in templates): rejects duplicate values (including string SQL int IDs), duplicate emitted names (and case-folded collisions under `--lower`/`--nocase`), implicit value overflow past the declared integer type's maximum, constant identifier collisions within the same input file when `--initialism` is enabled, and (when default `<Enum>Iter()` or `--len` is active) constant/helper collisions, same-file input declaration collisions with `<Enum>Iter`/`_<Enum>IterValues`/`<Enum>Len`, and `*_test.go` `<Enum>Iter`/`<Enum>Len` names matching Go's `Test*`/`Benchmark*`/`Fuzz*`/`Example*` discovery rules.
 
 ## Common CLI Flags
 
@@ -176,7 +176,7 @@ func (n *NullXStr) UnmarshalJSON(b []byte) error
 - `--sqlint` applies only to `string` enums; on `string` enums, `--sqlint` or `--sqlnullint` takes precedence over `--sql`/`--sqlnullstr` and makes `X.Value()` write `int64` (use `NullXStr` for nullable text when both nullable flags are set). On numeric enums, `--sqlnullint` alone makes both `X.Value()` and `NullX.Value()` write `int64`, while combining `--sqlnullint` with `--sql` or `--sqlnullstr` keeps `X.Value()` writing strings and `NullX.Value()` writing `int64`.
 - `--forcelower` and `--forceupper` apply only to numeric enums; for `string` enums, write the desired casing directly in `ENUM(...)`.
 - `--noparse` and `--mustparse` are incompatible and return an error.
-- In `*_test.go` files, avoid enum type names starting with `Test`, `Benchmark`, `Fuzz`, or `Example` (or pass `--noiter`), because top-level helpers like `<Enum>Iter()` (and `--names`/`--values`/`--len`) match Go's test function naming rules.
+- In `*_test.go` files, `go-enum` rejects generated `<Enum>Iter()` and `<Enum>Len()` functions whose enum type names start with `Test`, `Benchmark`, `Fuzz`, or `Example` (matching Go's test discovery rules); rename the enum type or pass `--noiter` / omit `--len`.
 
 ## Further Docs
 

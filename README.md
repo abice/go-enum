@@ -137,6 +137,8 @@ Enums whose enumerators share a value (including SQL integer mappings under `--s
 
 An enumerator without an explicit value is rejected as well when the value that follows the previous one is larger than the largest value the enum's type can hold, instead of emitting a constant that overflows the type or wrapping around to the smallest value. That largest value is the one of the declared type for `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `rune`, and `byte`. Every other type keeps the `int64`/`uint64` limit of the parsed values, which includes `int`, `uint`, and `uintptr`, whose width depends on the platform. A skipped enumerator (`_`) of a string enum is exempt, because it is left out of the SQL integer maps and needs no integer value; the values stay exhausted until an explicit integer resets them.
 
+By default, `go-enum` generates `<Enum>Iter() iter.Seq[<Enum>]` for iterating over valid (non-skipped) values (disable with `--noiter`); `--len` opts into `<Enum>Len() int`. When either is active on a built-in template, `go-enum` rejects enum constants that collide with generated package-level declarations, emitted `<Enum>Iter`/`_<Enum>IterValues`/`<Enum>Len` declarations that collide with top-level package declarations in the same input file, and emitted `<Enum>Iter`/`<Enum>Len` functions in `*_test.go` output files whose names match Go's `Test*`/`Benchmark*`/`Fuzz*`/`Example*` discovery rules (rename the enum type or pass `--noiter` / omit `--len`).
+
 ## Now with string typed enums
 
 ```go
@@ -417,7 +419,7 @@ GLOBAL OPTIONS:
 - `--initialism` affects generated const identifiers only. It does not modify enum string values.
 - CLI entries must be all uppercase ASCII letters; comma-separated entries and repeated flags are supported, and duplicates and empty entries are ignored.
 - Programmatic callers (`WithInitialisms` or `GeneratorConfig.Initialisms`) are evaluated during generation: whitespace is trimmed, empty entries are ignored, ASCII-letter entries are normalized to uppercase, and entries containing non-ASCII-letter characters fail generation.
-- When initialisms are enabled, built-in templates reject constant identifier collisions within the same input file before writing output (including duplicate constants within or across enums, collisions with package-level declarations in that input file, and collisions with generated package-level declarations such as `Parse<Enum>`). Collisions across separate input files in the same package are not checked.
+- When initialisms are enabled, built-in templates reject constant identifier collisions within the same input file before writing output (including duplicate constants within or across enums, collisions with package-level declarations in that input file, and collisions with generated package-level declarations such as `Parse<Enum>`). Collisions across separate input files in the same package are not checked. (Rendered helper collisions are also checked whenever default `<Enum>Iter()` or `--len` is active.)
 - `--forcelower` and `--forceupper` control enum string values; they are separate from `--initialism`.
 - Initialism rewriting runs after `--alias` replacements and after `snake_case` to `CamelCase` conversion.
 - With `--nocamel`, `snake_case` to `CamelCase` conversion is skipped, so lowercase underscore-separated segments after the first remain lowercase and are not rewritten (title-cased segments, such as the first segment of an enum value or already title-cased segments, are still matched).

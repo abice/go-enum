@@ -360,6 +360,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 					}
 
 					// Parse the file given in arguments
+					g.OutputFileName = outFilePath
 					raw, err := g.GenerateFromFile(fileName)
 					if err != nil {
 						return fmt.Errorf("failed generating enums\nInputFile=%s\nError=%s", color.Cyan(fileName), color.RedBg(err))

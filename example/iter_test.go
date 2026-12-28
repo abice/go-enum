@@ -8,16 +8,17 @@ import (
 )
 
 func TestIterPriority(t *testing.T) {
-	assert.Equal(t, 3, IterPriorityLen())
-	assert.Len(t, IterPriorityValues(), IterPriorityLen())
-	assert.Len(t, IterPriorityNames(), IterPriorityLen())
+	wantValues := []IterPriority{IterPriorityLow, IterPriorityMedium, IterPriorityHigh}
+	wantNames := []string{"low", "medium", "high"}
 
-	want := IterPriorityValues()
-	assert.Equal(t, want, slices.Collect(IterPriorityIter()))
+	assert.Equal(t, 3, IterPriorityLen())
+	assert.Equal(t, wantValues, IterPriorityValues())
+	assert.Equal(t, wantNames, IterPriorityNames())
+	assert.Equal(t, wantValues, slices.Collect(IterPriorityIter()))
 
 	seq := IterPriorityIter()
-	assert.Equal(t, want, slices.Collect(seq))
-	assert.Equal(t, want, slices.Collect(seq))
+	assert.Equal(t, wantValues, slices.Collect(seq))
+	assert.Equal(t, wantValues, slices.Collect(seq))
 
 	var first []IterPriority
 	for v := range IterPriorityIter() {
@@ -28,16 +29,17 @@ func TestIterPriority(t *testing.T) {
 }
 
 func TestIterMode(t *testing.T) {
-	assert.Equal(t, 3, IterModeLen())
-	assert.Len(t, IterModeValues(), IterModeLen())
-	assert.Len(t, IterModeNames(), IterModeLen())
+	wantValues := []IterMode{IterModeFast, IterModeBalanced, IterModeThorough}
+	wantNames := []string{"fast", "standard", "thorough"}
 
-	want := IterModeValues()
-	assert.Equal(t, want, slices.Collect(IterModeIter()))
+	assert.Equal(t, 3, IterModeLen())
+	assert.Equal(t, wantValues, IterModeValues())
+	assert.Equal(t, wantNames, IterModeNames())
+	assert.Equal(t, wantValues, slices.Collect(IterModeIter()))
 
 	seq := IterModeIter()
-	assert.Equal(t, want, slices.Collect(seq))
-	assert.Equal(t, want, slices.Collect(seq))
+	assert.Equal(t, wantValues, slices.Collect(seq))
+	assert.Equal(t, wantValues, slices.Collect(seq))
 
 	var first []IterMode
 	for v := range IterModeIter() {

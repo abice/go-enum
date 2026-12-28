@@ -2002,3 +2002,68 @@ type State string
 		})
 	}
 }
+
+func TestTestFileIterNameCollision(t *testing.T) {
+	const source = `package test
+
+// ENUM(one, two)
+type TestFoo int
+`
+	t.Run("foo_test.go fails without noiter and succeeds with noiter", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		inFile := filepath.Join(tmpDir, "foo_test.go")
+		outFile := filepath.Join(tmpDir, "foo_enum_test.go")
+		require.NoError(t, os.WriteFile(inFile, []byte(source), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", inFile})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "TestFooIter")
+		assert.Contains(t, err.Error(), "--noiter")
+		assert.NoFileExists(t, outFile)
+
+		var argv2 rootT
+		app2, _, _ := newTestApp(&argv2, nil)
+		require.NoError(t, app2.Run([]string{"go-enum", "--file", inFile, "--noiter"}))
+		assert.FileExists(t, outFile)
+	})
+
+	t.Run("output-suffix _enum_test fails without noiter and succeeds with noiter", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		inFile := filepath.Join(tmpDir, "foo.go")
+		outFile := filepath.Join(tmpDir, "foo_enum_test.go")
+		require.NoError(t, os.WriteFile(inFile, []byte(source), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		err := app.Run([]string{"go-enum", "--file", inFile, "--output-suffix=_enum_test"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "TestFooIter")
+		assert.Contains(t, err.Error(), "--noiter")
+		assert.NoFileExists(t, outFile)
+
+		var argv2 rootT
+		app2, _, _ := newTestApp(&argv2, nil)
+		require.NoError(t, app2.Run([]string{"go-enum", "--file", inFile, "--output-suffix=_enum_test", "--noiter"}))
+		assert.FileExists(t, outFile)
+	})
+
+	t.Run("non-test foo.go succeeds with default suffix", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		inFile := filepath.Join(tmpDir, "foo.go")
+		outFile := filepath.Join(tmpDir, "foo_enum.go")
+		require.NoError(t, os.WriteFile(inFile, []byte(source), 0o644))
+
+		var argv rootT
+		app, _, _ := newTestApp(&argv, nil)
+		require.NoError(t, app.Run([]string{"go-enum", "--file", inFile}))
+
+		content, err := os.ReadFile(outFile)
+		require.NoError(t, err)
+		assert.Contains(t, string(content), "func TestFooIter() iter.Seq[TestFoo]")
+	})
+}

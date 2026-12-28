@@ -114,6 +114,8 @@ func WithValues() Option {
 }
 
 // WithLen enables generating an <Enum>Len() int function returning the number of valid enum values.
+// Built-in templates reject constant/helper collisions, same-file input declaration collisions
+// with <Enum>Len, and *_test.go <Enum>Len names matching Go's Test/Benchmark/Fuzz/Example rules.
 func WithLen() Option {
 	return func(g *GeneratorConfig) {
 		g.Len = true
@@ -224,6 +226,10 @@ func WithNoParse() Option {
 }
 
 // WithNoIter disables generating the <Enum>Iter() iter.Seq[<Enum>] function.
+// By default (when NoIter is false), built-in templates generate <Enum>Iter() and
+// reject constant/helper collisions, same-file input declaration collisions with
+// <Enum>Iter or _<Enum>IterValues, and *_test.go <Enum>Iter names matching Go's
+// Test/Benchmark/Fuzz/Example rules.
 func WithNoIter() Option {
 	return func(g *GeneratorConfig) {
 		g.NoIter = true
@@ -236,7 +242,8 @@ func WithNoIter() Option {
 // are ignored, ASCII letters are normalized to uppercase, and non-ASCII-letter entries fail
 // generation. When initialisms are enabled, built-in templates reject constant identifier
 // collisions within the same input file (across enums, input-file declarations, and
-// generated package-level declarations).
+// generated package-level declarations); rendered helper collisions are also checked
+// whenever default <Enum>Iter() or --len is active.
 func WithInitialisms(initialisms ...string) Option {
 	return func(g *GeneratorConfig) {
 		g.Initialisms = append(g.Initialisms, initialisms...)

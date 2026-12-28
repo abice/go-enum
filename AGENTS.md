@@ -13,7 +13,7 @@ Pipeline from CLI invocation to formatted Go output:
 2. **`generator/options.go`** — `GeneratorConfig`, `NewGeneratorConfig`, and functional `Option` (`With*`) helpers.
 3. **`generator/generator.go`** — `Generator` (`NewGenerator`, `NewGeneratorWithConfig`), `GenerateFromFile`/`Generate`, AST-only `ENUM(...)` comment parsing (`inspect`, `parseEnum`), `sqlModeFor`, per-enum template context map, custom user template loading (`processUserTemplates`), and `imports.Process` formatting.
 4. **Validation, lookup, and helpers**
-   - **`generator/validate.go`** — Built-in template validation: duplicate serialized and case-folded names, duplicate numeric/float/SQL-int values, and (when `--initialism` is enabled) same-file constant/helper identifier collisions.
+   - **`generator/validate.go`** — Built-in template validation: duplicate serialized and case-folded names, duplicate numeric/float/SQL-int values, same-file constant identifier collisions when `--initialism` is enabled, and (when default `<Enum>Iter()` or `--len` is active) rendered helper, same-file iterator/length declaration, and `*_test.go` `Test*`/`Benchmark*`/`Fuzz*`/`Example*` function-name checks.
    - **`generator/lookup.go`** — `numericLookupSpec` and `parseLookupSpec` lookup selection (`contiguous`, `dense_slots`, `small_array` up to 8 entries for Go 1.26 SwissTable maps, or `map` fallback).
    - **`generator/template_funcs.go`** — Template helpers (`Stringify`, `mapifyForEnum`, `unmapifyForEnum`, `namifyForEnum`, `Offset`, `DirectValue`, `intSpec`, `localVar`, etc.). Note that `generator/generator.go` binds `quote` to `strconv.Quote`, overriding Sprig's variadic `quote`.
 5. **Embedded templates (`generator/embedded.go`)** — Loaded via `//go:embed`:

@@ -57,4 +57,15 @@
 // collisions within the same input file (including collisions across enums,
 // with input-file package-level declarations, or with generated package-level
 // declarations); cross-file collisions within the same package are not checked.
+//
+// # Validation
+//
+// When default <Enum>Iter() generation (unless --noiter is set) or --len is
+// active on a built-in template, go-enum also rejects:
+//   - enum constants that collide with generated package-level declarations
+//     (such as <Enum>Iter or <Enum>Len),
+//   - emitted <Enum>Iter, _<Enum>IterValues, or <Enum>Len declarations that
+//     collide with top-level package declarations in the same input file, and
+//   - emitted <Enum>Iter or <Enum>Len functions in *_test.go output files
+//     whose names match Go's Test/Benchmark/Fuzz/Example discovery rules.
 package main
