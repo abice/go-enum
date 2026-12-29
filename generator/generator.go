@@ -858,11 +858,15 @@ func isValueQuoteStart(line string, idx int) bool {
 	return false
 }
 
-// scanEnumLine scans line (already stripped of inline // comments) starting at
-// parenthesis depth level, skipping parentheses inside matched "..." or '...'
-// value quotes after '='. It returns the updated depth and, if depth reaches 0,
-// the byte index of the closing ')' (otherwise -1).
-func scanEnumLine(line string, level int) (int, int) {
+// scanEnumLine scans a single line of an ENUM(...) declaration (already stripped
+// of inline // comments) to find the closing ')' that terminates ENUM(...).
+// It skips parentheses inside matched "..." or '...' value quotes after '='
+// and tracks nested parentheses only within the current comma-separated entry
+// on this line so an unquoted '(' value (such as Open=(,) does not prevent a
+// later ')' from closing ENUM(...). It returns the byte index of the closing
+// ')', or -1 if the declaration does not close on this line.
+func scanEnumLine(line string) int {
+	level := 1
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
 		if (ch == '"' || ch == '\'') && isValueQuoteStart(line, i) {
@@ -872,16 +876,18 @@ func scanEnumLine(line string, level int) (int, int) {
 			}
 		}
 		switch ch {
+		case ',':
+			level = 1
 		case '(':
 			level++
 		case ')':
 			level--
 			if level == 0 {
-				return 0, i
+				return i
 			}
 		}
 	}
-	return level, -1
+	return -1
 }
 
 // getEnumDeclFromComments parses the array of comment strings and creates a single Enum Declaration statement
@@ -890,12 +896,11 @@ func scanEnumLine(line string, level int) (int, int) {
 func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 	const EnumPrefix = "ENUM("
 	var (
-		parts          []string
-		lines          []string
-		store          bool
-		foundEnum      bool
-		enumParamLevel int
-		filteredLines  []string
+		parts         []string
+		lines         []string
+		store         bool
+		foundEnum     bool
+		filteredLines []string
 	)
 
 	for _, comment := range comments {
@@ -914,15 +919,12 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 			// We must have had the start value in here
 			store = true
 			foundEnum = true
-			enumParamLevel = 1
 			start := strings.Index(line, EnumPrefix)
 			line = line[start+len(EnumPrefix):]
 		}
 		// we need to ignore anything after the value comment
 		lineWithoutCommentSuffix, _, _ := strings.Cut(line, parseCommentPrefix)
-		newLevel, closeIdx := scanEnumLine(lineWithoutCommentSuffix, enumParamLevel)
-		enumParamLevel = newLevel
-		if closeIdx >= 0 {
+		if closeIdx := scanEnumLine(lineWithoutCommentSuffix); closeIdx >= 0 {
 			line = lineWithoutCommentSuffix[:closeIdx]
 			store = false
 		}
@@ -933,7 +935,7 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 	if !foundEnum {
 		return "", errors.New("missing ENUM(...) comment; add // ENUM(value1, value2) above the type declaration")
 	}
-	if enumParamLevel > 0 {
+	if store {
 		return "", errors.New("unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')' (e.g., // ENUM(value1, value2))")
 	}
 

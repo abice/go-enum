@@ -80,7 +80,7 @@
 // no enums but its sibling output file carries the go-enum generated header,
 // --check reports it as obsolete without deleting it. go-enum exits non-zero
 // and aggregates all unmatched --file globs, missing, out-of-date, obsolete,
-// and generation/read errors.
+// and generation/read errors, and fails on unmatched --template globs.
 //
 // Note that --forcelower and --forceupper are mutually exclusive and return an
 // error if combined, as do --noparse and --mustparse.

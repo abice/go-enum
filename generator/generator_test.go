@@ -5063,6 +5063,16 @@ func TestMalformedEnumComments(t *testing.T) {
 			errContains: []string{`enum "Status"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
 		},
 		{
+			name:        "unclosed multiline ENUM with unquoted opening paren",
+			src:         "package p\n// ENUM(\n// Open=(,\n// Word=word,\ntype Symbol string\n",
+			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
+			name:        "unclosed single-line ENUM with balanced inner parens",
+			src:         "package p\n// ENUM(Fn=foo(bar)\ntype Call string\n",
+			errContains: []string{`enum "Call"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
 			name:        "empty ENUM()",
 			src:         "package p\n// ENUM()\ntype Status int\n",
 			errContains: []string{`enum "Status"`, "empty ENUM() declaration", "list at least one value"},
@@ -5284,5 +5294,76 @@ type Bad int
 		assert.Contains(t, string(out), `NameOBrien Name = "O'Brien"`)
 		_, err = checkGenerated(src, out, nil)
 		require.NoError(t, err)
+	})
+
+	t.Run("unquoted opening parenthesis in multiline string value succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Open=(,\n// Word=word,\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted opening parenthesis without trailing comma succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Open=(\n// Word=word\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted opening parenthesis in single-line string value succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Open=(, Word=word)\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("balanced parentheses in unquoted string value succeed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "single-line",
+				src:  "package p\n\n// ENUM(Fn=foo(bar), Next=ok)\ntype Call string\n",
+			},
+			{
+				name: "multi-line",
+				src:  "package p\n\n// ENUM(\n// Fn=foo(bar),\n// Next=ok,\n// )\ntype Call string\n",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewGenerator()
+				f, err := parser.ParseFile(g.fileSet, "test.go", tc.src, parser.ParseComments)
+				require.NoError(t, err)
+				out, err := g.Generate(f)
+				require.NoError(t, err)
+				outStr := string(out)
+				assert.Contains(t, outStr, `CallFn Call = "foo(bar)"`)
+				assert.Contains(t, outStr, `CallNext Call = "ok"`)
+				_, err = checkGenerated(tc.src, out, nil)
+				require.NoError(t, err)
+			})
+		}
 	})
 }

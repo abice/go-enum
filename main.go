@@ -306,7 +306,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 			if err != nil {
 				return err
 			}
-			templateFileNames, err := resolveTemplates(argv.TemplateFileNames.Value())
+			templateFileNames, err := resolveTemplates(argv.TemplateFileNames.Value(), argv.Check)
 			if err != nil {
 				return err
 			}
@@ -455,16 +455,23 @@ func validateFlags(argv *rootT) error {
 	return nil
 }
 
-func resolveTemplates(patterns []string) ([]string, error) {
+func resolveTemplates(patterns []string, check bool) ([]string, error) {
 	var templateFileNames []string
 	for _, t := range patterns {
 		fn, err := globFilenames(t)
 		if err != nil {
 			return nil, err
 		}
+		if check && len(fn) == 0 {
+			return nil, fmt.Errorf("template pattern %q matched no files; check the pattern passed to --template/-t", t)
+		}
 		for _, f := range fn {
-			if _, err := os.Stat(f); err != nil {
+			info, err := os.Stat(f)
+			if err != nil {
 				return nil, fmt.Errorf("template file %q cannot be read; check the path passed to --template/-t: %w", f, err)
+			}
+			if info.IsDir() {
+				return nil, fmt.Errorf("template path %q is a directory; pass a template file (or a glob matching template files) to --template/-t", f)
 			}
 		}
 		templateFileNames = append(templateFileNames, fn...)

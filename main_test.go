@@ -2187,6 +2187,35 @@ type Color int
 		assert.FileExists(t, filepath.Join(tmpDir, "color_enum.go"))
 	})
 
+	t.Run("directory template path returns actionable error", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "color.go"), []byte(enumSource), 0o644))
+		tmplDir := filepath.Join(tmpDir, "tpldir")
+		require.NoError(t, os.Mkdir(tmplDir, 0o755))
+
+		for _, tc := range []struct {
+			name string
+			args []string
+		}{
+			{name: "explicit dir normal mode", args: []string{"go-enum", "--file", "color.go", "--template", tmplDir}},
+			{name: "explicit dir check mode", args: []string{"go-enum", "--file", "color.go", "--template", tmplDir, "--check"}},
+			{name: "glob matching dir normal mode", args: []string{"go-enum", "--file", "color.go", "--template", "tpl*"}},
+			{name: "glob matching dir check mode", args: []string{"go-enum", "--file", "color.go", "--template", "tpl*", "--check"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var argv rootT
+				app, _, _ := newTestApp(&argv, nil)
+				err := app.Run(tc.args)
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "is a directory")
+				assert.Contains(t, err.Error(), "--template/-t")
+				assert.NoFileExists(t, filepath.Join(tmpDir, "color_enum.go"))
+			})
+		}
+	})
+
 	t.Run("malformed ENUM fails without overwriting output", func(t *testing.T) {
 		unsetEnvForTest(t, "GOFILE")
 		tmpDir := t.TempDir()
@@ -2500,6 +2529,24 @@ func TestCheckMode(t *testing.T) {
 		var genArgv rootT
 		genApp, _, _ := newTestApp(&genArgv, nil)
 		require.NoError(t, genApp.Run([]string{"go-enum", "--file", "missing*.go"}))
+	})
+
+	t.Run("unmatched template glob fails in check mode even when output matches builtins", func(t *testing.T) {
+		unsetEnvForTest(t, "GOFILE")
+		tmpDir := t.TempDir()
+		t.Chdir(tmpDir)
+		require.NoError(t, os.WriteFile("color.go", []byte(colorSrc), 0o644))
+
+		var genArgv rootT
+		genApp, _, _ := newTestApp(&genArgv, nil)
+		require.NoError(t, genApp.Run([]string{"go-enum", "--file", "color.go"}))
+
+		var checkArgv rootT
+		checkApp, _, _ := newTestApp(&checkArgv, nil)
+		err := checkApp.Run([]string{"go-enum", "--file", "color.go", "--template", "missing*.tmpl", "--check"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "matched no files")
+		assert.Contains(t, err.Error(), "--template/-t")
 	})
 }
 
