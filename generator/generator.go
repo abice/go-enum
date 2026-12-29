@@ -417,7 +417,7 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 			parseName = "parse"
 		}
 
-		if err := g.validateEnum(enum, generateParse); err != nil {
+		if err := g.validateEnum(f, enum, generateParse); err != nil {
 			return nil, err
 		}
 
@@ -633,6 +633,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 					} else if unsigned {
 						newData, err := strconv.ParseUint(dataVal, 0, 64)
 						if err != nil {
+							if errors.Is(err, strconv.ErrRange) {
+								return nil, fmt.Errorf("enum %q (type %s): invalid value %q: value exceeds uint64 range; use a smaller non-negative integer: %w", enum.Name, enum.Type, strings.TrimSpace(value), err)
+							}
 							if strings.HasPrefix(dataVal, "-") {
 								return nil, fmt.Errorf("enum %q (type %s): invalid value %q: unsigned enums require a non-negative integer after \"=\" (e.g., %s=0), or change the underlying type to a signed integer such as int: %w", enum.Name, enum.Type, strings.TrimSpace(value), strings.TrimSpace(before), err)
 							}
@@ -643,6 +646,9 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 					} else {
 						newData, err := strconv.ParseInt(dataVal, 0, 64)
 						if err != nil {
+							if errors.Is(err, strconv.ErrRange) {
+								return nil, fmt.Errorf("enum %q (type %s): invalid value %q: value exceeds int64 range; use a value within int64 bounds: %w", enum.Name, enum.Type, strings.TrimSpace(value), err)
+							}
 							return nil, fmt.Errorf("enum %q (type %s): invalid value %q: numeric enums require an integer after \"=\" (e.g., %s=1); for custom string values, declare the type as string (type %s string): %w", enum.Name, enum.Type, strings.TrimSpace(value), strings.TrimSpace(before), enum.Name, err)
 						}
 						data = newData
@@ -725,8 +731,12 @@ func enumValueOverflowError(enum *Enum, name string, largest uint64, largestType
 	if enum.Type == "string" {
 		kind = "SQL integer value"
 	}
-	return fmt.Errorf("%w: enum %s: enumerator %s has no explicit %s and cannot follow %d, the largest value of %s; assign an explicit value (e.g., name=0) or use a wider integer type",
-		errEnumValueOverflow, enum.Name, name, kind, largest, largestType)
+	hint := "; assign an explicit value (e.g., name=0)"
+	if largestType != "int64" && largestType != "uint64" {
+		hint = "; assign an explicit value (e.g., name=0) or use a wider integer type"
+	}
+	return fmt.Errorf("%w: enum %s: enumerator %s has no explicit %s and cannot follow %d, the largest value of %s%s",
+		errEnumValueOverflow, enum.Name, name, kind, largest, largestType, hint)
 }
 
 // enumTemplateName returns the name of the template that renders enums of the
@@ -864,8 +874,9 @@ func isValueQuoteStart(line string, idx int) bool {
 // and tracks nested parentheses within this line only (not across lines), so
 // both single-line ENUM(Open=(, Close=), Word=word) and multiline Open=(,
 // declarations close at the outer ')'. It returns the byte index of the closing
-// ')', or -1 if the declaration does not close on this line.
-func scanEnumLine(line string) int {
+// ')' (or -1 if the declaration does not close on this line) and whether an
+// unquoted '(' was encountered on the line.
+func scanEnumLine(line string) (closeIdx int, sawOpenParen bool) {
 	level := 1
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
@@ -878,14 +889,15 @@ func scanEnumLine(line string) int {
 		switch ch {
 		case '(':
 			level++
+			sawOpenParen = true
 		case ')':
 			level--
 			if level == 0 {
-				return i
+				return i, sawOpenParen
 			}
 		}
 	}
-	return -1
+	return -1, sawOpenParen
 }
 
 // getEnumDeclFromComments parses the array of comment strings and creates a single Enum Declaration statement
@@ -894,11 +906,12 @@ func scanEnumLine(line string) int {
 func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 	const EnumPrefix = "ENUM("
 	var (
-		parts         []string
-		lines         []string
-		store         bool
-		foundEnum     bool
-		filteredLines []string
+		parts             []string
+		lines             []string
+		store             bool
+		foundEnum         bool
+		sawInnerOpenParen bool
+		filteredLines     []string
 	)
 
 	for _, comment := range comments {
@@ -917,12 +930,17 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 			// We must have had the start value in here
 			store = true
 			foundEnum = true
+			sawInnerOpenParen = false
 			start := strings.Index(line, EnumPrefix)
 			line = line[start+len(EnumPrefix):]
 		}
 		// we need to ignore anything after the value comment
 		lineWithoutCommentSuffix, _, _ := strings.Cut(line, parseCommentPrefix)
-		if closeIdx := scanEnumLine(lineWithoutCommentSuffix); closeIdx >= 0 {
+		closeIdx, sawOpenParen := scanEnumLine(lineWithoutCommentSuffix)
+		if sawOpenParen {
+			sawInnerOpenParen = true
+		}
+		if closeIdx >= 0 {
 			line = lineWithoutCommentSuffix[:closeIdx]
 			store = false
 		}
@@ -934,6 +952,9 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 		return "", errors.New("missing ENUM(...) comment; add // ENUM(value1, value2) above the type declaration")
 	}
 	if store {
+		if sawInnerOpenParen {
+			return "", errors.New(`unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')' or quote literal '(' values (e.g., Open="(")`)
+		}
 		return "", errors.New("unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')' (e.g., // ENUM(value1, value2))")
 	}
 

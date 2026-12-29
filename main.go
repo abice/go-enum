@@ -367,7 +367,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 
 				if argv.Check && len(filenames) == 0 {
 					out("go-enum check failed (no match). pattern: %s\n", color.Cyan(fileOption))
-					checkFailures = append(checkFailures, fmt.Sprintf("%s: no files matched pattern", fileOption))
+					checkFailures = append(checkFailures, fmt.Sprintf("%s: no files matched pattern; check the path or glob passed to --file/-f", fileOption))
 					hasCheckError = true
 					continue
 				}

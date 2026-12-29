@@ -5048,9 +5048,10 @@ func TestZeroAllocs(t *testing.T) {
 
 func TestMalformedEnumComments(t *testing.T) {
 	errorCases := []struct {
-		name        string
-		src         string
-		errContains []string
+		name           string
+		src            string
+		errContains    []string
+		errNotContains []string
 	}{
 		{
 			name:        "unclosed single-line ENUM(",
@@ -5075,7 +5076,7 @@ func TestMalformedEnumComments(t *testing.T) {
 		{
 			name:        "unclosed single-line ENUM with unbalanced opening paren",
 			src:         "package p\n// ENUM(Open=(, Word=word)\ntype Symbol string\n",
-			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", "close the declaration with ')'", `quote literal '(' values`},
 		},
 		{
 			name:        "empty ENUM()",
@@ -5101,6 +5102,18 @@ func TestMalformedEnumComments(t *testing.T) {
 			name:        "negative value on uint",
 			src:         "package p\n// ENUM(a=-1)\ntype Count uint\n",
 			errContains: []string{`enum "Count" (type uint)`, "unsigned enums require a non-negative integer", "signed integer such as int"},
+		},
+		{
+			name:           "out-of-range explicit value on uint64",
+			src:            "package p\n// ENUM(a=99999999999999999999999)\ntype Count uint64\n",
+			errContains:    []string{`enum "Count" (type uint64)`, "exceeds uint64 range"},
+			errNotContains: []string{"declare the type as string"},
+		},
+		{
+			name:           "out-of-range explicit value on int64",
+			src:            "package p\n// ENUM(a=99999999999999999999999)\ntype Count int64\n",
+			errContains:    []string{`enum "Count" (type int64)`, "exceeds int64 range"},
+			errNotContains: []string{"declare the type as string"},
 		},
 		{
 			name:        "non-numeric value on uint",
@@ -5194,6 +5207,9 @@ type Bad int
 			assert.Nil(t, out)
 			for _, want := range tc.errContains {
 				assert.Contains(t, err.Error(), want)
+			}
+			for _, unwant := range tc.errNotContains {
+				assert.NotContains(t, err.Error(), unwant)
 			}
 			if tc.name == "type alias bool suggests int or string" {
 				assert.NotContains(t, err.Error(), "type Flag bool")

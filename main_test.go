@@ -2552,6 +2552,7 @@ func TestCheckMode(t *testing.T) {
 		err := checkApp.Run([]string{"go-enum", "--file", "missing*.go", "--check"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no files matched pattern")
+		assert.Contains(t, err.Error(), "--file/-f")
 
 		var genArgv rootT
 		genApp, _, _ := newTestApp(&genArgv, nil)
