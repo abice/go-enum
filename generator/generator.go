@@ -468,7 +468,7 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 	}
 
 	if len(initialismReplacements) > 0 {
-		if err := g.validateConstantIdentifiers(f, prepared); err != nil {
+		if err := g.validateConstantIdentifiers(f, prepared, initialismReplacements); err != nil {
 			return nil, err
 		}
 	}
@@ -594,7 +594,7 @@ func (g *Generator) parseEnum(ts *ast.TypeSpec, initialismReplacements map[strin
 		var comment string
 
 		// Trim and store comments
-		if before, after, ok := strings.Cut(value, parseCommentPrefix); ok {
+		if before, after, ok := cutEnumComment(value); ok {
 			comment = strings.TrimSpace(unescapeComment(after))
 			// value without comment
 			value = before
@@ -868,6 +868,25 @@ func isValueQuoteStart(line string, idx int) bool {
 	return false
 }
 
+// cutEnumComment splits s at the first inline "//" comment outside matched
+// "..." or '...' value quotes immediately following '=' (matching scanEnumLine's
+// quoting rule). If no inline comment is found, it returns (s, "", false).
+func cutEnumComment(s string) (before, after string, found bool) {
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if (ch == '"' || ch == '\'') && isValueQuoteStart(s, i) {
+			if end := strings.IndexByte(s[i+1:], ch); end >= 0 {
+				i += 1 + end
+				continue
+			}
+		}
+		if ch == '/' && i+1 < len(s) && s[i+1] == '/' {
+			return s[:i], s[i+len(parseCommentPrefix):], true
+		}
+	}
+	return s, "", false
+}
+
 // scanEnumLine scans a single line of an ENUM(...) declaration (already stripped
 // of inline // comments) to find the closing ')' that terminates ENUM(...).
 // It skips parentheses inside matched "..." or '...' value quotes after '='
@@ -935,7 +954,7 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 			line = line[start+len(EnumPrefix):]
 		}
 		// we need to ignore anything after the value comment
-		lineWithoutCommentSuffix, _, _ := strings.Cut(line, parseCommentPrefix)
+		lineWithoutCommentSuffix, _, _ := cutEnumComment(line)
 		closeIdx, sawOpenParen := scanEnumLine(lineWithoutCommentSuffix)
 		if sawOpenParen {
 			sawInnerOpenParen = true
@@ -973,7 +992,7 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 func parseLinePart(line string) (paramLevel int, trimmed string) {
 	trimmed = line
 	comment := ""
-	if before, after, ok := strings.Cut(line, parseCommentPrefix); ok {
+	if before, after, ok := cutEnumComment(line); ok {
 		trimmed = before
 		comment = "//" + url.QueryEscape(strings.TrimSpace(after))
 	}

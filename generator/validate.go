@@ -30,6 +30,7 @@ func emittedEnumName(enumType string, val EnumValue, forceLower, forceUpper bool
 // resolve a name collision on retry.
 func (g *Generator) canResolveByRemovingCaseFlags(f *ast.File, enum *Enum, forceLower, forceUpper bool) bool {
 	fileDecls := collectFileDeclNames(f)
+	helpers := g.builtinHelperNames([]preparedEnum{{enum: enum}})
 	seenIdent := make(map[string]struct{}, len(enum.Values))
 	seenName := make(map[string]struct{}, len(enum.Values))
 	for _, ev := range enum.Values {
@@ -38,6 +39,9 @@ func (g *Generator) canResolveByRemovingCaseFlags(f *ast.File, enum *Enum, force
 		}
 		if ev.PrefixedName != skipHolder {
 			if _, dup := fileDecls[ev.PrefixedName]; dup {
+				return false
+			}
+			if _, dup := helpers[ev.PrefixedName]; dup {
 				return false
 			}
 			if _, dup := seenIdent[ev.PrefixedName]; dup {
@@ -231,20 +235,107 @@ func joinRemedies(remedies []string) string {
 	}
 }
 
-func (g *Generator) baseConstantIdentifier(enum *Enum, val EnumValue) string {
+func (g *Generator) constantIdentifierWithPrefix(enum *Enum, val EnumValue, prefix string, initialismReplacements map[string]string) string {
 	if val.Name == skipHolder {
 		return skipHolder
 	}
-	ident := enum.Prefix + val.Name
+	ident := prefix + val.Name
 	ident = g.sanitizeValue(ident)
 	if !g.LeaveSnakeCase {
 		ident = snakeToCamelCase(ident)
 	}
-	return ident
+	return applyInitialisms(ident, initialismReplacements)
+}
+
+func (g *Generator) baseConstantIdentifier(enum *Enum, val EnumValue) string {
+	return g.constantIdentifierWithPrefix(enum, val, enum.Prefix, nil)
+}
+
+func (g *Generator) builtinHelperNames(prepared []preparedEnum) map[string]struct{} {
+	helpers := make(map[string]struct{})
+	for _, item := range prepared {
+		enum := item.enum
+		if !g.usesBuiltinTemplate(enum.Type) {
+			continue
+		}
+		if !g.NoIter {
+			helpers[enum.Name+"Iter"] = struct{}{}
+			helpers["_"+enum.Name+"IterValues"] = struct{}{}
+		}
+		if g.Len {
+			helpers[enum.Name+"Len"] = struct{}{}
+		}
+		if g.Names {
+			helpers[enum.Name+"Names"] = struct{}{}
+		}
+		if g.Values {
+			helpers[enum.Name+"Values"] = struct{}{}
+		}
+		sqlMode := g.sqlModeFor(enum)
+		parseNeeded := g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
+		generateParse := !g.NoParse || parseNeeded
+		if generateParse {
+			helpers["ErrInvalid"+enum.Name] = struct{}{}
+			if !g.NoParse {
+				helpers["Parse"+enum.Name] = struct{}{}
+			} else {
+				helpers["parse"+enum.Name] = struct{}{}
+			}
+		}
+		if g.MustParse {
+			helpers["MustParse"+enum.Name] = struct{}{}
+		}
+		if sqlMode.nullEnabled {
+			helpers["Null"+enum.Name] = struct{}{}
+			helpers["NewNull"+enum.Name] = struct{}{}
+		}
+		if sqlMode.nullStrEnabled {
+			helpers["Null"+enum.Name+"Str"] = struct{}{}
+			helpers["NewNull"+enum.Name+"Str"] = struct{}{}
+		}
+	}
+	return helpers
+}
+
+func (g *Generator) canResolveByRemovingNoPrefix(f *ast.File, prepared []preparedEnum, initialismReplacements map[string]string) bool {
+	fileDecls := collectFileDeclNames(f)
+	helpers := g.builtinHelperNames(prepared)
+	seen := make(map[string]struct{})
+	for _, item := range prepared {
+		enum := item.enum
+		if !g.usesBuiltinTemplate(enum.Type) {
+			continue
+		}
+		restoredPrefix := g.Prefix + enum.Name
+		for _, val := range enum.Values {
+			if val.Name == skipHolder || val.PrefixedName == skipHolder {
+				continue
+			}
+			ident := g.constantIdentifierWithPrefix(enum, val, restoredPrefix, initialismReplacements)
+			if ident == skipHolder {
+				continue
+			}
+			if _, dup := fileDecls[ident]; dup {
+				return false
+			}
+			if _, dup := helpers[ident]; dup {
+				return false
+			}
+			if _, dup := seen[ident]; dup {
+				return false
+			}
+			seen[ident] = struct{}{}
+		}
+	}
+	return true
 }
 
 func (g *Generator) canResolveByRemovingInitialisms(f *ast.File, prepared []preparedEnum, headerDecls, generatedHelpers map[string]string) bool {
 	fileDecls := collectFileDeclNames(f)
+	var builtinHelpers map[string]struct{}
+	if generatedHelpers == nil {
+		builtinHelpers = g.builtinHelperNames(prepared)
+	}
 	seen := make(map[string]struct{})
 	changed := false
 	for _, item := range prepared {
@@ -270,6 +361,9 @@ func (g *Generator) canResolveByRemovingInitialisms(f *ast.File, prepared []prep
 				return false
 			}
 			if _, dup := generatedHelpers[base]; dup {
+				return false
+			}
+			if _, dup := builtinHelpers[base]; dup {
 				return false
 			}
 			if _, dup := seen[base]; dup {
@@ -416,7 +510,7 @@ type renderedRange struct {
 // validateConstantIdentifiers rejects input files in which non-skipped enum
 // constants rendered by built-in templates collide with top-level declarations
 // in the same input file or with each other.
-func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []preparedEnum) error {
+func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []preparedEnum, initialismReplacements map[string]string) error {
 	fileDecls := collectFileDeclNames(f)
 	seen := make(map[string]identifierOrigin)
 	for _, item := range prepared {
@@ -451,7 +545,7 @@ func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []prepared
 				var remedies []string
 				if g.NoPrefix {
 					remedies = []string{"rename one value"}
-					if !hasDuplicateConstantIdent(prev.enum, val.PrefixedName) && !hasDuplicateConstantIdent(enum, val.PrefixedName) {
+					if g.canResolveByRemovingNoPrefix(f, prepared, initialismReplacements) {
 						remedies = append(remedies, "remove --noprefix")
 					}
 				} else {

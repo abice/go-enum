@@ -821,6 +821,27 @@ func TestValidationRemediationHints(t *testing.T) {
 			errNotContains: []string{"--prefix"},
 		},
 		{
+			name:           "cross-enum noprefix collision omits remove noprefix when restored prefixes collide",
+			src:            "package p\n// ENUM(C, BC)\ntype A int\n// ENUM(C)\ntype AB int\n",
+			opts:           []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains:    []string{"both produce constant identifier", "rename one value"},
+			errNotContains: []string{"remove --noprefix"},
+		},
+		{
+			name:           "cross-enum noprefix collision omits remove noprefix when restored prefix hits helper",
+			src:            "package p\n// ENUM(iter)\ntype Kind int\n// ENUM(iter)\ntype Other int\n",
+			opts:           []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains:    []string{"both produce constant identifier", "rename one value"},
+			errNotContains: []string{"remove --noprefix"},
+		},
+		{
+			name:           "same-enum initialism collision omits initialism hint when base hits helper",
+			src:            "package p\n// ENUM(iter, ITER)\ntype Kind int\n",
+			opts:           []Option{WithInitialisms("ITER")},
+			errContains:    []string{"duplicate constant identifier", "rename one value in ENUM(...)"},
+			errNotContains: []string{"--initialism"},
+		},
+		{
 			name:        "constant colliding with KindIter suggests noiter",
 			src:         "package p\n// ENUM(iter)\ntype Kind int\n",
 			errContains: []string{`collides with generated helper "KindIter"`, "pass --noiter"},

@@ -5388,4 +5388,36 @@ type Bad int
 			})
 		}
 	})
+
+	t.Run("quoted string values containing // succeed in single-line and multiline declarations", func(t *testing.T) {
+		t.Run("single-line", func(t *testing.T) {
+			src := "package p\n\n// ENUM(home=\"https://example.com\", other=\"x\")\ntype URL string\n"
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			outStr := string(out)
+			assert.Contains(t, outStr, `URLHome URL = "https://example.com"`)
+			assert.Contains(t, outStr, `URLOther URL = "x"`)
+			_, err = checkGenerated(src, out, nil)
+			require.NoError(t, err)
+		})
+
+		t.Run("multiline with trailing doc comment", func(t *testing.T) {
+			src := "package p\n\n// ENUM(\n// home=\"https://example.com\", // homepage URL\n// docs='https://docs.example.com',\n// other=\"x\",\n// )\ntype URL string\n"
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			outStr := string(out)
+			assert.Contains(t, outStr, `URLHome URL = "https://example.com"`)
+			assert.Contains(t, outStr, `URLDocs URL = "https://docs.example.com"`)
+			assert.Contains(t, outStr, `URLOther URL = "x"`)
+			assert.Contains(t, outStr, "// homepage URL")
+			_, err = checkGenerated(src, out, nil)
+			require.NoError(t, err)
+		})
+	})
 }
