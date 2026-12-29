@@ -500,11 +500,21 @@ func hasGeneratedHeaderMarker(src []byte) bool {
 	return len(rest) == 0 || rest[0] == '\n' || bytes.HasPrefix(rest, []byte("\r\n"))
 }
 
-func isBuildMetadataLine(line []byte) bool {
-	return bytes.HasPrefix(line, []byte("// Version:")) ||
-		bytes.HasPrefix(line, []byte("// Revision:")) ||
-		bytes.HasPrefix(line, []byte("// Build Date:")) ||
-		bytes.HasPrefix(line, []byte("// Built By:"))
+// buildMetadataSlot returns the ordered enum.tmpl slot index (0..3) for a
+// build-metadata comment line in the generated header, or -1 if line is not one.
+func buildMetadataSlot(line []byte) int {
+	switch {
+	case bytes.HasPrefix(line, []byte("// Version:")):
+		return 0
+	case bytes.HasPrefix(line, []byte("// Revision:")):
+		return 1
+	case bytes.HasPrefix(line, []byte("// Build Date:")):
+		return 2
+	case bytes.HasPrefix(line, []byte("// Built By:")):
+		return 3
+	default:
+		return -1
+	}
 }
 
 // normalizeGeneratedHeader strips optional build-metadata comment lines
@@ -517,6 +527,7 @@ func normalizeGeneratedHeader(src []byte) []byte {
 	}
 
 	rest := src[len(marker):]
+	lastSlot := -1
 	var pendingBlanks []byte
 	for len(rest) > 0 {
 		lineEnd := bytes.IndexByte(rest, '\n')
@@ -533,10 +544,20 @@ func normalizeGeneratedHeader(src []byte) []byte {
 			rest = rest[len(line):]
 			continue
 		}
-		if isBuildMetadataLine(trimmed) {
-			// Drop blanks sitting between metadata lines so outputs with empty
-			// Revision/Build Date match outputs with all four lines populated.
+		if slot := buildMetadataSlot(trimmed); slot > lastSlot {
+			// In enum.tmpl, omitted metadata slots leave empty lines that
+			// goimports collapses to a single blank line between non-adjacent
+			// slots (and zero blank lines between adjacent slots). Only drop
+			// blanks that match that exact placeholder layout.
+			expectedBlanks := 0
+			if slot > lastSlot+1 {
+				expectedBlanks = 1
+			}
+			if len(pendingBlanks) != expectedBlanks {
+				break
+			}
 			pendingBlanks = pendingBlanks[:0]
+			lastSlot = slot
 			rest = rest[len(line):]
 			continue
 		}

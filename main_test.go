@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -2433,6 +2434,32 @@ func TestCheckMode(t *testing.T) {
 		require.NoError(t, os.WriteFile(outFile, []byte(emptyMeta), 0o644))
 		require.NoError(t, runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check"))
 
+		// Single blank between Revision and Built By (omitted Build Date) -> passes.
+		revBuiltBy := generatedHeaderMarker + "// Version: v1.0.0\n// Revision: deadbeef\n\n// Built By: ci" + bodyPart
+		require.NoError(t, os.WriteFile(outFile, []byte(revBuiltBy), 0o644))
+		require.NoError(t, runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check"))
+
+		// Extra blank between adjacent populated metadata lines -> fails.
+		blankBetweenAdjacent := generatedHeaderMarker + "// Version: v1.0.0\n\n// Revision: deadbeef\n// Build Date: 2026-01-01\n// Built By: ci" + bodyPart
+		require.NoError(t, os.WriteFile(outFile, []byte(blankBetweenAdjacent), 0o644))
+		err = runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "out of date")
+
+		// Extra second blank between non-adjacent populated metadata lines -> fails.
+		extraBlankBetweenNonAdjacent := generatedHeaderMarker + "// Version: v1.0.0\n// Revision: deadbeef\n\n\n// Built By: ci" + bodyPart
+		require.NoError(t, os.WriteFile(outFile, []byte(extraBlankBetweenNonAdjacent), 0o644))
+		err = runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "out of date")
+
+		// Extra blank between generated marker and Version -> fails.
+		blankBeforeVersion := generatedHeaderMarker + "\n// Version: v1.0.0\n// Revision: deadbeef\n// Build Date: 2026-01-01\n// Built By: ci" + bodyPart
+		require.NoError(t, os.WriteFile(outFile, []byte(blankBeforeVersion), 0o644))
+		err = runCheck("go-enum", "--file", srcFile, "--buildtag", "custom", "--check")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "out of date")
+
 		// Extra blank line after metadata -> fails.
 		extraBlank := generatedHeaderMarker + "// Version: v1.0.0\n" + bodyPart
 		require.NoError(t, os.WriteFile(outFile, []byte(extraBlank), 0o644))
@@ -2556,7 +2583,11 @@ func TestCheckModeSubprocessExitCode(t *testing.T) {
 	require.NoError(t, err)
 
 	tmpDir := t.TempDir()
-	binPath := filepath.Join(tmpDir, "go-enum")
+	binName := "go-enum"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	binPath := filepath.Join(tmpDir, binName)
 	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-o", binPath, ".")
 	buildCmd.Dir = repoDir
 	buildCmd.Env = append(os.Environ(), "GOWORK=off")

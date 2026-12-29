@@ -861,9 +861,9 @@ func isValueQuoteStart(line string, idx int) bool {
 // scanEnumLine scans a single line of an ENUM(...) declaration (already stripped
 // of inline // comments) to find the closing ')' that terminates ENUM(...).
 // It skips parentheses inside matched "..." or '...' value quotes after '='
-// and tracks nested parentheses only within the current comma-separated entry
-// on this line so an unquoted '(' value (such as Open=(,) does not prevent a
-// later ')' from closing ENUM(...). It returns the byte index of the closing
+// and tracks nested parentheses within this line only (not across lines), so
+// both single-line ENUM(Open=(, Close=), Word=word) and multiline Open=(,
+// declarations close at the outer ')'. It returns the byte index of the closing
 // ')', or -1 if the declaration does not close on this line.
 func scanEnumLine(line string) int {
 	level := 1
@@ -876,8 +876,6 @@ func scanEnumLine(line string) int {
 			}
 		}
 		switch ch {
-		case ',':
-			level = 1
 		case '(':
 			level++
 		case ')':

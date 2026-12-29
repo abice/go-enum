@@ -5073,6 +5073,11 @@ func TestMalformedEnumComments(t *testing.T) {
 			errContains: []string{`enum "Call"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
 		},
 		{
+			name:        "unclosed single-line ENUM with unbalanced opening paren",
+			src:         "package p\n// ENUM(Open=(, Word=word)\ntype Symbol string\n",
+			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
 			name:        "empty ENUM()",
 			src:         "package p\n// ENUM()\ntype Status int\n",
 			errContains: []string{`enum "Status"`, "empty ENUM() declaration", "list at least one value"},
@@ -5324,8 +5329,8 @@ type Bad int
 		require.NoError(t, err)
 	})
 
-	t.Run("unquoted opening parenthesis in single-line string value succeeds", func(t *testing.T) {
-		src := "package p\n\n// ENUM(Open=(, Word=word)\ntype Symbol string\n"
+	t.Run("unquoted opening and closing parentheses in single-line declaration succeed", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Open=(, Close=), Word=word)\ntype Symbol string\n"
 		g := NewGenerator()
 		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
 		require.NoError(t, err)
@@ -5333,6 +5338,7 @@ type Bad int
 		require.NoError(t, err)
 		outStr := string(out)
 		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
 		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
 		_, err = checkGenerated(src, out, nil)
 		require.NoError(t, err)
