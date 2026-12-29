@@ -8,6 +8,8 @@ package example
 
 import (
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -22,6 +24,19 @@ const (
 	// UnparsedStringE is a UnparsedString of type E.
 	UnparsedStringE UnparsedString = "E"
 )
+
+var _UnparsedStringIterValues = [...]UnparsedString{
+	UnparsedStringA,
+	UnparsedStringB,
+	UnparsedStringC,
+	UnparsedStringD,
+	UnparsedStringE,
+}
+
+// UnparsedStringIter returns an iterator over the valid values for UnparsedString.
+func UnparsedStringIter() iter.Seq[UnparsedString] {
+	return slices.Values(_UnparsedStringIterValues[:])
+}
 
 // String implements the Stringer interface.
 func (x UnparsedString) String() string {
@@ -61,6 +76,19 @@ const (
 )
 
 const _UnparsedValuesName = "ABCDE"
+
+var _UnparsedValuesIterValues = [...]UnparsedValues{
+	UnparsedValuesA,
+	UnparsedValuesB,
+	UnparsedValuesC,
+	UnparsedValuesD,
+	UnparsedValuesE,
+}
+
+// UnparsedValuesIter returns an iterator over the valid values for UnparsedValues.
+func UnparsedValuesIter() iter.Seq[UnparsedValues] {
+	return slices.Values(_UnparsedValuesIterValues[:])
+}
 
 var _UnparsedValuesIndex = [...]uint8{0, 1, 2, 3, 4, 5}
 

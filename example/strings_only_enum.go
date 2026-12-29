@@ -11,6 +11,8 @@ import (
 	json "encoding/json"
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 	"strings"
 )
 
@@ -45,6 +47,18 @@ func StrStateValues() []StrState {
 		StrStateCompleted,
 		StrStateFailed,
 	}
+}
+
+var _StrStateIterValues = [...]StrState{
+	StrStatePending,
+	StrStateRunning,
+	StrStateCompleted,
+	StrStateFailed,
+}
+
+// StrStateIter returns an iterator over the valid values for StrState.
+func StrStateIter() iter.Seq[StrState] {
+	return slices.Values(_StrStateIterValues[:])
 }
 
 // String implements the Stringer interface.

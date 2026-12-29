@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -27,6 +29,19 @@ const (
 var ErrInvalidAnimal = errors.New("not a valid Animal")
 
 const _AnimalName = "CatDogFishFish++Fish#"
+
+var _AnimalIterValues = [...]Animal{
+	AnimalCat,
+	AnimalDog,
+	AnimalFish,
+	AnimalFishPlusPlus,
+	AnimalFishSharp,
+}
+
+// AnimalIter returns an iterator over the valid values for Animal.
+func AnimalIter() iter.Seq[Animal] {
+	return slices.Values(_AnimalIterValues[:])
+}
 
 var _AnimalIndex = [...]uint8{0, 3, 6, 10, 16, 21}
 

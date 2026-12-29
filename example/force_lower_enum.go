@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -21,6 +23,16 @@ const (
 var ErrInvalidForceLowerType = errors.New("not a valid ForceLowerType")
 
 const _ForceLowerTypeName = "dataswapbootnode"
+
+var _ForceLowerTypeIterValues = [...]ForceLowerType{
+	ForceLowerTypeDataSwap,
+	ForceLowerTypeBootNode,
+}
+
+// ForceLowerTypeIter returns an iterator over the valid values for ForceLowerType.
+func ForceLowerTypeIter() iter.Seq[ForceLowerType] {
+	return slices.Values(_ForceLowerTypeIterValues[:])
+}
 
 var _ForceLowerTypeIndex = [...]uint8{0, 8, 16}
 

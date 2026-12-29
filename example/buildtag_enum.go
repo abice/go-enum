@@ -11,6 +11,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -25,6 +27,17 @@ const (
 var ErrInvalidBuildTagMode = errors.New("not a valid BuildTagMode")
 
 const _BuildTagModeName = "AlphaBetaGamma"
+
+var _BuildTagModeIterValues = [...]BuildTagMode{
+	BuildTagModeAlpha,
+	BuildTagModeBeta,
+	BuildTagModeGamma,
+}
+
+// BuildTagModeIter returns an iterator over the valid values for BuildTagMode.
+func BuildTagModeIter() iter.Seq[BuildTagMode] {
+	return slices.Values(_BuildTagModeIterValues[:])
+}
 
 var _BuildTagModeIndex = [...]uint8{0, 5, 9, 14}
 

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bradleyjkemp/cupaloy/v2"
@@ -565,6 +566,21 @@ func generatedSQLIntValues(t *testing.T, input string, output []byte, enum strin
 	return values
 }
 
+type lockedImporter struct {
+	mu       sync.Mutex
+	importer types.Importer
+}
+
+func (l *lockedImporter) Import(path string) (*types.Package, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.importer.Import(path)
+}
+
+var sharedSourceImporter = &lockedImporter{
+	importer: importer.ForCompiler(token.NewFileSet(), "source", nil),
+}
+
 // checkGenerated type-checks the input together with the generated output and
 // returns the parsed generated file.
 func checkGenerated(input string, output []byte, info *types.Info) (*ast.File, error) {
@@ -578,7 +594,7 @@ func checkGenerated(input string, output []byte, info *types.Info) (*ast.File, e
 		return nil, err
 	}
 
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	conf := types.Config{Importer: sharedSourceImporter}
 	_, err = conf.Check("test", fset, []*ast.File{src, gen}, info)
 	return gen, err
 }
@@ -1724,6 +1740,8 @@ func TestNewGeneratorWithConfig(t *testing.T) {
 		Initialisms:     []string{"HTTP", "URL"},
 		NoComments:      true,
 		Values:          true,
+		Len:             true,
+		NoIter:          true,
 	}
 
 	g := NewGeneratorWithConfig(config)
@@ -1740,6 +1758,8 @@ func TestNewGeneratorWithConfig(t *testing.T) {
 	assert.Equal(t, config.Initialisms, g.Initialisms)
 	assert.Equal(t, config.NoComments, g.NoComments)
 	assert.Equal(t, config.Values, g.Values)
+	assert.Equal(t, config.Len, g.Len)
+	assert.Equal(t, config.NoIter, g.NoIter)
 
 	// Test default values
 	assert.Equal(t, "-", g.Version)
@@ -1758,6 +1778,8 @@ func TestNewGeneratorConfig(t *testing.T) {
 
 	assert.NotNil(t, config)
 	assert.False(t, config.NoPrefix)
+	assert.False(t, config.Len)
+	assert.False(t, config.NoIter)
 	assert.NotNil(t, config.ReplacementNames)
 	assert.Equal(t, "encoding/json", config.JSONPkg)
 	assert.Empty(t, config.ReplacementNames)
@@ -1827,6 +1849,8 @@ func TestAllOptionsIntegration(t *testing.T) {
 	g := NewGenerator(
 		WithSQLInt(),
 		WithValues(),
+		WithLen(),
+		WithNoIter(),
 		WithJsonPkg("custom/json"),
 		WithNoComments(),
 		WithBuildTags("integration", "test"),
@@ -1835,6 +1859,8 @@ func TestAllOptionsIntegration(t *testing.T) {
 
 	assert.True(t, g.SQLInt)
 	assert.True(t, g.Values)
+	assert.True(t, g.Len)
+	assert.True(t, g.NoIter)
 	assert.Equal(t, "custom/json", g.JSONPkg)
 	assert.True(t, g.NoComments)
 	assert.Equal(t, []string{"integration", "test"}, g.BuildTags)
@@ -2057,7 +2083,7 @@ type Number int
 	for _, imp := range parsed.Imports {
 		importsList = append(importsList, imp.Path.Value)
 	}
-	assert.Equal(t, []string{`"fmt"`}, importsList)
+	assert.Equal(t, []string{`"fmt"`, `"iter"`, `"slices"`}, importsList)
 
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n\ngo 1.26\n"), 0o600))
@@ -4312,4 +4338,705 @@ type Status int
 	assert.Contains(t, outStr, "func StatusCustomNames() string")
 	assert.Contains(t, outStr, "func StatusCustomValues() string")
 	assert.Contains(t, outStr, "func StatusCustomFlag() string")
+}
+
+func TestWithLen(t *testing.T) {
+	cfg := NewGeneratorConfig()
+	assert.False(t, cfg.Len)
+	WithLen()(cfg)
+	assert.True(t, cfg.Len)
+}
+
+func TestWithNoIter(t *testing.T) {
+	cfg := NewGeneratorConfig()
+	assert.False(t, cfg.NoIter)
+	assert.False(t, NewGenerator().NoIter)
+	WithNoIter()(cfg)
+	assert.True(t, cfg.NoIter)
+}
+
+func TestLenAndIterIsolatedAndMixed(t *testing.T) {
+	const numericOnly = "package probe\n\n// ENUM(alpha, beta)\ntype Num int\n"
+	const stringOnly = "package probe\n\n// ENUM(alpha, beta)\ntype Str string\n"
+	const mixed = "package probe\n\n// ENUM(_, alpha, beta = 10)\ntype Num int\n\n// ENUM(_, alpha, beta = other)\ntype Str string\n"
+
+	cases := []struct {
+		name     string
+		src      string
+		opts     []Option
+		enums    []string
+		wantLen  bool
+		wantIter bool
+	}{
+		{name: "numeric defaults enable iter", src: numericOnly, opts: nil, enums: []string{"Num"}, wantIter: true},
+		{name: "numeric noiter", src: numericOnly, opts: []Option{WithNoIter()}, enums: []string{"Num"}},
+		{name: "numeric len+noiter", src: numericOnly, opts: []Option{WithLen(), WithNoIter()}, enums: []string{"Num"}, wantLen: true},
+		{name: "numeric noiter+noparse", src: numericOnly, opts: []Option{WithNoIter(), WithNoParse()}, enums: []string{"Num"}},
+		{name: "numeric len+noparse keeps default iter", src: numericOnly, opts: []Option{WithLen(), WithNoParse()}, enums: []string{"Num"}, wantLen: true, wantIter: true},
+		{name: "string defaults enable iter", src: stringOnly, opts: nil, enums: []string{"Str"}, wantIter: true},
+		{name: "string noiter", src: stringOnly, opts: []Option{WithNoIter()}, enums: []string{"Str"}},
+		{name: "string len+noiter", src: stringOnly, opts: []Option{WithLen(), WithNoIter()}, enums: []string{"Str"}, wantLen: true},
+		{name: "string noiter+noparse", src: stringOnly, opts: []Option{WithNoIter(), WithNoParse()}, enums: []string{"Str"}},
+		{name: "string len+noparse keeps default iter", src: stringOnly, opts: []Option{WithLen(), WithNoParse()}, enums: []string{"Str"}, wantLen: true, wantIter: true},
+		{
+			name: "mixed with interacting flags and default iter",
+			src:  mixed,
+			opts: []Option{
+				WithLen(), WithNoParse(), WithMarshal(), WithFlag(),
+				WithSQLDriver(), WithSQLNullInt(), WithSQLNullStr(),
+				WithNoIota(), WithNoComments(), WithNames(), WithValues(),
+			},
+			enums:    []string{"Num", "Str"},
+			wantLen:  true,
+			wantIter: true,
+		},
+		{
+			name: "mixed with interacting flags and noiter",
+			src:  mixed,
+			opts: []Option{
+				WithLen(), WithNoIter(), WithNoParse(), WithMarshal(), WithFlag(),
+				WithSQLDriver(), WithSQLNullInt(), WithSQLNullStr(),
+				WithNoIota(), WithNoComments(), WithNames(), WithValues(),
+			},
+			enums:    []string{"Num", "Str"},
+			wantLen:  true,
+			wantIter: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			f, err := parser.ParseFile(g.fileSet, "probe.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NotEmpty(t, out)
+			require.NoError(t, typeCheckGenerated(t, tc.src, out))
+
+			outStr := string(out)
+			for _, name := range tc.enums {
+				if tc.wantLen {
+					assert.Contains(t, outStr, "func "+name+"Len() int")
+					assert.Contains(t, outStr, "return 2")
+				} else {
+					assert.NotContains(t, outStr, "func "+name+"Len() int")
+				}
+				if tc.wantIter {
+					assert.Contains(t, outStr, "func "+name+"Iter() iter.Seq["+name+"]")
+					assert.Contains(t, outStr, "slices.Values(_"+name+"IterValues[:])")
+				} else {
+					assert.NotContains(t, outStr, "_"+name+"IterValues")
+					assert.NotContains(t, outStr, "func "+name+"Iter()")
+				}
+			}
+			if !tc.wantIter {
+				assert.NotContains(t, outStr, `"iter"`)
+				assert.NotContains(t, outStr, `"slices"`)
+			}
+		})
+	}
+}
+
+func TestLenAndIterEdgeCases(t *testing.T) {
+	t.Run("skipped and all-skipped values", func(t *testing.T) {
+		const src = `package probe
+
+// ENUM(_, a, _, b)
+type Sparse int
+
+// ENUM(_)
+type EmptyNum int
+
+// ENUM(_)
+type EmptyStr string
+`
+		g := NewGenerator(WithLen())
+		f, err := parser.ParseFile(g.fileSet, "probe.go", src, parser.ParseComments)
+		require.NoError(t, err)
+
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		require.NoError(t, typeCheckGenerated(t, src, out))
+		outStr := string(out)
+
+		assert.Contains(t, outStr, "func SparseLen() int {\n\treturn 2\n}")
+		assert.Contains(t, outStr, "func EmptyNumLen() int {\n\treturn 0\n}")
+		assert.Contains(t, outStr, "func EmptyStrLen() int {\n\treturn 0\n}")
+		assert.Contains(t, outStr, "var _EmptyNumIterValues = [...]EmptyNum{}")
+		assert.Contains(t, outStr, "var _EmptyStrIterValues = [...]EmptyStr{}")
+	})
+
+	t.Run("helper collisions without initialisms", func(t *testing.T) {
+		rejectCases := []struct {
+			name string
+			src  string
+			opts []Option
+			want string
+		}{
+			{
+				name: "numeric iter value collides with default Iter",
+				src:  "package probe\n\n// ENUM(iter)\ntype Kind int\n",
+				want: "KindIter",
+			},
+			{
+				name: "string iter value collides with default Iter",
+				src:  "package probe\n\n// ENUM(iter)\ntype Kind string\n",
+				want: "KindIter",
+			},
+			{
+				name: "numeric len value collides with Len",
+				src:  "package probe\n\n// ENUM(len)\ntype Kind int\n",
+				opts: []Option{WithLen(), WithNoIter()},
+				want: "KindLen",
+			},
+			{
+				name: "string len value collides with Len",
+				src:  "package probe\n\n// ENUM(len)\ntype Kind string\n",
+				opts: []Option{WithLen(), WithNoIter()},
+				want: "KindLen",
+			},
+			{
+				name: "numeric len and iter values collide when len enabled",
+				src:  "package probe\n\n// ENUM(len, iter)\ntype Kind int\n",
+				opts: []Option{WithLen()},
+				want: "KindLen",
+			},
+		}
+
+		for _, tc := range rejectCases {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewGenerator(tc.opts...)
+				f, err := parser.ParseFile(g.fileSet, "probe.go", tc.src, parser.ParseComments)
+				require.NoError(t, err)
+
+				out, err := g.Generate(f)
+				require.Error(t, err)
+				assert.Nil(t, out)
+				assert.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.Contains(t, err.Error(), tc.want)
+			})
+		}
+
+		allowCases := []struct {
+			name string
+			src  string
+			opts []Option
+		}{
+			{
+				name: "allows iter value when noiter is set",
+				src:  "package probe\n\n// ENUM(iter)\ntype Kind int\n",
+				opts: []Option{WithNoIter()},
+			},
+			{
+				name: "allows ordinary enum with default iter",
+				src:  "package probe\n\n// ENUM(one, two)\ntype Kind int\n",
+			},
+		}
+
+		for _, tc := range allowCases {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewGenerator(tc.opts...)
+				f, err := parser.ParseFile(g.fileSet, "probe.go", tc.src, parser.ParseComments)
+				require.NoError(t, err)
+
+				out, err := g.Generate(f)
+				require.NoError(t, err)
+				require.NoError(t, typeCheckGenerated(t, tc.src, out))
+			})
+		}
+	})
+
+	t.Run("same-file input declarations vs iterator and length helpers", func(t *testing.T) {
+		for _, initCase := range []struct {
+			name string
+			opts []Option
+		}{
+			{name: "without initialisms"},
+			{name: "with initialisms", opts: []Option{WithInitialisms("HTTP")}},
+		} {
+			t.Run(initCase.name, func(t *testing.T) {
+				cases := []struct {
+					name       string
+					src        string
+					want       string
+					wantNoIter bool
+					extraOpts  []Option
+				}{
+					{
+						name:       "existing type KindIter collides with numeric enum",
+						src:        "package probe\n\ntype KindIter int\n\n// ENUM(one, two)\ntype Kind int\n",
+						want:       "KindIter",
+						wantNoIter: true,
+					},
+					{
+						name:       "existing func KindIter collides with numeric enum",
+						src:        "package probe\n\nfunc KindIter() {}\n\n// ENUM(one, two)\ntype Kind int\n",
+						want:       "KindIter",
+						wantNoIter: true,
+					},
+					{
+						name:       "existing type _KindIterValues collides with numeric enum",
+						src:        "package probe\n\ntype _KindIterValues int\n\n// ENUM(one, two)\ntype Kind int\n",
+						want:       "_KindIterValues",
+						wantNoIter: true,
+					},
+					{
+						name:       "existing var _KindIterValues collides with string enum",
+						src:        "package probe\n\nvar _KindIterValues int\n\n// ENUM(one, two)\ntype Kind string\n",
+						want:       "_KindIterValues",
+						wantNoIter: true,
+					},
+					{
+						name:       "existing type KindLen collides when len enabled",
+						src:        "package probe\n\ntype KindLen int\n\n// ENUM(one, two)\ntype Kind int\n",
+						want:       "KindLen",
+						wantNoIter: false,
+						extraOpts:  []Option{WithLen(), WithNoIter()},
+					},
+				}
+
+				for _, tc := range cases {
+					t.Run(tc.name, func(t *testing.T) {
+						opts := append([]Option{}, initCase.opts...)
+						opts = append(opts, tc.extraOpts...)
+						g := NewGenerator(opts...)
+						f, err := parser.ParseFile(g.fileSet, "probe.go", tc.src, parser.ParseComments)
+						require.NoError(t, err)
+
+						out, err := g.Generate(f)
+						require.Error(t, err)
+						assert.Nil(t, out)
+						assert.ErrorIs(t, err, errDuplicateEnumIdentifier)
+						assert.Contains(t, err.Error(), tc.want)
+						if tc.wantNoIter {
+							assert.Contains(t, err.Error(), "--noiter")
+
+							allowOpts := append([]Option{}, initCase.opts...)
+							allowOpts = append(allowOpts, WithNoIter())
+							g2 := NewGenerator(allowOpts...)
+							f2, err := parser.ParseFile(g2.fileSet, "probe.go", tc.src, parser.ParseComments)
+							require.NoError(t, err)
+							out2, err := g2.Generate(f2)
+							require.NoError(t, err)
+							require.NoError(t, typeCheckGenerated(t, tc.src, out2))
+						}
+					})
+				}
+			})
+		}
+
+		t.Run("existing import alias KindIter collides with generated iterator", func(t *testing.T) {
+			const src = "package probe\n\nimport KindIter \"fmt\"\n\nvar _ = KindIter.Sprint\n\n// ENUM(one, two)\ntype Kind int\n"
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "probe.go", src, parser.ParseComments)
+			require.NoError(t, err)
+
+			out, err := g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			assert.ErrorIs(t, err, errDuplicateEnumIdentifier)
+			assert.Contains(t, err.Error(), "KindIter")
+			assert.Contains(t, err.Error(), "import declaration")
+			assert.Contains(t, err.Error(), "--noiter")
+
+			g2 := NewGenerator(WithNoIter())
+			f2, err := parser.ParseFile(g2.fileSet, "probe.go", src, parser.ParseComments)
+			require.NoError(t, err)
+
+			out2, err := g2.Generate(f2)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out2))
+		})
+
+		t.Run("custom _go_enum_iter override skips input collision check", func(t *testing.T) {
+			const src = "package probe\n\ntype KindIter int\ntype _KindIterValues int\n\n// ENUM(one, two)\ntype Kind int\n"
+			tmplPath := filepath.Join(t.TempDir(), "no_iter.tmpl")
+			require.NoError(t, os.WriteFile(tmplPath, []byte("{{define \"_go_enum_iter\"}}// iter omitted\n{{end}}"), 0o600))
+
+			g := NewGenerator(WithTemplates(tmplPath))
+			f, err := parser.ParseFile(g.fileSet, "probe.go", src, parser.ParseComments)
+			require.NoError(t, err)
+
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out))
+			assert.Contains(t, string(out), "// iter omitted")
+		})
+	})
+
+	t.Run("test function name collisions in *_test.go files", func(t *testing.T) {
+		rejectCases := []struct {
+			name     string
+			fileName string
+			outFile  string
+			src      string
+			opts     []Option
+			want     []string
+		}{
+			{
+				name:     "TestFoo in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n",
+				want:     []string{"TestFooIter", "--noiter"},
+			},
+			{
+				name:     "Test in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype Test int\n",
+				want:     []string{"TestIter", "--noiter"},
+			},
+			{
+				name:     "Test1 in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype Test1 int\n",
+				want:     []string{"Test1Iter", "--noiter"},
+			},
+			{
+				name:     "Test_bar in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype Test_bar int\n",
+				want:     []string{"Test_barIter", "--noiter"},
+			},
+			{
+				name:     "BenchmarkMode in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype BenchmarkMode int\n",
+				want:     []string{"BenchmarkModeIter", "--noiter"},
+			},
+			{
+				name:     "FuzzInput string in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype FuzzInput string\n",
+				want:     []string{"FuzzInputIter", "--noiter"},
+			},
+			{
+				name:     "ExampleKind in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype ExampleKind int\n",
+				want:     []string{"ExampleKindIter", "--noiter"},
+			},
+			{
+				name:     "Examples lowercase suffix in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype Examples int\n",
+				want:     []string{"ExamplesIter", "--noiter"},
+			},
+			{
+				name:     "TestFoo via OutputFileName ending in _test.go",
+				fileName: "foo.go",
+				outFile:  "foo_enum_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n",
+				want:     []string{"TestFooIter", "--noiter"},
+			},
+			{
+				name:     "TestFooLen with --len and --noiter in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n",
+				opts:     []Option{WithLen(), WithNoIter()},
+				want:     []string{"TestFooLen", "--len"},
+			},
+		}
+
+		for _, tc := range rejectCases {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewGenerator(tc.opts...)
+				g.OutputFileName = tc.outFile
+				var (
+					out []byte
+					err error
+				)
+				if tc.outFile == "" {
+					srcPath := filepath.Join(t.TempDir(), tc.fileName)
+					require.NoError(t, os.WriteFile(srcPath, []byte(tc.src), 0o600))
+					out, err = g.GenerateFromFile(srcPath)
+				} else {
+					f, parseErr := parser.ParseFile(token.NewFileSet(), tc.fileName, tc.src, parser.ParseComments)
+					require.NoError(t, parseErr)
+					out, err = g.Generate(f)
+				}
+				require.Error(t, err)
+				assert.Nil(t, out)
+				assert.ErrorIs(t, err, errTestFunctionNameCollision)
+				for _, want := range tc.want {
+					assert.Contains(t, err.Error(), want)
+				}
+			})
+		}
+
+		allowCases := []struct {
+			name     string
+			fileName string
+			outFile  string
+			src      string
+			opts     []Option
+		}{
+			{
+				name:     "TestFoo allowed in *_test.go with WithNoIter",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n",
+				opts:     []Option{WithNoIter()},
+			},
+			{
+				name:     "TestFoo allowed via OutputFileName with WithNoIter",
+				fileName: "foo.go",
+				outFile:  "foo_enum_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n",
+				opts:     []Option{WithNoIter()},
+			},
+			{
+				name:     "Testing lowercase suffix allowed in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype Testing int\n",
+			},
+			{
+				name:     "OnlyInTestEnum allowed in *_test.go",
+				fileName: "foo_test.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype OnlyInTestEnum string\n",
+			},
+			{
+				name:     "TestFoo allowed in non-test file",
+				fileName: "foo.go",
+				src:      "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n",
+			},
+		}
+
+		for _, tc := range allowCases {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewGenerator(tc.opts...)
+				g.OutputFileName = tc.outFile
+				var (
+					out []byte
+					err error
+				)
+				if tc.outFile == "" {
+					srcPath := filepath.Join(t.TempDir(), tc.fileName)
+					require.NoError(t, os.WriteFile(srcPath, []byte(tc.src), 0o600))
+					out, err = g.GenerateFromFile(srcPath)
+				} else {
+					f, parseErr := parser.ParseFile(token.NewFileSet(), tc.fileName, tc.src, parser.ParseComments)
+					require.NoError(t, parseErr)
+					out, err = g.Generate(f)
+				}
+				require.NoError(t, err)
+				require.NoError(t, typeCheckGenerated(t, tc.src, out))
+			})
+		}
+
+		t.Run("custom _go_enum_iter override allows TestFoo in *_test.go", func(t *testing.T) {
+			const src = "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n"
+			tmpDir := t.TempDir()
+			tmplPath := filepath.Join(tmpDir, "no_iter.tmpl")
+			srcPath := filepath.Join(tmpDir, "foo_test.go")
+			require.NoError(t, os.WriteFile(tmplPath, []byte("{{define \"_go_enum_iter\"}}// iter omitted\n{{end}}"), 0o600))
+			require.NoError(t, os.WriteFile(srcPath, []byte(src), 0o600))
+
+			g := NewGenerator(WithTemplates(tmplPath))
+			out, err := g.GenerateFromFile(srcPath)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out))
+			assert.Contains(t, string(out), "// iter omitted")
+		})
+
+		t.Run("reusing generator after *_test.go GenerateFromFile does not falsely reject caller-owned non-test AST", func(t *testing.T) {
+			const oldSrc = "package probe\n\n// ENUM(one, two)\ntype OnlyInTestEnum string\n"
+			const newSrc = "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n"
+
+			oldTestPath := filepath.Join(t.TempDir(), "old_test.go")
+			require.NoError(t, os.WriteFile(oldTestPath, []byte(oldSrc), 0o600))
+
+			g := NewGenerator()
+			_, err := g.GenerateFromFile(oldTestPath)
+			require.NoError(t, err)
+
+			f, err := parser.ParseFile(token.NewFileSet(), "new.go", newSrc, parser.ParseComments)
+			require.NoError(t, err)
+
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, newSrc, out))
+		})
+
+		t.Run("caller-owned *_test.go AST requires OutputFileName when calling Generate directly", func(t *testing.T) {
+			const src = "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n"
+			f, err := parser.ParseFile(token.NewFileSet(), "foo_test.go", src, parser.ParseComments)
+			require.NoError(t, err)
+
+			g := NewGenerator()
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out))
+
+			g.OutputFileName = "foo_enum_test.go"
+			out, err = g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			assert.ErrorIs(t, err, errTestFunctionNameCollision)
+			assert.Contains(t, err.Error(), "TestFooIter")
+			assert.Contains(t, err.Error(), "--noiter")
+
+			g2 := NewGenerator(WithNoIter())
+			g2.OutputFileName = "foo_enum_test.go"
+			out2, err := g2.Generate(f)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out2))
+		})
+	})
+
+	t.Run("initialism helper collision rejected for Len and Iter", func(t *testing.T) {
+		cases := []struct {
+			name string
+			src  string
+			opts []Option
+			want string
+		}{
+			{
+				name: "collides with Len",
+				src:  "package probe\n\n// ENUM(len)\ntype Method int\n",
+				opts: []Option{WithLen(), WithInitialisms("HTTP")},
+				want: "MethodLen",
+			},
+			{
+				name: "collides with default Iter",
+				src:  "package probe\n\n// ENUM(iter)\ntype Method int\n",
+				opts: []Option{WithInitialisms("HTTP")},
+				want: "MethodIter",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewGenerator(tc.opts...)
+				f, err := parser.ParseFile(g.fileSet, "probe.go", tc.src, parser.ParseComments)
+				require.NoError(t, err)
+
+				_, err = g.Generate(f)
+				require.Error(t, err)
+				assert.ErrorIs(t, err, errDuplicateEnumIdentifier)
+				assert.Contains(t, err.Error(), tc.want)
+			})
+		}
+
+		t.Run("allows iter value when noiter is set", func(t *testing.T) {
+			const src = "package probe\n\n// ENUM(iter)\ntype Method int\n"
+			g := NewGenerator(WithNoIter(), WithInitialisms("HTTP"))
+			f, err := parser.ParseFile(g.fileSet, "probe.go", src, parser.ParseComments)
+			require.NoError(t, err)
+
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out))
+			assert.Contains(t, string(out), "MethodIter")
+			assert.NotContains(t, string(out), "func MethodIter()")
+		})
+	})
+}
+
+func TestLenAndIterTempModule(t *testing.T) {
+	const input = `package iterprobe
+
+// ENUM(_, low, mid = 10, high)
+type Num int
+
+// ENUM(_, draft, active = live, done)
+type Str string
+
+// ENUM(_)
+type Empty int
+`
+	g := NewGenerator(WithLen(), WithValues(), WithNames())
+	f, err := parser.ParseFile(g.fileSet, "probe.go", input, parser.ParseComments)
+	require.NoError(t, err)
+
+	generated, err := g.Generate(f)
+	require.NoError(t, err)
+	require.NoError(t, typeCheckGenerated(t, input, generated))
+
+	const tests = `package iterprobe
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestIteration(t *testing.T) {
+	wantNumValues := []Num{NumLow, NumMid, NumHigh}
+	wantNumNames := []string{"low", "mid", "high"}
+	wantStrValues := []Str{StrDraft, StrActive, StrDone}
+	wantStrNames := []string{"draft", "live", "done"}
+
+	if NumLen() != 3 || !slices.Equal(NumValues(), wantNumValues) || !slices.Equal(NumNames(), wantNumNames) {
+		t.Fatalf("unexpected Num len=%d values=%v names=%v", NumLen(), NumValues(), NumNames())
+	}
+	if StrLen() != 3 || !slices.Equal(StrValues(), wantStrValues) || !slices.Equal(StrNames(), wantStrNames) {
+		t.Fatalf("unexpected Str len=%d values=%v names=%v", StrLen(), StrValues(), StrNames())
+	}
+	if EmptyLen() != 0 || len(EmptyValues()) != 0 || len(EmptyNames()) != 0 {
+		t.Fatalf("unexpected EmptyLen()=%d", EmptyLen())
+	}
+
+	if got := slices.Collect(NumIter()); !slices.Equal(got, wantNumValues) {
+		t.Fatalf("NumIter() = %v, want %v", got, wantNumValues)
+	}
+	if got := slices.Collect(StrIter()); !slices.Equal(got, wantStrValues) {
+		t.Fatalf("StrIter() = %v, want %v", got, wantStrValues)
+	}
+	if got := slices.Collect(EmptyIter()); len(got) != 0 {
+		t.Fatalf("EmptyIter() = %v, want empty", got)
+	}
+
+	seq := NumIter()
+	if got1, got2 := slices.Collect(seq), slices.Collect(seq); !slices.Equal(got1, got2) {
+		t.Fatalf("saved seq mismatch: %v vs %v", got1, got2)
+	}
+
+	count := 0
+	for range StrIter() {
+		count++
+		break
+	}
+	if count != 1 {
+		t.Fatalf("early break iterated %d times, want 1", count)
+	}
+}
+
+func TestZeroAllocs(t *testing.T) {
+	if allocs := testing.AllocsPerRun(20, func() {
+		_ = NumLen()
+		_ = StrLen()
+		_ = EmptyLen()
+	}); allocs != 0 {
+		t.Fatalf("Len() allocated %v times, want 0", allocs)
+	}
+
+	if allocs := testing.AllocsPerRun(20, func() {
+		for range NumIter() {
+		}
+		for range StrIter() {
+		}
+		for range EmptyIter() {
+		}
+	}); allocs != 0 {
+		t.Fatalf("Iter() allocated %v times, want 0", allocs)
+	}
+}
+`
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module iterprobe\n\ngo 1.26.0\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe.go"), []byte(input), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe_enum.go"), generated, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe_test.go"), []byte(tests), 0o600))
+
+	vetCmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
+	vetCmd.Dir = dir
+	vetCmd.Env = append(vetCmd.Environ(), "GOWORK=off")
+	vetOut, err := vetCmd.CombinedOutput()
+	require.NoError(t, err, "go vet failed:\n%s", string(vetOut))
+
+	testCmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "./...")
+	testCmd.Dir = dir
+	testCmd.Env = append(testCmd.Environ(), "GOWORK=off")
+	testOut, err := testCmd.CombinedOutput()
+	require.NoError(t, err, "go test failed:\n%s", string(testOut))
 }

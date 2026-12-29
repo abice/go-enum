@@ -8,6 +8,8 @@ package example
 
 import (
 	"fmt"
+	"iter"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +35,17 @@ func ShopNames() []string {
 	tmp := make([]string, len(_ShopNames))
 	copy(tmp, _ShopNames)
 	return tmp
+}
+
+var _ShopIterValues = [...]Shop{
+	AcmeInc_SOME_PLACE_AWESOME,
+	AcmeInc_SomewhereElse,
+	AcmeInc_LocationUnknown,
+}
+
+// ShopIter returns an iterator over the valid values for Shop.
+func ShopIter() iter.Seq[Shop] {
+	return slices.Values(_ShopIterValues[:])
 }
 
 // String implements the Stringer interface.

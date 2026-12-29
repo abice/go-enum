@@ -10,7 +10,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
+	"slices"
 	"strconv"
 )
 
@@ -28,6 +30,19 @@ const (
 )
 
 var ErrInvalidUnparsedSqlString = errors.New("not a valid UnparsedSqlString")
+
+var _UnparsedSqlStringIterValues = [...]UnparsedSqlString{
+	UnparsedSqlStringA,
+	UnparsedSqlStringB,
+	UnparsedSqlStringC,
+	UnparsedSqlStringD,
+	UnparsedSqlStringE,
+}
+
+// UnparsedSqlStringIter returns an iterator over the valid values for UnparsedSqlString.
+func UnparsedSqlStringIter() iter.Seq[UnparsedSqlString] {
+	return slices.Values(_UnparsedSqlStringIterValues[:])
+}
 
 // String implements the Stringer interface.
 func (x UnparsedSqlString) String() string {
@@ -123,6 +138,19 @@ const (
 var ErrInvalidUnparsedSqlValues = errors.New("not a valid UnparsedSqlValues")
 
 const _UnparsedSqlValuesName = "ABCDE"
+
+var _UnparsedSqlValuesIterValues = [...]UnparsedSqlValues{
+	UnparsedSqlValuesA,
+	UnparsedSqlValuesB,
+	UnparsedSqlValuesC,
+	UnparsedSqlValuesD,
+	UnparsedSqlValuesE,
+}
+
+// UnparsedSqlValuesIter returns an iterator over the valid values for UnparsedSqlValues.
+func UnparsedSqlValuesIter() iter.Seq[UnparsedSqlValues] {
+	return slices.Values(_UnparsedSqlValuesIterValues[:])
+}
 
 var _UnparsedSqlValuesIndex = [...]uint8{0, 1, 2, 3, 4, 5}
 

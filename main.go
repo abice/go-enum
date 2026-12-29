@@ -36,6 +36,7 @@ type rootT struct {
 	Prefix            string
 	Names             bool
 	Values            bool
+	Len               bool
 	LeaveSnakeCase    bool
 	SQLNullStr        bool
 	SQLNullInt        bool
@@ -49,6 +50,7 @@ type rootT struct {
 	ForceUpper        bool
 	NoComments        bool
 	NoParse           bool
+	NoIter            bool
 	OutputSuffix      string
 }
 
@@ -176,6 +178,11 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				Destination: &argv.Values,
 			},
 			&cli.BoolFlag{
+				Name:        "len",
+				Usage:       "Generates a '{{ENUM}}Len() int' function returning the number of valid enum values.",
+				Destination: &argv.Len,
+			},
+			&cli.BoolFlag{
 				Name:        "nocamel",
 				Usage:       "Removes the snake_case to CamelCase name changing",
 				Destination: &argv.LeaveSnakeCase,
@@ -236,6 +243,11 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 				Name:        "noparse",
 				Usage:       "Prevents generating the Parse method, or generates it as unexported if other methods depend on it.",
 				Destination: &argv.NoParse,
+			},
+			&cli.BoolFlag{
+				Name:        "noiter",
+				Usage:       "Prevents generating the '{{ENUM}}Iter() iter.Seq[{{ENUM}}]' function.",
+				Destination: &argv.NoIter,
 			},
 			&cli.StringSliceFlag{
 				Name:        "buildtag",
@@ -298,6 +310,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 					Flag:              argv.Flag,
 					Names:             argv.Names,
 					Values:            argv.Values,
+					Len:               argv.Len,
 					LeaveSnakeCase:    argv.LeaveSnakeCase,
 					JSONPkg:           jsonPkg,
 					Prefix:            argv.Prefix,
@@ -309,6 +322,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 					ForceUpper:        argv.ForceUpper,
 					NoComments:        argv.NoComments,
 					NoParse:           argv.NoParse,
+					NoIter:            argv.NoIter,
 					Initialisms:       initialisms,
 					BuildTags:         argv.BuildTags.Value(),
 					ReplacementNames:  aliases,
@@ -346,6 +360,7 @@ func newApp(argv *rootT, out func(string, ...any)) *cli.App {
 					}
 
 					// Parse the file given in arguments
+					g.OutputFileName = outFilePath
 					raw, err := g.GenerateFromFile(fileName)
 					if err != nil {
 						return fmt.Errorf("failed generating enums\nInputFile=%s\nError=%s", color.Cyan(fileName), color.RedBg(err))

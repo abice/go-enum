@@ -32,6 +32,11 @@ type Generator struct {
 	Revision  string
 	BuildDate string
 	BuiltBy   string
+	// OutputFileName optionally records the target output file path (for example
+	// when set by the CLI) so *_test.go output validation covers --output-suffix
+	// and direct Generate calls on caller-owned ASTs. Callers reusing a Generator
+	// across files should update or clear this field per call.
+	OutputFileName string
 	GeneratorConfig
 	t                 *template.Template
 	knownTemplates    map[string]*template.Template
@@ -110,6 +115,7 @@ func NewGeneratorWithConfig(config GeneratorConfig) *Generator {
 	funcs["mapifyCase"] = mapifyForEnum
 	funcs["unmapifyCase"] = unmapifyForEnum
 	funcs["namifyCase"] = namifyForEnum
+	funcs["enumLen"] = enumLen
 
 	g.t.Funcs(funcs)
 
@@ -323,7 +329,7 @@ func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("generate: error parsing input file '%s': %w", inputFile, err)
 	}
-	return g.Generate(f)
+	return g.generate(f, inputFile)
 }
 
 type preparedEnum struct {
@@ -333,7 +339,14 @@ type preparedEnum struct {
 }
 
 // Generate does the heavy lifting for the code generation starting from the parsed AST file.
+// Because *ast.File does not carry its own filename or token.FileSet, callers targeting a
+// *_test.go output file should set OutputFileName (or use GenerateFromFile) so *_test.go
+// test-function name validation runs.
 func (g *Generator) Generate(f *ast.File) ([]byte, error) {
+	return g.generate(f, "")
+}
+
+func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 	initialismReplacements, err := buildInitialismReplacements(g.Initialisms)
 	if err != nil {
 		return nil, err
@@ -416,6 +429,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"names":         g.Names,
 			"ptr":           g.Ptr,
 			"values":        g.Values,
+			"len":           g.Len,
 			"anySQLEnabled": sqlMode.enabled,
 			"sqlnullint":    g.SQLNullInt,
 			"sqlnullstr":    g.SQLNullStr,
@@ -423,6 +437,7 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 			"forcelower":    g.ForceLower,
 			"forceupper":    g.ForceUpper,
 			"noparse":       g.NoParse,
+			"noiter":        g.NoIter,
 			// Computed values for cleaner templates
 			"generateParse":     generateParse,
 			"parseIsPublic":     parseIsPublic,
@@ -454,8 +469,9 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		}
 	}
 
+	checkRenderedCollisions := len(initialismReplacements) > 0 || g.Len || !g.NoIter
 	var itemRanges []renderedRange
-	if len(initialismReplacements) > 0 {
+	if checkRenderedCollisions {
 		itemRanges = make([]renderedRange, len(prepared))
 	}
 
@@ -472,13 +488,19 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 				return vBuff.Bytes(), fmt.Errorf("failed writing enum data for enum: %q, template: %v: %w", item.name, userTemplateName, err)
 			}
 		}
-		if len(initialismReplacements) > 0 {
+		if checkRenderedCollisions {
 			itemRanges[i] = renderedRange{start: start, end: vBuff.Len()}
 		}
 	}
 
-	if len(initialismReplacements) > 0 {
-		if err := g.validateRenderedHelperCollisions(prepared, vBuff.Bytes(), headerEnd, itemRanges); err != nil {
+	if checkRenderedCollisions {
+		isTestOutput := false
+		if g.OutputFileName != "" {
+			isTestOutput = strings.HasSuffix(g.OutputFileName, "_test.go")
+		} else if inputFile != "" {
+			isTestOutput = strings.HasSuffix(inputFile, "_test.go")
+		}
+		if err := g.validateRenderedHelperCollisions(f, prepared, vBuff.Bytes(), headerEnd, itemRanges, isTestOutput); err != nil {
 			return nil, err
 		}
 	}

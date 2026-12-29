@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -23,6 +25,17 @@ const (
 var ErrInvalidOceanColor = errors.New("not a valid OceanColor")
 
 const _OceanColorName = "CeruleanBlueGreen"
+
+var _OceanColorIterValues = [...]OceanColor{
+	OceanColorCerulean,
+	OceanColorBlue,
+	OceanColorGreen,
+}
+
+// OceanColorIter returns an iterator over the valid values for OceanColor.
+func OceanColorIter() iter.Seq[OceanColor] {
+	return slices.Values(_OceanColorIterValues[:])
+}
 
 var _OceanColorIndex = [...]uint8{0, 8, 12, 17}
 
