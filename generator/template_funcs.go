@@ -369,3 +369,13 @@ func maxEnumValue(enumType string, unsigned bool) (uint64, string) {
 	}
 	return math.MaxInt64, "int64"
 }
+
+func enumLen(e Enum) int {
+	count := 0
+	for _, val := range e.Values {
+		if val.Name != skipHolder {
+			count++
+		}
+	}
+	return count
+}

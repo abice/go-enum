@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -25,6 +27,17 @@ const (
 var ErrInvalidCommented = errors.New("not a valid Commented")
 
 const _CommentedName = "value1value2value3"
+
+var _CommentedIterValues = [...]Commented{
+	CommentedValue1,
+	CommentedValue2,
+	CommentedValue3,
+}
+
+// CommentedIter returns an iterator over the valid values for Commented.
+func CommentedIter() iter.Seq[Commented] {
+	return slices.Values(_CommentedIterValues[:])
+}
 
 var _CommentedIndex = [...]uint8{0, 6, 12, 18}
 
@@ -102,6 +115,17 @@ const (
 var ErrInvalidComplexCommented = errors.New("not a valid ComplexCommented")
 
 const _ComplexCommentedName = "value1value2value3"
+
+var _ComplexCommentedIterValues = [...]ComplexCommented{
+	ComplexCommentedValue1,
+	ComplexCommentedValue2,
+	ComplexCommentedValue3,
+}
+
+// ComplexCommentedIter returns an iterator over the valid values for ComplexCommented.
+func ComplexCommentedIter() iter.Seq[ComplexCommented] {
+	return slices.Values(_ComplexCommentedIterValues[:])
+}
 
 var _ComplexCommentedIndex = [...]uint8{0, 6, 12, 18}
 

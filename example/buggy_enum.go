@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -23,6 +25,17 @@ const (
 var ErrInvalidBuggy = errors.New("not a valid Buggy")
 
 const _BuggyName = "ABC"
+
+var _BuggyIterValues = [...]Buggy{
+	BuggyA,
+	BuggyB,
+	BuggyC,
+}
+
+// BuggyIter returns an iterator over the valid values for Buggy.
+func BuggyIter() iter.Seq[Buggy] {
+	return slices.Values(_BuggyIterValues[:])
+}
 
 var _BuggyIndex = [...]uint8{0, 1, 2, 3}
 

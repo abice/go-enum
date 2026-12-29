@@ -9,6 +9,8 @@ package globs
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -37,6 +39,24 @@ const (
 var ErrInvalidNumber = errors.New("not a valid Number")
 
 const _NumberName = "0123456789"
+
+var _NumberIterValues = [...]Number{
+	Number0,
+	Number1,
+	Number2,
+	Number3,
+	Number4,
+	Number5,
+	Number6,
+	Number7,
+	Number8,
+	Number9,
+}
+
+// NumberIter returns an iterator over the valid values for Number.
+func NumberIter() iter.Seq[Number] {
+	return slices.Values(_NumberIterValues[:])
+}
 
 var _NumberIndex = [...]uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 

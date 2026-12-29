@@ -8,6 +8,8 @@ package example
 
 import (
 	"fmt"
+	"iter"
+	"slices"
 	"strings"
 )
 
@@ -35,6 +37,17 @@ func IntShopNames() []string {
 	tmp := make([]string, len(_IntShopNames))
 	copy(tmp, _IntShopNames)
 	return tmp
+}
+
+var _IntShopIterValues = [...]IntShop{
+	AcmeInt_SOME_PLACE_AWESOME,
+	AcmeInt_SomewhereElse,
+	AcmeInt_LocationUnknown,
+}
+
+// IntShopIter returns an iterator over the valid values for IntShop.
+func IntShopIter() iter.Seq[IntShop] {
+	return slices.Values(_IntShopIterValues[:])
 }
 
 var _IntShopIndex = [...]uint8{0, 18, 31, 46}

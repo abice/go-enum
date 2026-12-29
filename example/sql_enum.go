@@ -11,7 +11,9 @@ import (
 	json "encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
+	"slices"
 	"strconv"
 )
 
@@ -25,6 +27,18 @@ const (
 var ErrInvalidProjectStatus = errors.New("not a valid ProjectStatus")
 
 const _ProjectStatusName = "pendinginWorkcompletedrejected"
+
+var _ProjectStatusIterValues = [...]ProjectStatus{
+	ProjectStatusPending,
+	ProjectStatusInWork,
+	ProjectStatusCompleted,
+	ProjectStatusRejected,
+}
+
+// ProjectStatusIter returns an iterator over the valid values for ProjectStatus.
+func ProjectStatusIter() iter.Seq[ProjectStatus] {
+	return slices.Values(_ProjectStatusIterValues[:])
+}
 
 var _ProjectStatusIndex = [...]uint8{0, 7, 13, 22, 30}
 

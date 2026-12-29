@@ -9,44 +9,56 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
-	// TestOnlyEnumABCDX is a TestOnlyEnum of type ABCD (x).
-	TestOnlyEnumABCDX TestOnlyEnum = "ABCD (x)"
-	// TestOnlyEnumEFGHY is a TestOnlyEnum of type EFGH (y).
-	TestOnlyEnumEFGHY TestOnlyEnum = "EFGH (y)"
+	// OnlyInTestEnumABCDX is a OnlyInTestEnum of type ABCD (x).
+	OnlyInTestEnumABCDX OnlyInTestEnum = "ABCD (x)"
+	// OnlyInTestEnumEFGHY is a OnlyInTestEnum of type EFGH (y).
+	OnlyInTestEnumEFGHY OnlyInTestEnum = "EFGH (y)"
 )
 
-var ErrInvalidTestOnlyEnum = errors.New("not a valid TestOnlyEnum")
+var ErrInvalidOnlyInTestEnum = errors.New("not a valid OnlyInTestEnum")
+
+var _OnlyInTestEnumIterValues = [...]OnlyInTestEnum{
+	OnlyInTestEnumABCDX,
+	OnlyInTestEnumEFGHY,
+}
+
+// OnlyInTestEnumIter returns an iterator over the valid values for OnlyInTestEnum.
+func OnlyInTestEnumIter() iter.Seq[OnlyInTestEnum] {
+	return slices.Values(_OnlyInTestEnumIterValues[:])
+}
 
 // String implements the Stringer interface.
-func (x TestOnlyEnum) String() string {
+func (x OnlyInTestEnum) String() string {
 	return string(x)
 }
 
 // IsValid provides a quick way to determine if the typed value is
 // part of the allowed enumerated values
-func (x TestOnlyEnum) IsValid() bool {
-	for i := range _TestOnlyEnumValue {
-		if _TestOnlyEnumValue[i] == x {
+func (x OnlyInTestEnum) IsValid() bool {
+	for i := range _OnlyInTestEnumValue {
+		if _OnlyInTestEnumValue[i] == x {
 			return true
 		}
 	}
 	return false
 }
 
-var _TestOnlyEnumValue = [...]TestOnlyEnum{
-	TestOnlyEnumABCDX,
-	TestOnlyEnumEFGHY,
+var _OnlyInTestEnumValue = [...]OnlyInTestEnum{
+	OnlyInTestEnumABCDX,
+	OnlyInTestEnumEFGHY,
 }
 
-// ParseTestOnlyEnum attempts to convert a string to a TestOnlyEnum.
-func ParseTestOnlyEnum(name string) (TestOnlyEnum, error) {
-	for i := range _TestOnlyEnumValue {
-		if string(_TestOnlyEnumValue[i]) == name {
-			return _TestOnlyEnumValue[i], nil
+// ParseOnlyInTestEnum attempts to convert a string to a OnlyInTestEnum.
+func ParseOnlyInTestEnum(name string) (OnlyInTestEnum, error) {
+	for i := range _OnlyInTestEnumValue {
+		if string(_OnlyInTestEnumValue[i]) == name {
+			return _OnlyInTestEnumValue[i], nil
 		}
 	}
-	return TestOnlyEnum(""), fmt.Errorf("%s is %w", name, ErrInvalidTestOnlyEnum)
+	return OnlyInTestEnum(""), fmt.Errorf("%s is %w", name, ErrInvalidOnlyInTestEnum)
 }

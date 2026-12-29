@@ -8,6 +8,8 @@ import (
 	"go/token"
 	"math/big"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // errDuplicateEnumValue marks the validation errors raised when two or more
@@ -133,16 +135,23 @@ func checkDuplicateEnumValues(enum *Enum, kind string, key func(EnumValue) any) 
 // non-skipped enumerators produce the same constant identifier.
 var errDuplicateEnumIdentifier = errors.New("duplicate enum identifier")
 
+// errTestFunctionNameCollision marks validation errors raised when a generated
+// helper in a *_test.go file matches Go's Test/Benchmark/Fuzz/Example naming rules.
+var errTestFunctionNameCollision = errors.New("test function name collision")
+
 type identifierOrigin struct {
 	enumName string
 	rawName  string
 }
 
 // collectFileDeclNames gathers top-level type, const, var, non-method function,
-// and explicit import alias names declared in f so constant identifiers can be
-// checked for collisions.
+// and explicit import alias names declared in f so constant and generated helper
+// identifiers can be checked for collisions.
 func collectFileDeclNames(f *ast.File) map[string]string {
 	decls := make(map[string]string)
+	if f == nil {
+		return decls
+	}
 	for _, imp := range f.Imports {
 		if imp.Name != nil && imp.Name.Name != skipHolder && imp.Name.Name != "." {
 			decls[imp.Name.Name] = "import declaration"
@@ -176,6 +185,26 @@ func collectFileDeclNames(f *ast.File) map[string]string {
 		}
 	}
 	return decls
+}
+
+// isGoTestFunctionName reports whether name matches Go's test, benchmark,
+// fuzz, or example function discovery rules in a *_test.go file.
+func isGoTestFunctionName(name string) bool {
+	if strings.HasPrefix(name, "Example") {
+		return true
+	}
+	for _, prefix := range []string{"Test", "Benchmark", "Fuzz"} {
+		if suffix, ok := strings.CutPrefix(name, prefix); ok {
+			if suffix == "" {
+				return true
+			}
+			r, _ := utf8.DecodeRuneInString(suffix)
+			if !unicode.IsLower(r) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // renderedRange tracks the byte span of a single prepared enum's rendered output
@@ -493,10 +522,14 @@ func collectUnboundSelectorQualifiers(f *ast.File) map[string]bool {
 	return quals
 }
 
-// validateRenderedHelperCollisions rejects non-skipped constants of built-in
-// enums that collide with package-level declarations actually emitted in the
-// complete rendered output file.
-func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, rendered []byte, headerEnd int, itemRanges []renderedRange) error {
+// validateRenderedHelperCollisions rejects:
+//  1. non-skipped constants of built-in enums that collide with package-level
+//     declarations actually emitted in the complete rendered output file,
+//  2. emitted iterator/length declarations that collide with top-level
+//     declarations (including explicit import aliases) in the same input file, and
+//  3. emitted iterator/length functions in *_test.go output files whose names
+//     match Go's Test/Benchmark/Fuzz/Example discovery rules.
+func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []preparedEnum, rendered []byte, headerEnd int, itemRanges []renderedRange, isTestOutput bool) error {
 	fset := token.NewFileSet()
 	if fullFile, err := parser.ParseFile(fset, "generated.go", rendered, 0); err == nil {
 		tokFile := fset.File(fullFile.Package)
@@ -505,6 +538,8 @@ func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, re
 		}
 
 		ownConstsByItem := make([]map[string]bool, len(prepared))
+		emittedHelpersByItem := make([]map[string]bool, len(prepared))
+		emittedFuncsByItem := make([]map[string]bool, len(prepared))
 		for i, item := range prepared {
 			if !g.usesBuiltinTemplate(item.enum.Type) {
 				continue
@@ -521,7 +556,7 @@ func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, re
 
 		headerDecls := make(map[string]string)
 		generatedHelpers := make(map[string]string)
-		recordDecl := func(ident *ast.Ident, kind string, isConst bool) {
+		recordDecl := func(ident *ast.Ident, kind string, isConst bool, isFunc bool) {
 			if ident == nil || ident.Name == skipHolder {
 				return
 			}
@@ -536,6 +571,18 @@ func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, re
 			if isConst && itemIdx >= 0 && ownConstsByItem[itemIdx][ident.Name] {
 				delete(ownConstsByItem[itemIdx], ident.Name)
 				return
+			}
+			if itemIdx >= 0 {
+				if emittedHelpersByItem[itemIdx] == nil {
+					emittedHelpersByItem[itemIdx] = make(map[string]bool)
+				}
+				emittedHelpersByItem[itemIdx][ident.Name] = true
+				if isFunc {
+					if emittedFuncsByItem[itemIdx] == nil {
+						emittedFuncsByItem[itemIdx] = make(map[string]bool)
+					}
+					emittedFuncsByItem[itemIdx][ident.Name] = true
+				}
 			}
 			if _, exists := generatedHelpers[ident.Name]; !exists {
 				owner := ""
@@ -560,7 +607,7 @@ func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, re
 					continue
 				}
 				if usedQuals[imp.Name.Name] {
-					recordDecl(imp.Name, "import declaration", false)
+					recordDecl(imp.Name, "import declaration", false, false)
 				}
 			}
 		}
@@ -571,7 +618,7 @@ func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, re
 				for _, spec := range d.Specs {
 					switch s := spec.(type) {
 					case *ast.TypeSpec:
-						recordDecl(s.Name, "type declaration", false)
+						recordDecl(s.Name, "type declaration", false, false)
 					case *ast.ValueSpec:
 						kind := "var declaration"
 						isConst := d.Tok == token.CONST
@@ -579,13 +626,13 @@ func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, re
 							kind = "const declaration"
 						}
 						for _, ident := range s.Names {
-							recordDecl(ident, kind, isConst)
+							recordDecl(ident, kind, isConst, false)
 						}
 					}
 				}
 			case *ast.FuncDecl:
 				if d.Recv == nil {
-					recordDecl(d.Name, "func declaration", false)
+					recordDecl(d.Name, "func declaration", false, true)
 				}
 			}
 		}
@@ -610,6 +657,57 @@ func (g *Generator) validateRenderedHelperCollisions(prepared []preparedEnum, re
 					}
 					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q",
 						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName)
+				}
+			}
+		}
+
+		if !g.NoIter || g.Len {
+			fileDecls := collectFileDeclNames(f)
+			for i, item := range prepared {
+				if !g.usesBuiltinTemplate(item.enum.Type) {
+					continue
+				}
+				if !g.NoIter {
+					for _, ident := range []string{item.enum.Name + "Iter", "_" + item.enum.Name + "IterValues"} {
+						if !emittedHelpersByItem[i][ident] {
+							continue
+						}
+						if kind, dup := fileDecls[ident]; dup {
+							return fmt.Errorf("%w: enum %q generated iterator identifier %q collides with existing %s %q (use --noiter to disable iterator generation)",
+								errDuplicateEnumIdentifier, item.enum.Name, ident, kind, ident)
+						}
+					}
+				}
+				if g.Len {
+					lenIdent := item.enum.Name + "Len"
+					if emittedHelpersByItem[i][lenIdent] {
+						if kind, dup := fileDecls[lenIdent]; dup {
+							return fmt.Errorf("%w: enum %q generated length identifier %q collides with existing %s %q",
+								errDuplicateEnumIdentifier, item.enum.Name, lenIdent, kind, lenIdent)
+						}
+					}
+				}
+			}
+		}
+
+		if isTestOutput {
+			for i, item := range prepared {
+				if !g.usesBuiltinTemplate(item.enum.Type) {
+					continue
+				}
+				if !g.NoIter {
+					iterFunc := item.enum.Name + "Iter"
+					if emittedFuncsByItem[i][iterFunc] && isGoTestFunctionName(iterFunc) {
+						return fmt.Errorf("%w: enum %q generated iterator function %q in a *_test.go file matches Go's test function naming rules; rename the enum type or pass --noiter",
+							errTestFunctionNameCollision, item.enum.Name, iterFunc)
+					}
+				}
+				if g.Len {
+					lenFunc := item.enum.Name + "Len"
+					if emittedFuncsByItem[i][lenFunc] && isGoTestFunctionName(lenFunc) {
+						return fmt.Errorf("%w: enum %q generated length function %q in a *_test.go file matches Go's test function naming rules; rename the enum type or omit --len",
+							errTestFunctionNameCollision, item.enum.Name, lenFunc)
+					}
 				}
 			}
 		}

@@ -9,6 +9,8 @@ package globs
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 )
 
 const (
@@ -69,6 +71,40 @@ const (
 var ErrInvalidLetter = errors.New("not a valid Letter")
 
 const _LetterName = "abcdefghijklmnopqrstuvwxyz"
+
+var _LetterIterValues = [...]Letter{
+	LetterA,
+	LetterB,
+	LetterC,
+	LetterD,
+	LetterE,
+	LetterF,
+	LetterG,
+	LetterH,
+	LetterI,
+	LetterJ,
+	LetterK,
+	LetterL,
+	LetterM,
+	LetterN,
+	LetterO,
+	LetterP,
+	LetterQ,
+	LetterR,
+	LetterS,
+	LetterT,
+	LetterU,
+	LetterV,
+	LetterW,
+	LetterX,
+	LetterY,
+	LetterZ,
+}
+
+// LetterIter returns an iterator over the valid values for Letter.
+func LetterIter() iter.Seq[Letter] {
+	return slices.Values(_LetterIterValues[:])
+}
 
 var _LetterIndex = [...]uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}
 

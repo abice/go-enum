@@ -8,6 +8,8 @@ package example
 
 import (
 	"fmt"
+	"iter"
+	"slices"
 	"strings"
 )
 
@@ -96,6 +98,25 @@ func MakeValues() []Make {
 		MakeMercedesBenz,
 		MakeVolkswagon,
 	}
+}
+
+var _MakeIterValues = [...]Make{
+	MakeToyota,
+	MakeChevy,
+	MakeFord,
+	MakeTesla,
+	MakeHyundai,
+	MakeNissan,
+	MakeJaguar,
+	MakeAudi,
+	MakeBMW,
+	MakeMercedesBenz,
+	MakeVolkswagon,
+}
+
+// MakeIter returns an iterator over the valid values for Make.
+func MakeIter() iter.Seq[Make] {
+	return slices.Values(_MakeIterValues[:])
 }
 
 var _MakeIndex = [...]uint8{0, 6, 11, 15, 20, 27, 33, 39, 43, 46, 59, 69}
@@ -253,6 +274,20 @@ func NoZerosValues() []NoZeros {
 		NoZerosPps,
 		NoZerosPpps,
 	}
+}
+
+var _NoZerosIterValues = [...]NoZeros{
+	NoZerosStart,
+	NoZerosMiddle,
+	NoZerosEnd,
+	NoZerosPs,
+	NoZerosPps,
+	NoZerosPpps,
+}
+
+// NoZerosIter returns an iterator over the valid values for NoZeros.
+func NoZerosIter() iter.Seq[NoZeros] {
+	return slices.Values(_NoZerosIterValues[:])
 }
 
 var _NoZerosIndex = [...]uint8{0, 5, 11, 14, 16, 19, 23}

@@ -12,6 +12,7 @@ type GeneratorConfig struct {
 	Flag              bool              `json:"flag"`
 	Names             bool              `json:"names"`
 	Values            bool              `json:"values"`
+	Len               bool              `json:"len"`
 	LeaveSnakeCase    bool              `json:"leave_snake_case"`
 	JSONPkg           string            `json:"json_pkg"`
 	Prefix            string            `json:"prefix"`
@@ -23,6 +24,7 @@ type GeneratorConfig struct {
 	ForceUpper        bool              `json:"force_upper"`
 	NoComments        bool              `json:"no_comments"`
 	NoParse           bool              `json:"no_parse"`
+	NoIter            bool              `json:"no_iter"`
 	Initialisms       []string          `json:"initialisms"`
 	BuildTags         []string          `json:"build_tags"`
 	ReplacementNames  map[string]string `json:"replacement_names"`
@@ -108,6 +110,15 @@ func WithNames() Option {
 func WithValues() Option {
 	return func(g *GeneratorConfig) {
 		g.Values = true
+	}
+}
+
+// WithLen enables generating an <Enum>Len() int function returning the number of valid enum values.
+// Built-in templates reject constant/helper collisions, same-file input declaration collisions
+// with <Enum>Len, and *_test.go <Enum>Len names matching Go's Test/Benchmark/Fuzz/Example rules.
+func WithLen() Option {
+	return func(g *GeneratorConfig) {
+		g.Len = true
 	}
 }
 
@@ -214,13 +225,25 @@ func WithNoParse() Option {
 	}
 }
 
+// WithNoIter disables generating the <Enum>Iter() iter.Seq[<Enum>] function.
+// By default (when NoIter is false), built-in templates generate <Enum>Iter() and
+// reject constant/helper collisions, same-file input declaration collisions with
+// <Enum>Iter or _<Enum>IterValues, and *_test.go <Enum>Iter names matching Go's
+// Test/Benchmark/Fuzz/Example rules.
+func WithNoIter() Option {
+	return func(g *GeneratorConfig) {
+		g.NoIter = true
+	}
+}
+
 // WithInitialisms configures initialisms whose matching identifier tokens should be
 // fully uppercased in generated const names (e.g., "HTTP" produces "HTTP" instead of "Http").
 // Programmatic entries are evaluated during generation: whitespace is trimmed, empty entries
 // are ignored, ASCII letters are normalized to uppercase, and non-ASCII-letter entries fail
 // generation. When initialisms are enabled, built-in templates reject constant identifier
 // collisions within the same input file (across enums, input-file declarations, and
-// generated package-level declarations).
+// generated package-level declarations); rendered helper collisions are also checked
+// whenever default <Enum>Iter() or --len is active.
 func WithInitialisms(initialisms ...string) Option {
 	return func(g *GeneratorConfig) {
 		g.Initialisms = append(g.Initialisms, initialisms...)

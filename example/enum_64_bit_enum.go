@@ -8,6 +8,8 @@ package example
 
 import (
 	"fmt"
+	"iter"
+	"slices"
 	"strings"
 )
 
@@ -74,6 +76,30 @@ func Enum64bitNames() []string {
 	tmp := make([]string, len(_Enum64bitNames))
 	copy(tmp, _Enum64bitNames)
 	return tmp
+}
+
+var _Enum64bitIterValues = [...]Enum64bit{
+	Enum64bitUnkno,
+	Enum64bitE2P15,
+	Enum64bitE2P16,
+	Enum64bitE2P17,
+	Enum64bitE2P18,
+	Enum64bitE2P19,
+	Enum64bitE2P20,
+	Enum64bitE2P21,
+	Enum64bitE2P22,
+	Enum64bitE2P23,
+	Enum64bitE2P28,
+	Enum64bitE2P30,
+	Enum64bitE2P31,
+	Enum64bitE2P32,
+	Enum64bitE2P33,
+	Enum64bitE2P63,
+}
+
+// Enum64bitIter returns an iterator over the valid values for Enum64bit.
+func Enum64bitIter() iter.Seq[Enum64bit] {
+	return slices.Values(_Enum64bitIterValues[:])
 }
 
 var _Enum64bitMap = map[Enum64bit]string{

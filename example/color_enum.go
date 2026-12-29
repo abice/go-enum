@@ -9,6 +9,8 @@ package example
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
 	"strings"
 )
 
@@ -41,6 +43,25 @@ const (
 var ErrInvalidColor = errors.New("not a valid Color")
 
 const _ColorName = "BlackWhiteRedGreenBluegreyyellowblue-greenred-orangeyellow_greenred-orange-blue"
+
+var _ColorIterValues = [...]Color{
+	ColorBlack,
+	ColorWhite,
+	ColorRed,
+	ColorGreen,
+	ColorBlue,
+	ColorGrey,
+	ColorYellow,
+	ColorBlueGreen,
+	ColorRedOrange,
+	ColorYellowGreen,
+	ColorRedOrangeBlue,
+}
+
+// ColorIter returns an iterator over the valid values for Color.
+func ColorIter() iter.Seq[Color] {
+	return slices.Values(_ColorIterValues[:])
+}
 
 var _ColorIndex = [...]uint8{0, 5, 10, 13, 18, 22, 26, 32, 42, 52, 64, 79}
 

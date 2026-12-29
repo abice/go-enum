@@ -19,6 +19,10 @@ const (
 
 {{ template "_go_enum_values" . }}
 
+{{ template "_go_enum_len" . }}
+
+{{ template "_go_enum_iter" . }}
+
 // String implements the Stringer interface.
 func (x {{.enum.Name}}) String() string {
 	return string(x)
