@@ -4743,10 +4743,19 @@ type EmptyStr string
 			t.Run(tc.name, func(t *testing.T) {
 				g := NewGenerator(tc.opts...)
 				g.OutputFileName = tc.outFile
-				f, err := parser.ParseFile(g.fileSet, tc.fileName, tc.src, parser.ParseComments)
-				require.NoError(t, err)
-
-				out, err := g.Generate(f)
+				var (
+					out []byte
+					err error
+				)
+				if tc.outFile == "" {
+					srcPath := filepath.Join(t.TempDir(), tc.fileName)
+					require.NoError(t, os.WriteFile(srcPath, []byte(tc.src), 0o600))
+					out, err = g.GenerateFromFile(srcPath)
+				} else {
+					f, parseErr := parser.ParseFile(token.NewFileSet(), tc.fileName, tc.src, parser.ParseComments)
+					require.NoError(t, parseErr)
+					out, err = g.Generate(f)
+				}
 				require.Error(t, err)
 				assert.Nil(t, out)
 				assert.ErrorIs(t, err, errTestFunctionNameCollision)
@@ -4797,10 +4806,19 @@ type EmptyStr string
 			t.Run(tc.name, func(t *testing.T) {
 				g := NewGenerator(tc.opts...)
 				g.OutputFileName = tc.outFile
-				f, err := parser.ParseFile(g.fileSet, tc.fileName, tc.src, parser.ParseComments)
-				require.NoError(t, err)
-
-				out, err := g.Generate(f)
+				var (
+					out []byte
+					err error
+				)
+				if tc.outFile == "" {
+					srcPath := filepath.Join(t.TempDir(), tc.fileName)
+					require.NoError(t, os.WriteFile(srcPath, []byte(tc.src), 0o600))
+					out, err = g.GenerateFromFile(srcPath)
+				} else {
+					f, parseErr := parser.ParseFile(token.NewFileSet(), tc.fileName, tc.src, parser.ParseComments)
+					require.NoError(t, parseErr)
+					out, err = g.Generate(f)
+				}
 				require.NoError(t, err)
 				require.NoError(t, typeCheckGenerated(t, tc.src, out))
 			})
@@ -4808,17 +4826,61 @@ type EmptyStr string
 
 		t.Run("custom _go_enum_iter override allows TestFoo in *_test.go", func(t *testing.T) {
 			const src = "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n"
-			tmplPath := filepath.Join(t.TempDir(), "no_iter.tmpl")
+			tmpDir := t.TempDir()
+			tmplPath := filepath.Join(tmpDir, "no_iter.tmpl")
+			srcPath := filepath.Join(tmpDir, "foo_test.go")
 			require.NoError(t, os.WriteFile(tmplPath, []byte("{{define \"_go_enum_iter\"}}// iter omitted\n{{end}}"), 0o600))
+			require.NoError(t, os.WriteFile(srcPath, []byte(src), 0o600))
 
 			g := NewGenerator(WithTemplates(tmplPath))
-			f, err := parser.ParseFile(g.fileSet, "foo_test.go", src, parser.ParseComments)
+			out, err := g.GenerateFromFile(srcPath)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out))
+			assert.Contains(t, string(out), "// iter omitted")
+		})
+
+		t.Run("reusing generator after *_test.go GenerateFromFile does not falsely reject caller-owned non-test AST", func(t *testing.T) {
+			const oldSrc = "package probe\n\n// ENUM(one, two)\ntype OnlyInTestEnum string\n"
+			const newSrc = "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n"
+
+			oldTestPath := filepath.Join(t.TempDir(), "old_test.go")
+			require.NoError(t, os.WriteFile(oldTestPath, []byte(oldSrc), 0o600))
+
+			g := NewGenerator()
+			_, err := g.GenerateFromFile(oldTestPath)
+			require.NoError(t, err)
+
+			f, err := parser.ParseFile(token.NewFileSet(), "new.go", newSrc, parser.ParseComments)
 			require.NoError(t, err)
 
 			out, err := g.Generate(f)
 			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, newSrc, out))
+		})
+
+		t.Run("caller-owned *_test.go AST requires OutputFileName when calling Generate directly", func(t *testing.T) {
+			const src = "package probe\n\n// ENUM(one, two)\ntype TestFoo int\n"
+			f, err := parser.ParseFile(token.NewFileSet(), "foo_test.go", src, parser.ParseComments)
+			require.NoError(t, err)
+
+			g := NewGenerator()
+			out, err := g.Generate(f)
+			require.NoError(t, err)
 			require.NoError(t, typeCheckGenerated(t, src, out))
-			assert.Contains(t, string(out), "// iter omitted")
+
+			g.OutputFileName = "foo_enum_test.go"
+			out, err = g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			assert.ErrorIs(t, err, errTestFunctionNameCollision)
+			assert.Contains(t, err.Error(), "TestFooIter")
+			assert.Contains(t, err.Error(), "--noiter")
+
+			g2 := NewGenerator(WithNoIter())
+			g2.OutputFileName = "foo_enum_test.go"
+			out2, err := g2.Generate(f)
+			require.NoError(t, err)
+			require.NoError(t, typeCheckGenerated(t, src, out2))
 		})
 	})
 

@@ -65,7 +65,8 @@
 //   - enum constants that collide with generated package-level declarations
 //     (such as <Enum>Iter or <Enum>Len),
 //   - emitted <Enum>Iter, _<Enum>IterValues, or <Enum>Len declarations that
-//     collide with top-level package declarations in the same input file, and
+//     collide with top-level declarations (including explicit import aliases)
+//     in the same input file, and
 //   - emitted <Enum>Iter or <Enum>Len functions in *_test.go output files
 //     whose names match Go's Test/Benchmark/Fuzz/Example discovery rules.
 package main

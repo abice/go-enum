@@ -33,7 +33,9 @@ type Generator struct {
 	BuildDate string
 	BuiltBy   string
 	// OutputFileName optionally records the target output file path (for example
-	// when set by the CLI) so *_test.go output validation covers --output-suffix.
+	// when set by the CLI) so *_test.go output validation covers --output-suffix
+	// and direct Generate calls on caller-owned ASTs. Callers reusing a Generator
+	// across files should update or clear this field per call.
 	OutputFileName string
 	GeneratorConfig
 	t                 *template.Template
@@ -327,7 +329,7 @@ func (g *Generator) GenerateFromFile(inputFile string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("generate: error parsing input file '%s': %w", inputFile, err)
 	}
-	return g.Generate(f)
+	return g.generate(f, inputFile)
 }
 
 type preparedEnum struct {
@@ -337,7 +339,14 @@ type preparedEnum struct {
 }
 
 // Generate does the heavy lifting for the code generation starting from the parsed AST file.
+// Because *ast.File does not carry its own filename or token.FileSet, callers targeting a
+// *_test.go output file should set OutputFileName (or use GenerateFromFile) so *_test.go
+// test-function name validation runs.
 func (g *Generator) Generate(f *ast.File) ([]byte, error) {
+	return g.generate(f, "")
+}
+
+func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 	initialismReplacements, err := buildInitialismReplacements(g.Initialisms)
 	if err != nil {
 		return nil, err
@@ -488,10 +497,8 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 		isTestOutput := false
 		if g.OutputFileName != "" {
 			isTestOutput = strings.HasSuffix(g.OutputFileName, "_test.go")
-		} else if f != nil && g.fileSet != nil && f.Package.IsValid() {
-			if srcFile := g.fileSet.File(f.Package); srcFile != nil {
-				isTestOutput = strings.HasSuffix(srcFile.Name(), "_test.go")
-			}
+		} else if inputFile != "" {
+			isTestOutput = strings.HasSuffix(inputFile, "_test.go")
 		}
 		if err := g.validateRenderedHelperCollisions(f, prepared, vBuff.Bytes(), headerEnd, itemRanges, isTestOutput); err != nil {
 			return nil, err
