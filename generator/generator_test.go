@@ -5079,6 +5079,16 @@ func TestMalformedEnumComments(t *testing.T) {
 			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", "close the declaration with ')'", `quote literal '(' values`},
 		},
 		{
+			name:        "unclosed ENUM when unquoted // hides closing paren",
+			src:         "package p\n// ENUM(a=http://x, b)\ntype Endpoint string\n",
+			errContains: []string{`enum "Endpoint"`, "unclosed ENUM(...) comment", `quote values containing "//"`},
+		},
+		{
+			name:        "unclosed ENUM with both unquoted open paren and // hiding closing paren",
+			src:         "package p\n// ENUM(Open=(, a=http://x)\ntype Symbol string\n",
+			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", `quote literal '(' values`, `quote values containing "//"`},
+		},
+		{
 			name:        "empty ENUM()",
 			src:         "package p\n// ENUM()\ntype Status int\n",
 			errContains: []string{`enum "Status"`, "empty ENUM() declaration", "list at least one value"},
@@ -5419,5 +5429,63 @@ type Bad int
 			_, err = checkGenerated(src, out, nil)
 			require.NoError(t, err)
 		})
+	})
+
+	t.Run("unquoted closing before opening parenthesis on same line in multiline declaration succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Close=), Open=(,\n// Word=word,\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted closing before opening parenthesis in single-line declaration succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Close=), Open=(, Word=word)\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("single-line ENUM with trailing parenthesized prose closes before prose", func(t *testing.T) {
+		src := "package p\n\n// ENUM(a, b) (note)\ntype Kind int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "KindA Kind = iota")
+		assert.Contains(t, outStr, "KindB")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("single-line ENUM with empty trailing equals and prose closes before prose", func(t *testing.T) {
+		src := "package p\n\n// ENUM(alpha, grey=) (note)\ntype Color int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "ColorAlpha Color = iota")
+		assert.Contains(t, outStr, "ColorGrey")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
 	})
 }

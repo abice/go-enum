@@ -867,9 +867,9 @@ func isPredeclaredType(typeName string) bool {
 	return spec.Known || spec.Float
 }
 
-// isValueQuoteStart reports whether line[idx] (a '"' or '\'') immediately
-// follows '=' (with optional horizontal whitespace), indicating a quoted enum value.
-func isValueQuoteStart(line string, idx int) bool {
+// isAfterEquals reports whether line[idx] immediately follows '='
+// (with optional horizontal whitespace), indicating the start of a value.
+func isAfterEquals(line string, idx int) bool {
 	for i := idx - 1; i >= 0; i-- {
 		if line[i] == ' ' || line[i] == '\t' {
 			continue
@@ -879,13 +879,60 @@ func isValueQuoteStart(line string, idx int) bool {
 	return false
 }
 
+// isFollowedByComma reports whether line[idx] is immediately followed by ','
+// (with optional horizontal whitespace).
+func isFollowedByComma(line string, idx int) bool {
+	for i := idx + 1; i < len(line); i++ {
+		if line[i] == ' ' || line[i] == '\t' {
+			continue
+		}
+		return line[i] == ','
+	}
+	return false
+}
+
+// countUnbalancedValueOpens counts unquoted '(' characters in rest that appear
+// after '=' within a comma-separated entry and are not closed by a matching ')'
+// within that same entry.
+func countUnbalancedValueOpens(rest string) int {
+	total := 0
+	inValue := false
+	segDepth := 0
+	for i := 0; i < len(rest); i++ {
+		ch := rest[i]
+		if (ch == '"' || ch == '\'') && isAfterEquals(rest, i) {
+			if end := strings.IndexByte(rest[i+1:], ch); end >= 0 {
+				i += 1 + end
+				continue
+			}
+		}
+		switch ch {
+		case '=':
+			inValue = true
+		case ',':
+			total += segDepth
+			inValue = false
+			segDepth = 0
+		case '(':
+			if inValue {
+				segDepth++
+			}
+		case ')':
+			if segDepth > 0 {
+				segDepth--
+			}
+		}
+	}
+	return total + segDepth
+}
+
 // cutEnumComment splits s at the first inline "//" comment outside matched
 // "..." or '...' value quotes immediately following '=' (matching scanEnumLine's
 // quoting rule). If no inline comment is found, it returns (s, "", false).
 func cutEnumComment(s string) (before, after string, found bool) {
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
-		if (ch == '"' || ch == '\'') && isValueQuoteStart(s, i) {
+		if (ch == '"' || ch == '\'') && isAfterEquals(s, i) {
 			if end := strings.IndexByte(s[i+1:], ch); end >= 0 {
 				i += 1 + end
 				continue
@@ -900,17 +947,20 @@ func cutEnumComment(s string) (before, after string, found bool) {
 
 // scanEnumLine scans a single line of an ENUM(...) declaration (already stripped
 // of inline // comments) to find the closing ')' that terminates ENUM(...).
-// It skips parentheses inside matched "..." or '...' value quotes after '='
-// and tracks nested parentheses within this line only (not across lines), so
-// both single-line ENUM(Open=(, Close=), Word=word) and multiline Open=(,
-// declarations close at the outer ')'. It returns the byte index of the closing
-// ')' (or -1 if the declaration does not close on this line) and whether an
-// unquoted '(' was encountered on the line.
+// It skips parentheses inside matched "..." or '...' value quotes after '=',
+// tracks nested parentheses within this line only (not across lines), and treats
+// an unquoted ')' immediately after '=' and followed by ',' as value text when
+// enough unbalanced unquoted value '(' characters follow later on the same
+// line, so single-line ENUM(Open=(, Close=), Word=word), reversed
+// ENUM(Close=), Open=(, Word=word), and multiline Open=(, declarations all
+// close at the outer ')'. It returns the byte index of the closing ')' (or -1
+// if the declaration does not close on this line) and whether an unquoted '('
+// was encountered on the line.
 func scanEnumLine(line string) (closeIdx int, sawOpenParen bool) {
 	level := 1
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
-		if (ch == '"' || ch == '\'') && isValueQuoteStart(line, i) {
+		if (ch == '"' || ch == '\'') && isAfterEquals(line, i) {
 			if end := strings.IndexByte(line[i+1:], ch); end >= 0 {
 				i += 1 + end
 				continue
@@ -922,7 +972,10 @@ func scanEnumLine(line string) (closeIdx int, sawOpenParen bool) {
 			sawOpenParen = true
 		case ')':
 			level--
-			if level == 0 {
+			if level <= 0 {
+				if isAfterEquals(line, i) && isFollowedByComma(line, i) && countUnbalancedValueOpens(line[i+1:]) >= 1-level {
+					continue
+				}
 				return i, sawOpenParen
 			}
 		}
@@ -936,12 +989,13 @@ func scanEnumLine(line string) (closeIdx int, sawOpenParen bool) {
 func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 	const EnumPrefix = "ENUM("
 	var (
-		parts             []string
-		lines             []string
-		store             bool
-		foundEnum         bool
-		sawInnerOpenParen bool
-		filteredLines     []string
+		parts                    []string
+		lines                    []string
+		store                    bool
+		foundEnum                bool
+		sawInnerOpenParen        bool
+		sawCommentWithCloseParen bool
+		filteredLines            []string
 	)
 
 	for _, comment := range comments {
@@ -961,11 +1015,15 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 			store = true
 			foundEnum = true
 			sawInnerOpenParen = false
+			sawCommentWithCloseParen = false
 			start := strings.Index(line, EnumPrefix)
 			line = line[start+len(EnumPrefix):]
 		}
 		// we need to ignore anything after the value comment
-		lineWithoutCommentSuffix, _, _ := cutEnumComment(line)
+		lineWithoutCommentSuffix, commentSuffix, hasComment := cutEnumComment(line)
+		if hasComment && strings.Contains(commentSuffix, ")") {
+			sawCommentWithCloseParen = true
+		}
 		closeIdx, sawOpenParen := scanEnumLine(lineWithoutCommentSuffix)
 		if sawOpenParen {
 			sawInnerOpenParen = true
@@ -982,10 +1040,16 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 		return "", errors.New("missing ENUM(...) comment; add // ENUM(value1, value2) above the type declaration")
 	}
 	if store {
-		if sawInnerOpenParen {
+		switch {
+		case sawInnerOpenParen && sawCommentWithCloseParen:
+			return "", errors.New(`unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')', quote literal '(' values (e.g., Open="("), or quote values containing "//" (e.g., a="http://x")`)
+		case sawInnerOpenParen:
 			return "", errors.New(`unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')' or quote literal '(' values (e.g., Open="(")`)
+		case sawCommentWithCloseParen:
+			return "", errors.New(`unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')' or quote values containing "//" (e.g., a="http://x")`)
+		default:
+			return "", errors.New("unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')' (e.g., // ENUM(value1, value2))")
 		}
-		return "", errors.New("unclosed ENUM(...) comment (missing closing ')'); close the declaration with ')' (e.g., // ENUM(value1, value2))")
 	}
 
 	// Go over all the lines in this comment block
