@@ -986,16 +986,17 @@ func scanEnumLine(line string, allowTrailingCloseValue bool) (closeIdx int, sawO
 	return -1, sawOpenParen
 }
 
-// hasLaterClosingLine reports whether any remaining line in the comment block
-// (after stripping inline // comments) closes the ENUM(...) declaration.
-func hasLaterClosingLine(remaining []string) bool {
-	for _, nextLine := range remaining {
-		nextWithoutComment, _, _ := cutEnumComment(nextLine)
+// findLastClosingLineIndex returns the largest index strictly greater than
+// afterIdx in lines whose comment-stripped content closes an ENUM(...)
+// declaration, or -1 if no such line exists.
+func findLastClosingLineIndex(lines []string, afterIdx int) int {
+	for i := len(lines) - 1; i > afterIdx; i-- {
+		nextWithoutComment, _, _ := cutEnumComment(lines[i])
 		if closeIdx, _ := scanEnumLine(nextWithoutComment, false); closeIdx >= 0 {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 // getEnumDeclFromComments parses the array of comment strings and creates a single Enum Declaration statement
@@ -1011,6 +1012,8 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 		sawInnerOpenParen        bool
 		sawCommentWithCloseParen bool
 		filteredLines            []string
+		lastClosingLineIdx       = -1
+		lastClosingLineComputed  bool
 	)
 
 	for _, comment := range comments {
@@ -1040,7 +1043,14 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 		if hasComment && strings.Contains(commentSuffix, ")") {
 			sawCommentWithCloseParen = true
 		}
-		allowTrailingCloseValue := continued && strings.Contains(lineWithoutCommentSuffix, ")") && hasLaterClosingLine(lines[idx+1:])
+		allowTrailingCloseValue := false
+		if continued && strings.Contains(lineWithoutCommentSuffix, ")") {
+			if !lastClosingLineComputed {
+				lastClosingLineIdx = findLastClosingLineIndex(lines, idx)
+				lastClosingLineComputed = true
+			}
+			allowTrailingCloseValue = idx < lastClosingLineIdx
+		}
 		closeIdx, sawOpenParen := scanEnumLine(lineWithoutCommentSuffix, allowTrailingCloseValue)
 		if sawOpenParen {
 			sawInnerOpenParen = true

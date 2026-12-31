@@ -5545,4 +5545,20 @@ type Bad int
 		_, err = checkGenerated(src, out, nil)
 		require.NoError(t, err)
 	})
+
+	t.Run("large multiline ENUM with quoted parentheses parses linearly", func(t *testing.T) {
+		const n = 4000
+		comments := make([]*ast.Comment, 0, n+2)
+		comments = append(comments, &ast.Comment{Text: "// ENUM("})
+		for i := range n {
+			comments = append(comments, &ast.Comment{Text: fmt.Sprintf("// V%d=\"value%d(bar)\",", i, i)})
+		}
+		comments = append(comments, &ast.Comment{Text: "// )"})
+
+		decl, err := getEnumDeclFromComments(comments)
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(decl, "ENUM("))
+		assert.Contains(t, decl, `V0="value0(bar)"`)
+		assert.Contains(t, decl, `V3999="value3999(bar)"`)
+	})
 }
