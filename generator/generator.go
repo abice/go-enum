@@ -360,6 +360,54 @@ func (g *Generator) Generate(f *ast.File) ([]byte, error) {
 	return g.generate(f, "")
 }
 
+func (g *Generator) enumTemplateData(name string, enum *Enum) map[string]any {
+	sqlMode := g.sqlModeFor(enum)
+	parseNeeded := g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
+	generateParse := !g.NoParse || parseNeeded
+	parseIsPublic := !g.NoParse
+	parseName := "Parse"
+	if !parseIsPublic && generateParse {
+		parseName = "parse"
+	}
+	generateError := generateParse
+
+	return map[string]any{
+		"enum":          enum,
+		"name":          name,
+		"lowercase":     g.LowercaseLookup,
+		"nocase":        g.CaseInsensitive,
+		"nocomments":    g.NoComments,
+		"noIota":        g.NoIota,
+		"marshal":       g.Marshal,
+		"sql":           g.SQL,
+		"sqlint":        g.SQLInt,
+		"flag":          g.Flag,
+		"names":         g.Names,
+		"ptr":           g.Ptr,
+		"values":        g.Values,
+		"len":           g.Len,
+		"anySQLEnabled": sqlMode.enabled,
+		"sqlnullint":    g.SQLNullInt,
+		"sqlnullstr":    g.SQLNullStr,
+		"mustparse":     g.MustParse,
+		"forcelower":    g.ForceLower,
+		"forceupper":    g.ForceUpper,
+		"noparse":       g.NoParse,
+		"noiter":        g.NoIter,
+		// Computed values for cleaner templates
+		"generateParse":     generateParse,
+		"parseIsPublic":     parseIsPublic,
+		"parseName":         parseName,
+		"generateError":     generateError,
+		"sqlEnabled":        sqlMode.enabled,
+		"sqlScanInt":        sqlMode.scanInt,
+		"sqlValueAsInt":     sqlMode.valueAsInt,
+		"sqlNullEnabled":    sqlMode.nullEnabled,
+		"sqlNullValueAsInt": sqlMode.nullValueAsInt,
+		"sqlNullStrEnabled": sqlMode.nullStrEnabled,
+	}
+}
+
 func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 	initialismReplacements, err := buildInitialismReplacements(g.Initialisms)
 	if err != nil {
@@ -411,54 +459,12 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 		sqlMode := g.sqlModeFor(enum)
 		parseNeeded := g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
 		generateParse := !g.NoParse || parseNeeded
-		parseIsPublic := !g.NoParse
-		parseName := "Parse"
-		if !parseIsPublic && generateParse {
-			parseName = "parse"
-		}
 
 		if err := g.validateEnum(f, enum, generateParse); err != nil {
 			return nil, err
 		}
 
-		// Determine if error variable is needed
-		generateError := generateParse
-
-		data := map[string]any{
-			"enum":          enum,
-			"name":          name,
-			"lowercase":     g.LowercaseLookup,
-			"nocase":        g.CaseInsensitive,
-			"nocomments":    g.NoComments,
-			"noIota":        g.NoIota,
-			"marshal":       g.Marshal,
-			"sql":           g.SQL,
-			"sqlint":        g.SQLInt,
-			"flag":          g.Flag,
-			"names":         g.Names,
-			"ptr":           g.Ptr,
-			"values":        g.Values,
-			"len":           g.Len,
-			"anySQLEnabled": sqlMode.enabled,
-			"sqlnullint":    g.SQLNullInt,
-			"sqlnullstr":    g.SQLNullStr,
-			"mustparse":     g.MustParse,
-			"forcelower":    g.ForceLower,
-			"forceupper":    g.ForceUpper,
-			"noparse":       g.NoParse,
-			"noiter":        g.NoIter,
-			// Computed values for cleaner templates
-			"generateParse":     generateParse,
-			"parseIsPublic":     parseIsPublic,
-			"parseName":         parseName,
-			"generateError":     generateError,
-			"sqlEnabled":        sqlMode.enabled,
-			"sqlScanInt":        sqlMode.scanInt,
-			"sqlValueAsInt":     sqlMode.valueAsInt,
-			"sqlNullEnabled":    sqlMode.nullEnabled,
-			"sqlNullValueAsInt": sqlMode.nullValueAsInt,
-			"sqlNullStrEnabled": sqlMode.nullStrEnabled,
-		}
+		data := g.enumTemplateData(name, enum)
 
 		prepared = append(prepared, preparedEnum{
 			name: name,

@@ -993,4 +993,62 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 		assert.Contains(t, err.Error(), `collides with generated helper "ColorIter"`)
 		assert.NotContains(t, err.Error(), "pass --noiter")
 	})
+
+	t.Run("overriding _go_enum_iter that still emits ColorIter omits initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "iter_still_emits.tmpl", `{{define "_go_enum_iter"}}func ColorIter() {}{{end}}`)
+		src := "package p\n// ENUM(Iter, ITER)\ntype Color int\n"
+
+		g := NewGenerator(WithInitialisms("ITER"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.Contains(t, err.Error(), "rename one value in ENUM(...)")
+		assert.NotContains(t, err.Error(), "--initialism")
+	})
+
+	t.Run("overriding _go_enum_iter with invalid Go syntax omits initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "iter_invalid.tmpl", `{{define "_go_enum_iter"}}func ColorIter( {}{{end}}`)
+		src := "package p\n// ENUM(Iter, ITER)\ntype Color int\n"
+
+		g := NewGenerator(WithInitialisms("ITER"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.NotContains(t, err.Error(), "--initialism")
+	})
+
+	t.Run("overriding _go_enum_errNilPtr that still emits errKindNilPtr omits forcelower removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "nilptr_still_emits.tmpl", `{{define "_go_enum_errNilPtr"}}var errKindNilPtr = errors.New("custom"){{end}}`)
+		src := "package p\n// ENUM(KindNilPtr, KINDNILPTR)\ntype Kind int\n"
+
+		g := NewGenerator(WithSQLDriver(), WithoutSnakeToCamel(), WithPrefix("err"), WithNoPrefix(), WithForceLower(), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `duplicate serialized name "kindnilptr"`)
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+	})
+
+	t.Run("custom user template emitting ColorIter omits initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "custom_iter.tmpl", `{{define "_go_enum_iter"}}// custom iter{{end}}func ColorIter() {}`)
+		src := "package p\n// ENUM(Iter, ITER)\ntype Color int\n"
+
+		g := NewGenerator(WithInitialisms("ITER"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.NotContains(t, err.Error(), "--initialism")
+	})
 }
