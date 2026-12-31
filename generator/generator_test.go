@@ -5517,4 +5517,32 @@ type Bad int
 		_, err = checkGenerated(src, out, nil)
 		require.NoError(t, err)
 	})
+
+	t.Run("multiline ENUM with empty trailing equals and comma closes when no later line closes", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// a,\n// b=),\ntype Kind int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "KindA Kind = iota")
+		assert.Contains(t, outStr, "KindB")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("multiline ENUM with empty trailing equals and comma followed by parenthesized prose closes", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// a,\n// b=),\n// See (note) for details.\ntype Kind int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "KindA Kind = iota")
+		assert.Contains(t, outStr, "KindB")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
 }
