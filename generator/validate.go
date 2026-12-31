@@ -253,45 +253,108 @@ func (g *Generator) baseConstantIdentifier(enum *Enum, val EnumValue) string {
 
 func (g *Generator) builtinHelperNames(prepared []preparedEnum) map[string]struct{} {
 	helpers := make(map[string]struct{})
+	hasBuiltinHeader := g.usesBuiltinTemplateName("header")
+	hasBuiltinErrInvalid := g.usesBuiltinTemplateName("_go_enum_errInvalid")
+	hasBuiltinStringer := g.usesBuiltinTemplateName("stringer")
+	hasBuiltinNames := g.usesBuiltinTemplateName("_go_enum_names")
+	hasBuiltinValues := g.usesBuiltinTemplateName("_go_enum_values")
+	hasBuiltinLen := g.usesBuiltinTemplateName("_go_enum_len")
+	hasBuiltinIter := g.usesBuiltinTemplateName("_go_enum_iter")
+	hasBuiltinMustParse := g.usesBuiltinTemplateName("_go_enum_mustparse")
+	hasBuiltinErrNilPtr := g.usesBuiltinTemplateName("_go_enum_errNilPtr")
+	hasBuiltinNullStruct := g.usesBuiltinTemplateName("_go_enum_nullStruct")
+	hasBuiltinNewNull := g.usesBuiltinTemplateName("_go_enum_newNull")
+	hasBuiltinNullJSON := g.usesBuiltinTemplateName("_go_enum_nullJSON")
+	hasBuiltinNullJSONMethods := g.usesBuiltinTemplateName("_go_enum_nullJSONMethods")
+	hasBuiltinNullStr := g.usesBuiltinTemplateName("_go_enum_nullStr")
+
 	for _, item := range prepared {
 		enum := item.enum
 		if !g.usesBuiltinTemplate(enum.Type) {
 			continue
 		}
-		if !g.NoIter {
-			helpers[enum.Name+"Iter"] = struct{}{}
-			helpers["_"+enum.Name+"IterValues"] = struct{}{}
+		isString := enum.Type == "string"
+		emitsStringerChildren := isString || hasBuiltinStringer
+		if !isString && hasBuiltinStringer {
+			helpers["_"+enum.Name+"Name"] = struct{}{}
 		}
-		if g.Len {
-			helpers[enum.Name+"Len"] = struct{}{}
+		if emitsStringerChildren {
+			if !g.NoIter && hasBuiltinIter {
+				helpers[enum.Name+"Iter"] = struct{}{}
+				helpers["_"+enum.Name+"IterValues"] = struct{}{}
+			}
+			if g.Len && hasBuiltinLen {
+				helpers[enum.Name+"Len"] = struct{}{}
+			}
+			if g.Names && hasBuiltinNames {
+				helpers["_"+enum.Name+"Names"] = struct{}{}
+				helpers[enum.Name+"Names"] = struct{}{}
+			}
+			if g.Values && hasBuiltinValues {
+				helpers[enum.Name+"Values"] = struct{}{}
+			}
 		}
-		if g.Names {
-			helpers[enum.Name+"Names"] = struct{}{}
-		}
-		if g.Values {
-			helpers[enum.Name+"Values"] = struct{}{}
+		if !isString {
+			lookup := numericLookupSpec(*enum, false, false)
+			switch lookup.Strategy {
+			case numericStrategyContiguous:
+				if lookup.Count > 1 {
+					helpers["_"+enum.Name+"Index"] = struct{}{}
+				}
+			case numericStrategyDenseSlots:
+				helpers["_"+enum.Name+"Index"] = struct{}{}
+				helpers["_"+enum.Name+"Slots"] = struct{}{}
+			case numericStrategySmallArray:
+				helpers["_"+enum.Name+"Entries"] = struct{}{}
+			default:
+				helpers["_"+enum.Name+"Map"] = struct{}{}
+			}
+		} else {
+			helpers["_"+enum.Name+"Value"] = struct{}{}
 		}
 		sqlMode := g.sqlModeFor(enum)
 		parseNeeded := g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
 		generateParse := !g.NoParse || parseNeeded
 		if generateParse {
-			helpers["ErrInvalid"+enum.Name] = struct{}{}
+			if !isString {
+				helpers["_"+enum.Name+"Value"] = struct{}{}
+			}
+			if hasBuiltinErrInvalid {
+				helpers["ErrInvalid"+enum.Name] = struct{}{}
+			}
 			if !g.NoParse {
 				helpers["Parse"+enum.Name] = struct{}{}
 			} else {
 				helpers["parse"+enum.Name] = struct{}{}
 			}
 		}
-		if g.MustParse {
+		if g.MustParse && hasBuiltinMustParse {
 			helpers["MustParse"+enum.Name] = struct{}{}
 		}
-		if sqlMode.nullEnabled {
-			helpers["Null"+enum.Name] = struct{}{}
-			helpers["NewNull"+enum.Name] = struct{}{}
+		if sqlMode.enabled {
+			if hasBuiltinErrNilPtr {
+				helpers["err"+enum.Name+"NilPtr"] = struct{}{}
+			}
+			if isString && sqlMode.scanInt {
+				helpers["sqlInt"+enum.Name+"Map"] = struct{}{}
+				helpers["sqlInt"+enum.Name+"Value"] = struct{}{}
+				helpers["lookupSqlInt"+enum.Name] = struct{}{}
+			}
 		}
-		if sqlMode.nullStrEnabled {
+		if sqlMode.nullEnabled {
+			if hasBuiltinNullStruct {
+				helpers["Null"+enum.Name] = struct{}{}
+			}
+			if hasBuiltinNewNull {
+				helpers["NewNull"+enum.Name] = struct{}{}
+			}
+		}
+		if sqlMode.nullStrEnabled && hasBuiltinNullStr {
 			helpers["Null"+enum.Name+"Str"] = struct{}{}
 			helpers["NewNull"+enum.Name+"Str"] = struct{}{}
+		}
+		if hasBuiltinHeader && g.Marshal && hasBuiltinNullJSONMethods && ((sqlMode.nullEnabled && hasBuiltinNullJSON) || (sqlMode.nullStrEnabled && hasBuiltinNullStr)) {
+			helpers["json"] = struct{}{}
 		}
 	}
 	return helpers
@@ -330,7 +393,7 @@ func (g *Generator) canResolveByRemovingNoPrefix(f *ast.File, prepared []prepare
 	return true
 }
 
-func (g *Generator) canResolveByRemovingInitialisms(f *ast.File, prepared []preparedEnum, headerDecls, generatedHelpers map[string]string) bool {
+func (g *Generator) canResolveByRemovingInitialisms(f *ast.File, prepared []preparedEnum, headerDecls map[string]string, generatedHelpers map[string]*Enum) bool {
 	fileDecls := collectFileDeclNames(f)
 	var builtinHelpers map[string]struct{}
 	if generatedHelpers == nil {
@@ -391,46 +454,59 @@ func hasDuplicateConstantIdent(enum *Enum, ident string) bool {
 	return false
 }
 
-func (g *Generator) helperFlagRemedy(ident, helperEnum string) string {
-	if helperEnum == "" {
+func (g *Generator) sqlNullRemedy() string {
+	switch {
+	case g.SQLNullInt && g.SQLNullStr:
+		return "omit --sqlnullint and --sqlnullstr"
+	case g.SQLNullInt:
+		return "omit --sqlnullint"
+	case g.SQLNullStr:
+		return "omit --sqlnullstr"
+	default:
 		return ""
 	}
+}
+
+func (g *Generator) helperFlagRemedy(ident string, helperEnum *Enum) string {
+	if helperEnum == nil || !g.usesBuiltinTemplate(helperEnum.Type) {
+		return ""
+	}
+	emitsStringerChildren := helperEnum.Type == "string" || g.usesBuiltinTemplateName("stringer")
 	switch ident {
-	case helperEnum + "Iter", "_" + helperEnum + "IterValues":
-		if !g.NoIter {
+	case helperEnum.Name + "Iter", "_" + helperEnum.Name + "IterValues":
+		if !g.NoIter && emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_iter") {
 			return "pass --noiter"
 		}
-	case helperEnum + "Len":
-		if g.Len {
+	case helperEnum.Name + "Len":
+		if g.Len && emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_len") {
 			return "omit --len"
 		}
-	case helperEnum + "Names":
-		if g.Names {
+	case helperEnum.Name + "Names", "_" + helperEnum.Name + "Names":
+		if g.Names && emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_names") {
 			return "omit --names"
 		}
-	case helperEnum + "Values":
-		if g.Values {
+	case helperEnum.Name + "Values":
+		if g.Values && emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_values") {
 			return "omit --values"
 		}
-	case "MustParse" + helperEnum:
-		if g.MustParse {
+	case "MustParse" + helperEnum.Name:
+		if g.MustParse && g.usesBuiltinTemplateName("_go_enum_mustparse") {
 			return "omit --mustparse"
 		}
-	case "Parse" + helperEnum:
+	case "Parse" + helperEnum.Name:
 		if !g.NoParse && !g.MustParse {
 			return "pass --noparse"
 		}
-	case "Null" + helperEnum, "NewNull" + helperEnum:
-		switch {
-		case g.SQLNullInt && g.SQLNullStr:
-			return "omit --sqlnullint and --sqlnullstr"
-		case g.SQLNullInt:
-			return "omit --sqlnullint"
-		case g.SQLNullStr:
-			return "omit --sqlnullstr"
+	case "Null" + helperEnum.Name:
+		if g.usesBuiltinTemplateName("_go_enum_nullStruct") {
+			return g.sqlNullRemedy()
 		}
-	case "Null" + helperEnum + "Str", "NewNull" + helperEnum + "Str":
-		if g.SQLNullInt && g.SQLNullStr {
+	case "NewNull" + helperEnum.Name:
+		if g.usesBuiltinTemplateName("_go_enum_newNull") {
+			return g.sqlNullRemedy()
+		}
+	case "Null" + helperEnum.Name + "Str", "NewNull" + helperEnum.Name + "Str":
+		if g.SQLNullInt && g.SQLNullStr && g.usesBuiltinTemplateName("_go_enum_nullStr") {
 			return "omit --sqlnullstr"
 		}
 	}
@@ -871,7 +947,7 @@ func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []pre
 		}
 
 		headerDecls := make(map[string]string)
-		generatedHelpers := make(map[string]string)
+		generatedHelpers := make(map[string]*Enum)
 		recordDecl := func(ident *ast.Ident, kind string, isConst bool, isFunc bool) {
 			if ident == nil || ident.Name == skipHolder {
 				return
@@ -901,9 +977,9 @@ func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []pre
 				}
 			}
 			if _, exists := generatedHelpers[ident.Name]; !exists {
-				owner := ""
+				var owner *Enum
 				if itemIdx >= 0 {
-					owner = prepared[itemIdx].enum.Name
+					owner = prepared[itemIdx].enum
 				}
 				generatedHelpers[ident.Name] = owner
 			}
@@ -985,9 +1061,9 @@ func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []pre
 							remedies = append(remedies, "remove the conflicting --initialism")
 						}
 					}
-					if helperEnum != "" {
+					if helperEnum != nil {
 						return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q for enum %q; %s",
-							errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, helperEnum, joinRemedies(remedies))
+							errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, helperEnum.Name, joinRemedies(remedies))
 					}
 					return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated helper %q; %s",
 						errDuplicateEnumIdentifier, enum.Name, val.PrefixedName, val.RawName, val.PrefixedName, joinRemedies(remedies))
