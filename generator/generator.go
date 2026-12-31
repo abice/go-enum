@@ -950,13 +950,14 @@ func cutEnumComment(s string) (before, after string, found bool) {
 // It skips parentheses inside matched "..." or '...' value quotes after '=',
 // tracks nested parentheses within this line only (not across lines), and treats
 // an unquoted ')' immediately after '=' and followed by ',' as value text when
+// either it is on a continuation line (continued == true) ending with ',' or
 // enough unbalanced unquoted value '(' characters follow later on the same
 // line, so single-line ENUM(Open=(, Close=), Word=word), reversed
-// ENUM(Close=), Open=(, Word=word), and multiline Open=(, declarations all
-// close at the outer ')'. It returns the byte index of the closing ')' (or -1
-// if the declaration does not close on this line) and whether an unquoted '('
-// was encountered on the line.
-func scanEnumLine(line string) (closeIdx int, sawOpenParen bool) {
+// ENUM(Close=), Open=(, Word=word), and multiline Open=(, / Close=),
+// declarations all close at the outer ')'. It returns the byte index of the
+// closing ')' (or -1 if the declaration does not close on this line) and
+// whether an unquoted '(' was encountered on the line.
+func scanEnumLine(line string, continued bool) (closeIdx int, sawOpenParen bool) {
 	level := 1
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
@@ -973,7 +974,8 @@ func scanEnumLine(line string) (closeIdx int, sawOpenParen bool) {
 		case ')':
 			level--
 			if level <= 0 {
-				if isAfterEquals(line, i) && isFollowedByComma(line, i) && countUnbalancedValueOpens(line[i+1:]) >= 1-level {
+				if isAfterEquals(line, i) && ((continued && strings.TrimSpace(line[i+1:]) == ",") ||
+					(isFollowedByComma(line, i) && countUnbalancedValueOpens(line[i+1:]) >= 1-level)) {
 					continue
 				}
 				return i, sawOpenParen
@@ -1010,6 +1012,7 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 		if !store && !strings.Contains(line, EnumPrefix) {
 			continue
 		}
+		continued := store
 		if !store {
 			// We must have had the start value in here
 			store = true
@@ -1024,7 +1027,7 @@ func getEnumDeclFromComments(comments []*ast.Comment) (string, error) {
 		if hasComment && strings.Contains(commentSuffix, ")") {
 			sawCommentWithCloseParen = true
 		}
-		closeIdx, sawOpenParen := scanEnumLine(lineWithoutCommentSuffix)
+		closeIdx, sawOpenParen := scanEnumLine(lineWithoutCommentSuffix, continued)
 		if sawOpenParen {
 			sawInnerOpenParen = true
 		}

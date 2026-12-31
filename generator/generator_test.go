@@ -5488,4 +5488,33 @@ type Bad int
 		_, err = checkGenerated(src, out, nil)
 		require.NoError(t, err)
 	})
+
+	t.Run("unquoted opening and closing parentheses on separate multiline entries succeed", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Open=(,\n// Close=),\n// Word=word,\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("single-line ENUM with empty trailing equals followed by comma prose closes at first paren", func(t *testing.T) {
+		src := "package p\n\n// ENUM(a, b=), and more prose\ntype Kind int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "KindA Kind = iota")
+		assert.Contains(t, outStr, "KindB")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
 }
