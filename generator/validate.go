@@ -25,53 +25,83 @@ func emittedEnumName(enumType string, val EnumValue, forceLower, forceUpper bool
 	return enumValueName(val, forceLower, forceUpper)
 }
 
-// canResolveByRemovingCaseFlags reports whether every non-skipped enumerator in
-// enum has a unique Go constant identifier (not colliding with same-file
-// declarations or rendered package-level declarations), a unique serialized name
-// under (forceLower, forceUpper), and unique underlying values, so removing the
-// active case flag(s) will actually resolve a name collision on retry.
-func (g *Generator) canResolveByRemovingCaseFlags(f *ast.File, enum *Enum, forceLower, forceUpper, clearCaseInsensitive bool) bool {
+// canResolveByRemovingCaseFlags reports whether every built-in enum in prepared
+// has unique Go constant identifiers (not colliding with same-file declarations,
+// other enums, or rendered package-level declarations), unique serialized names
+// under (forceLower, forceUpper) (and folded names when case-insensitive lookup
+// remains active), unique underlying values, and no *_test.go test-function name
+// collisions, so removing the active case flag(s) will actually resolve a name
+// collision on retry.
+func (g *Generator) canResolveByRemovingCaseFlags(f *ast.File, prepared []preparedEnum, forceLower, forceUpper, clearCaseInsensitive, isTestOutput bool) bool {
 	fileDecls := collectFileDeclNames(f)
-	seenIdent := make(map[string]struct{}, len(enum.Values))
-	seenName := make(map[string]struct{}, len(enum.Values))
-	for _, ev := range enum.Values {
-		if ev.Name == skipHolder {
+	seenIdent := make(map[string]struct{})
+	candidate := make([]preparedEnum, len(prepared))
+	for i, item := range prepared {
+		enum := item.enum
+		if !g.usesBuiltinTemplate(enum.Type) {
+			candidate[i] = item
 			continue
 		}
-		if ev.PrefixedName != skipHolder {
-			if _, dup := fileDecls[ev.PrefixedName]; dup {
-				return false
-			}
-			if _, dup := seenIdent[ev.PrefixedName]; dup {
-				return false
-			}
-			seenIdent[ev.PrefixedName] = struct{}{}
+		seenName := make(map[string]struct{}, len(enum.Values))
+		var seenFolded map[string]struct{}
+		generateParse, _ := item.data["generateParse"].(bool)
+		if item.data == nil {
+			sqlMode := g.sqlModeFor(enum)
+			generateParse = !g.NoParse || g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
 		}
-		name := emittedEnumName(enum.Type, ev, forceLower, forceUpper)
-		if _, dup := seenName[name]; dup {
+		checkCaseInsensitive := !clearCaseInsensitive && g.LowercaseLookup && (generateParse || enum.Type == "string")
+		if checkCaseInsensitive {
+			seenFolded = make(map[string]struct{}, len(enum.Values))
+		}
+		for _, ev := range enum.Values {
+			if ev.Name == skipHolder {
+				continue
+			}
+			if ev.PrefixedName != skipHolder {
+				if _, dup := fileDecls[ev.PrefixedName]; dup {
+					return false
+				}
+				if _, dup := seenIdent[ev.PrefixedName]; dup {
+					return false
+				}
+				seenIdent[ev.PrefixedName] = struct{}{}
+			}
+			name := emittedEnumName(enum.Type, ev, forceLower, forceUpper)
+			if _, dup := seenName[name]; dup {
+				return false
+			}
+			seenName[name] = struct{}{}
+			if checkCaseInsensitive {
+				folded := strings.ToLower(name)
+				if _, dup := seenFolded[folded]; dup {
+					return false
+				}
+				seenFolded[folded] = struct{}{}
+			}
+		}
+		if g.validateUniqueValues(enum) != nil {
 			return false
 		}
-		seenName[name] = struct{}{}
+		data := maps.Clone(item.data)
+		if data == nil {
+			data = g.enumTemplateData(item.name, enum)
+		}
+		data["forcelower"] = forceLower
+		data["forceupper"] = forceUpper
+		if clearCaseInsensitive {
+			data["lowercase"] = false
+			data["nocase"] = false
+		}
+		candidate[i] = preparedEnum{name: item.name, enum: enum, data: data}
 	}
-	if g.validateUniqueValues(enum) != nil {
-		return false
-	}
-	data := g.enumTemplateData(enum.Name, enum)
-	data["forcelower"] = forceLower
-	data["forceupper"] = forceUpper
-	if clearCaseInsensitive {
-		data["lowercase"] = false
-		data["nocase"] = false
-	}
-	candidate := []preparedEnum{{name: enum.Name, enum: enum, data: data}}
 	decls, ok := g.renderCandidateDecls(packageName(f), candidate)
 	if !ok {
 		return false
 	}
-	return g.candidateRenderedDeclsAreClean(fileDecls, candidate, decls)
+	return g.candidateRenderedDeclsAreClean(fileDecls, candidate, decls, isTestOutput)
 }
 
-func (g *Generator) validateEnum(f *ast.File, enum *Enum, generateParse bool) error {
+func (g *Generator) validateEnum(f *ast.File, prepared []preparedEnum, enum *Enum, generateParse, isTestOutput bool) error {
 	if !g.usesBuiltinTemplate(enum.Type) {
 		// A user template redefined the built-in template for this enum type.
 		// It decides which lookups, if any, it emits, so the uniqueness
@@ -93,7 +123,7 @@ func (g *Generator) validateEnum(f *ast.File, enum *Enum, generateParse bool) er
 		emitted := emittedEnumName(enum.Type, val, g.ForceLower, g.ForceUpper)
 		if prev, dup := seenExact[emitted]; dup {
 			hint := "; make each enum value unique in ENUM(...)"
-			if enum.Type != "string" && (g.ForceLower || g.ForceUpper) && g.canResolveByRemovingCaseFlags(f, enum, false, false, checkCaseInsensitive) {
+			if enum.Type != "string" && (g.ForceLower || g.ForceUpper) && g.canResolveByRemovingCaseFlags(f, prepared, false, false, checkCaseInsensitive, isTestOutput) {
 				switch {
 				case g.ForceLower && g.ForceUpper:
 					if checkCaseInsensitive {
@@ -135,7 +165,7 @@ func (g *Generator) validateEnum(f *ast.File, enum *Enum, generateParse bool) er
 			folded := strings.ToLower(emitted)
 			if prev, dup := seenFolded[folded]; dup {
 				hint := "; rename one value in ENUM(...)"
-				if g.canResolveByRemovingCaseFlags(f, enum, g.ForceLower, g.ForceUpper, true) {
+				if g.canResolveByRemovingCaseFlags(f, prepared, g.ForceLower, g.ForceUpper, true, isTestOutput) {
 					if g.CaseInsensitive {
 						hint = "; rename one value in ENUM(...) or remove --nocase (and --lower if set)"
 					} else {
@@ -304,7 +334,7 @@ func (g *Generator) renderCandidateDecls(pkg string, prepared []preparedEnum) (*
 	return g.parseRenderedDecls(prepared, vBuff.Bytes(), headerEnd, itemRanges)
 }
 
-func (g *Generator) candidateRenderedDeclsAreClean(fileDecls map[string]string, prepared []preparedEnum, decls *renderedDecls) bool {
+func (g *Generator) candidateRenderedDeclsAreClean(fileDecls map[string]string, prepared []preparedEnum, decls *renderedDecls, isTestOutput bool) bool {
 	for i, item := range prepared {
 		enum := item.enum
 		if !g.usesBuiltinTemplate(enum.Type) {
@@ -329,6 +359,12 @@ func (g *Generator) candidateRenderedDeclsAreClean(fileDecls map[string]string, 
 					}
 				}
 			}
+			if isTestOutput {
+				iterFunc := enum.Name + "Iter"
+				if decls.emittedFuncsByItem[i][iterFunc] && isGoTestFunctionName(iterFunc) {
+					return false
+				}
+			}
 		}
 		if g.Len {
 			lenIdent := enum.Name + "Len"
@@ -337,12 +373,41 @@ func (g *Generator) candidateRenderedDeclsAreClean(fileDecls map[string]string, 
 					return false
 				}
 			}
+			if isTestOutput && decls.emittedFuncsByItem[i][lenIdent] && isGoTestFunctionName(lenIdent) {
+				return false
+			}
 		}
 	}
 	return true
 }
 
-func (g *Generator) canResolveByRemovingNoPrefix(f *ast.File, prepared []preparedEnum, initialismReplacements map[string]string) bool {
+func (g *Generator) canResolveWithGeneratorConfig(f *ast.File, prepared []preparedEnum, isTestOutput bool, mutate func(*Generator), clearedIdents ...string) bool {
+	cg := *g
+	mutate(&cg)
+	candidate := make([]preparedEnum, len(prepared))
+	for i, item := range prepared {
+		candidate[i] = preparedEnum{
+			name: item.name,
+			enum: item.enum,
+			data: cg.enumTemplateData(item.name, item.enum),
+		}
+	}
+	decls, ok := cg.renderCandidateDecls(packageName(f), candidate)
+	if !ok {
+		return false
+	}
+	for _, ident := range clearedIdents {
+		if _, exists := decls.headerDecls[ident]; exists {
+			return false
+		}
+		if _, exists := decls.generatedHelpers[ident]; exists {
+			return false
+		}
+	}
+	return cg.candidateRenderedDeclsAreClean(collectFileDeclNames(f), candidate, decls, isTestOutput)
+}
+
+func (g *Generator) canResolveByRemovingNoPrefix(f *ast.File, prepared []preparedEnum, initialismReplacements map[string]string, isTestOutput bool) bool {
 	fileDecls := collectFileDeclNames(f)
 	seen := make(map[string]struct{})
 	candidate := make([]preparedEnum, len(prepared))
@@ -384,10 +449,10 @@ func (g *Generator) canResolveByRemovingNoPrefix(f *ast.File, prepared []prepare
 	if !ok {
 		return false
 	}
-	return g.candidateRenderedDeclsAreClean(fileDecls, candidate, decls)
+	return g.candidateRenderedDeclsAreClean(fileDecls, candidate, decls, isTestOutput)
 }
 
-func (g *Generator) canResolveByRemovingInitialisms(f *ast.File, prepared []preparedEnum) bool {
+func (g *Generator) canResolveByRemovingInitialisms(f *ast.File, prepared []preparedEnum, isTestOutput bool) bool {
 	fileDecls := collectFileDeclNames(f)
 	seen := make(map[string]struct{})
 	changed := false
@@ -434,7 +499,7 @@ func (g *Generator) canResolveByRemovingInitialisms(f *ast.File, prepared []prep
 	if !ok {
 		return false
 	}
-	return g.candidateRenderedDeclsAreClean(fileDecls, candidate, decls)
+	return g.candidateRenderedDeclsAreClean(fileDecls, candidate, decls, isTestOutput)
 }
 
 func hasDuplicateConstantIdent(enum *Enum, ident string) bool {
@@ -453,48 +518,55 @@ func hasDuplicateConstantIdent(enum *Enum, ident string) bool {
 	return false
 }
 
-func (g *Generator) sqlNullRemedy() string {
+func (g *Generator) sqlNullRemedy() (string, func(*Generator)) {
 	switch {
 	case g.SQLNullInt && g.SQLNullStr:
-		return "omit --sqlnullint and --sqlnullstr"
+		return "omit --sqlnullint and --sqlnullstr", func(cg *Generator) {
+			cg.SQLNullInt = false
+			cg.SQLNullStr = false
+		}
 	case g.SQLNullInt:
-		return "omit --sqlnullint"
+		return "omit --sqlnullint", func(cg *Generator) {
+			cg.SQLNullInt = false
+		}
 	case g.SQLNullStr:
-		return "omit --sqlnullstr"
+		return "omit --sqlnullstr", func(cg *Generator) {
+			cg.SQLNullStr = false
+		}
 	default:
-		return ""
+		return "", nil
 	}
 }
 
-func (g *Generator) helperFlagRemedy(ident string, helperEnum *Enum) string {
+func (g *Generator) helperFlagRemedy(ident string, helperEnum *Enum) (string, func(*Generator)) {
 	if helperEnum == nil || !g.usesBuiltinTemplate(helperEnum.Type) {
-		return ""
+		return "", nil
 	}
 	emitsStringerChildren := helperEnum.Type == "string" || g.usesBuiltinTemplateName("stringer")
 	switch ident {
 	case helperEnum.Name + "Iter", "_" + helperEnum.Name + "IterValues":
 		if !g.NoIter && emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_iter") {
-			return "pass --noiter"
+			return "pass --noiter", func(cg *Generator) { cg.NoIter = true }
 		}
 	case helperEnum.Name + "Len":
 		if g.Len && emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_len") {
-			return "omit --len"
+			return "omit --len", func(cg *Generator) { cg.Len = false }
 		}
 	case helperEnum.Name + "Names", "_" + helperEnum.Name + "Names":
 		if g.Names && emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_names") {
-			return "omit --names"
+			return "omit --names", func(cg *Generator) { cg.Names = false }
 		}
 	case helperEnum.Name + "Values":
 		if g.Values && emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_values") {
-			return "omit --values"
+			return "omit --values", func(cg *Generator) { cg.Values = false }
 		}
 	case "MustParse" + helperEnum.Name:
 		if g.MustParse && g.usesBuiltinTemplateName("_go_enum_mustparse") {
-			return "omit --mustparse"
+			return "omit --mustparse", func(cg *Generator) { cg.MustParse = false }
 		}
 	case "Parse" + helperEnum.Name:
 		if !g.NoParse && !g.MustParse {
-			return "pass --noparse"
+			return "pass --noparse", func(cg *Generator) { cg.NoParse = true }
 		}
 	case "Null" + helperEnum.Name:
 		if g.usesBuiltinTemplateName("_go_enum_nullStruct") {
@@ -506,10 +578,10 @@ func (g *Generator) helperFlagRemedy(ident string, helperEnum *Enum) string {
 		}
 	case "Null" + helperEnum.Name + "Str", "NewNull" + helperEnum.Name + "Str":
 		if g.SQLNullInt && g.SQLNullStr && g.usesBuiltinTemplateName("_go_enum_nullStr") {
-			return "omit --sqlnullstr"
+			return "omit --sqlnullstr", func(cg *Generator) { cg.SQLNullStr = false }
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // collectFileDeclNames gathers top-level type, const, var, non-method function,
@@ -585,7 +657,7 @@ type renderedRange struct {
 // validateConstantIdentifiers rejects input files in which non-skipped enum
 // constants rendered by built-in templates collide with top-level declarations
 // in the same input file or with each other.
-func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []preparedEnum, initialismReplacements map[string]string) error {
+func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []preparedEnum, initialismReplacements map[string]string, isTestOutput bool) error {
 	fileDecls := collectFileDeclNames(f)
 	seen := make(map[string]identifierOrigin)
 	for _, item := range prepared {
@@ -602,7 +674,7 @@ func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []prepared
 				if !hasDuplicateConstantIdent(enum, val.PrefixedName) {
 					remedies = append(remedies, "adjust --prefix/--noprefix")
 				}
-				if g.baseConstantIdentifier(enum, val) != val.PrefixedName && g.canResolveByRemovingInitialisms(f, prepared) {
+				if g.baseConstantIdentifier(enum, val) != val.PrefixedName && g.canResolveByRemovingInitialisms(f, prepared, isTestOutput) {
 					remedies = append(remedies, "remove the conflicting --initialism")
 				}
 				return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with existing %s %q; %s",
@@ -611,7 +683,7 @@ func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []prepared
 			if prev, dup := seen[val.PrefixedName]; dup {
 				if prev.enum.Name == enum.Name {
 					remedies := []string{"rename one value in ENUM(...)"}
-					if g.baseConstantIdentifier(enum, prev.val) != g.baseConstantIdentifier(enum, val) && g.canResolveByRemovingInitialisms(f, prepared) {
+					if g.baseConstantIdentifier(enum, prev.val) != g.baseConstantIdentifier(enum, val) && g.canResolveByRemovingInitialisms(f, prepared, isTestOutput) {
 						remedies = append(remedies, "remove the conflicting --initialism")
 					}
 					return fmt.Errorf("%w: enum %q produces duplicate constant identifier %q for values %q and %q; %s",
@@ -620,13 +692,13 @@ func (g *Generator) validateConstantIdentifiers(f *ast.File, prepared []prepared
 				var remedies []string
 				if g.NoPrefix {
 					remedies = []string{"rename one value"}
-					if g.canResolveByRemovingNoPrefix(f, prepared, initialismReplacements) {
+					if g.canResolveByRemovingNoPrefix(f, prepared, initialismReplacements, isTestOutput) {
 						remedies = append(remedies, "remove --noprefix")
 					}
 				} else {
 					remedies = []string{"rename one value or enum type"}
 				}
-				if g.baseConstantIdentifier(prev.enum, prev.val) != g.baseConstantIdentifier(enum, val) && g.canResolveByRemovingInitialisms(f, prepared) {
+				if g.baseConstantIdentifier(prev.enum, prev.val) != g.baseConstantIdentifier(enum, val) && g.canResolveByRemovingInitialisms(f, prepared, isTestOutput) {
 					remedies = append(remedies, "remove the conflicting --initialism")
 				}
 				return fmt.Errorf("%w: enums %q and %q both produce constant identifier %q (values %q and %q); %s",
@@ -1069,7 +1141,7 @@ func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []pre
 					remedies = append(remedies, "adjust --prefix/--noprefix")
 				}
 				remedies = append(remedies, "rename the conflicting header declaration")
-				if g.baseConstantIdentifier(enum, val) != val.PrefixedName && g.canResolveByRemovingInitialisms(f, prepared) {
+				if g.baseConstantIdentifier(enum, val) != val.PrefixedName && g.canResolveByRemovingInitialisms(f, prepared, isTestOutput) {
 					remedies = append(remedies, "remove the conflicting --initialism")
 				}
 				return fmt.Errorf("%w: enum %q constant identifier %q (value %q) collides with generated header %s %q; %s",
@@ -1079,10 +1151,10 @@ func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []pre
 				remedies := []string{"rename the enum value"}
 				if !hasDuplicateConstantIdent(enum, val.PrefixedName) {
 					remedies = append(remedies, "adjust --prefix/--noprefix")
-					if flagRemedy := g.helperFlagRemedy(val.PrefixedName, helperEnum); flagRemedy != "" {
+					if flagRemedy, mutate := g.helperFlagRemedy(val.PrefixedName, helperEnum); flagRemedy != "" && g.canResolveWithGeneratorConfig(f, prepared, isTestOutput, mutate) {
 						remedies = append(remedies, flagRemedy)
 					}
-					if g.baseConstantIdentifier(enum, val) != val.PrefixedName && g.canResolveByRemovingInitialisms(f, prepared) {
+					if g.baseConstantIdentifier(enum, val) != val.PrefixedName && g.canResolveByRemovingInitialisms(f, prepared, isTestOutput) {
 						remedies = append(remedies, "remove the conflicting --initialism")
 					}
 				}
@@ -1102,14 +1174,20 @@ func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []pre
 			if !g.usesBuiltinTemplate(item.enum.Type) {
 				continue
 			}
+			emitsStringerChildren := item.enum.Type == "string" || g.usesBuiltinTemplateName("stringer")
 			if !g.NoIter {
 				for _, ident := range []string{item.enum.Name + "Iter", "_" + item.enum.Name + "IterValues"} {
 					if !decls.emittedHelpersByItem[i][ident] {
 						continue
 					}
 					if kind, dup := fileDecls[ident]; dup {
-						return fmt.Errorf("%w: enum %q generated iterator identifier %q collides with existing %s %q; rename the conflicting %s or pass --noiter",
-							errDuplicateEnumIdentifier, item.enum.Name, ident, kind, ident, kind)
+						hint := fmt.Sprintf("; rename the conflicting %s", kind)
+						if emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_iter") &&
+							g.canResolveWithGeneratorConfig(f, prepared, isTestOutput, func(cg *Generator) { cg.NoIter = true }, ident) {
+							hint += " or pass --noiter"
+						}
+						return fmt.Errorf("%w: enum %q generated iterator identifier %q collides with existing %s %q%s",
+							errDuplicateEnumIdentifier, item.enum.Name, ident, kind, ident, hint)
 					}
 				}
 			}
@@ -1117,8 +1195,13 @@ func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []pre
 				lenIdent := item.enum.Name + "Len"
 				if decls.emittedHelpersByItem[i][lenIdent] {
 					if kind, dup := fileDecls[lenIdent]; dup {
-						return fmt.Errorf("%w: enum %q generated length identifier %q collides with existing %s %q; rename the conflicting %s or omit --len",
-							errDuplicateEnumIdentifier, item.enum.Name, lenIdent, kind, lenIdent, kind)
+						hint := fmt.Sprintf("; rename the conflicting %s", kind)
+						if emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_len") &&
+							g.canResolveWithGeneratorConfig(f, prepared, isTestOutput, func(cg *Generator) { cg.Len = false }, lenIdent) {
+							hint += " or omit --len"
+						}
+						return fmt.Errorf("%w: enum %q generated length identifier %q collides with existing %s %q%s",
+							errDuplicateEnumIdentifier, item.enum.Name, lenIdent, kind, lenIdent, hint)
 					}
 				}
 			}
@@ -1130,18 +1213,36 @@ func (g *Generator) validateRenderedHelperCollisions(f *ast.File, prepared []pre
 			if !g.usesBuiltinTemplate(item.enum.Type) {
 				continue
 			}
+			emitsStringerChildren := item.enum.Type == "string" || g.usesBuiltinTemplateName("stringer")
 			if !g.NoIter {
 				iterFunc := item.enum.Name + "Iter"
 				if decls.emittedFuncsByItem[i][iterFunc] && isGoTestFunctionName(iterFunc) {
-					return fmt.Errorf("%w: enum %q generated iterator function %q in a *_test.go file matches Go's test function naming rules; rename the enum type or pass --noiter",
-						errTestFunctionNameCollision, item.enum.Name, iterFunc)
+					hint := "; rename the enum type"
+					if emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_iter") {
+						if g.canResolveWithGeneratorConfig(f, prepared, isTestOutput, func(cg *Generator) { cg.NoIter = true }, iterFunc) {
+							hint = "; rename the enum type or pass --noiter"
+						} else if g.Len && g.usesBuiltinTemplateName("_go_enum_len") &&
+							g.canResolveWithGeneratorConfig(f, prepared, isTestOutput, func(cg *Generator) {
+								cg.NoIter = true
+								cg.Len = false
+							}, iterFunc, item.enum.Name+"Len") {
+							hint = "; rename the enum type, or pass --noiter and omit --len"
+						}
+					}
+					return fmt.Errorf("%w: enum %q generated iterator function %q in a *_test.go file matches Go's test function naming rules%s",
+						errTestFunctionNameCollision, item.enum.Name, iterFunc, hint)
 				}
 			}
 			if g.Len {
 				lenFunc := item.enum.Name + "Len"
 				if decls.emittedFuncsByItem[i][lenFunc] && isGoTestFunctionName(lenFunc) {
-					return fmt.Errorf("%w: enum %q generated length function %q in a *_test.go file matches Go's test function naming rules; rename the enum type or omit --len",
-						errTestFunctionNameCollision, item.enum.Name, lenFunc)
+					hint := "; rename the enum type"
+					if emitsStringerChildren && g.usesBuiltinTemplateName("_go_enum_len") &&
+						g.canResolveWithGeneratorConfig(f, prepared, isTestOutput, func(cg *Generator) { cg.Len = false }, lenFunc) {
+						hint = "; rename the enum type or omit --len"
+					}
+					return fmt.Errorf("%w: enum %q generated length function %q in a *_test.go file matches Go's test function naming rules%s",
+						errTestFunctionNameCollision, item.enum.Name, lenFunc, hint)
 				}
 			}
 		}

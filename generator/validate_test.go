@@ -1051,4 +1051,157 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 		assert.Contains(t, err.Error(), "duplicate constant identifier")
 		assert.NotContains(t, err.Error(), "--initialism")
 	})
+
+	t.Run("overriding _go_enum_iter with same-file func KindIter omits noiter hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "iter_same_file.tmpl", `{{define "_go_enum_iter"}}func KindIter() {}{{end}}`)
+		src := "package p\n\nfunc KindIter() {}\n\n// ENUM(one, two)\ntype Kind int\n"
+
+		g := NewGenerator(WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `generated iterator identifier "KindIter"`)
+		assert.Contains(t, err.Error(), "rename the conflicting func declaration")
+		assert.NotContains(t, err.Error(), "pass --noiter")
+	})
+
+	t.Run("overriding _go_enum_len with same-file func KindLen omits len hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "len_same_file.tmpl", `{{define "_go_enum_len"}}func KindLen() int { return 1 }{{end}}`)
+		src := "package p\n\nfunc KindLen() {}\n\n// ENUM(one, two)\ntype Kind int\n"
+
+		g := NewGenerator(WithLen(), WithNoIter(), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `generated length identifier "KindLen"`)
+		assert.Contains(t, err.Error(), "rename the conflicting func declaration")
+		assert.NotContains(t, err.Error(), "omit --len")
+	})
+
+	t.Run("overriding _go_enum_iter emitting TestKindIter in test file omits noiter hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "test_iter_override.tmpl", `{{define "_go_enum_iter"}}func TestKindIter() {}{{end}}`)
+		src := "package p\n\n// ENUM(one, two)\ntype TestKind int\n"
+
+		g := NewGenerator(WithTemplates(tmplPath))
+		g.OutputFileName = "foo_enum_test.go"
+		f, err := parser.ParseFile(g.fileSet, "foo_test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.ErrorIs(t, err, errTestFunctionNameCollision)
+		assert.Contains(t, err.Error(), "rename the enum type")
+		assert.NotContains(t, err.Error(), "pass --noiter")
+	})
+}
+
+func TestValidationRemediationHintsTestFilesAndMultiEnum(t *testing.T) {
+	cases := []struct {
+		name           string
+		fileName       string
+		outFile        string
+		src            string
+		opts           []Option
+		errContains    []string
+		errNotContains []string
+	}{
+		{
+			name:           "test file initialism collision omits initialism removal hint",
+			fileName:       "foo_test.go",
+			outFile:        "foo_enum_test.go",
+			src:            "package p\n// ENUM(http, HTTP)\ntype TestKind int\n",
+			opts:           []Option{WithInitialisms("HTTP")},
+			errContains:    []string{"duplicate constant identifier", "rename one value in ENUM(...)"},
+			errNotContains: []string{"--initialism"},
+		},
+		{
+			name:           "test file forcelower collision omits forcelower removal hint",
+			fileName:       "foo_test.go",
+			outFile:        "foo_enum_test.go",
+			src:            "package p\n// ENUM(Foo, FOO)\ntype TestKind int\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "test file noprefix collision omits noprefix removal hint",
+			fileName:       "foo_test.go",
+			outFile:        "foo_enum_test.go",
+			src:            "package p\n// ENUM(A)\ntype TestKind int\n\n// ENUM(A)\ntype Other int\n",
+			opts:           []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains:    []string{"both produce constant identifier", "rename one value"},
+			errNotContains: []string{"remove --noprefix"},
+		},
+		{
+			name:        "test file iter collision with len suggests noiter and omit len",
+			fileName:    "foo_test.go",
+			outFile:     "foo_enum_test.go",
+			src:         "package p\n// ENUM(one, two)\ntype TestKind int\n",
+			opts:        []Option{WithLen()},
+			errContains: []string{"TestKindIter", "pass --noiter and omit --len"},
+		},
+		{
+			name:           "multi-enum forcelower omits removal when colliding with second enum helper",
+			fileName:       "test.go",
+			src:            "package p\n// ENUM(SecondIter, SECONDITER)\ntype First int\n\n// ENUM(One)\ntype Second int\n",
+			opts:           []Option{WithNoPrefix(), WithForceLower()},
+			errContains:    []string{`duplicate serialized name "seconditer"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "multi-enum mixed file forcelower omits removal when second string enum collides",
+			fileName:       "test.go",
+			src:            "package p\n// ENUM(Foo, FOO)\ntype First int\n\n// ENUM(A=\"bar\", B=\"BAR\")\ntype Second string\n",
+			opts:           []Option{WithForceLower(), WithCaseInsensitiveParse(), WithNoParse()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "constant colliding with parseKind under marshal omits noparse hint",
+			fileName:       "test.go",
+			src:            "package p\n// ENUM(ParseKind, ZarseKind)\ntype Kind int\n",
+			opts:           []Option{WithNoPrefix(), WithMarshal(), WithoutSnakeToCamel(), WithAliases(map[string]string{"Z": "p"})},
+			errContains:    []string{`collides with generated helper "ParseKind"`, "adjust --prefix/--noprefix"},
+			errNotContains: []string{"--noparse"},
+		},
+		{
+			name:        "constant colliding with ParseKind under marshal without parseKind suggests noparse",
+			fileName:    "test.go",
+			src:         "package p\n// ENUM(ParseKind)\ntype Kind int\n",
+			opts:        []Option{WithNoPrefix(), WithMarshal(), WithoutSnakeToCamel()},
+			errContains: []string{`collides with generated helper "ParseKind"`, "pass --noparse"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			g.OutputFileName = tc.outFile
+			f, err := parser.ParseFile(g.fileSet, tc.fileName, tc.src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			for _, want := range tc.errContains {
+				assert.Contains(t, err.Error(), want)
+			}
+			for _, unwant := range tc.errNotContains {
+				assert.NotContains(t, err.Error(), unwant)
+			}
+		})
+	}
+
+	t.Run("test file retry with WithNoIter and without WithLen succeeds", func(t *testing.T) {
+		g := NewGenerator(WithNoIter())
+		g.OutputFileName = "foo_enum_test.go"
+		f, err := parser.ParseFile(g.fileSet, "foo_test.go", "package p\n// ENUM(one, two)\ntype TestKind int\n", parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.NotEmpty(t, out)
+	})
 }

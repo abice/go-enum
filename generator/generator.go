@@ -408,6 +408,16 @@ func (g *Generator) enumTemplateData(name string, enum *Enum) map[string]any {
 	}
 }
 
+func (g *Generator) isTestOutputFile(inputFile string) bool {
+	if g.OutputFileName != "" {
+		return strings.HasSuffix(g.OutputFileName, "_test.go")
+	}
+	if inputFile != "" {
+		return strings.HasSuffix(inputFile, "_test.go")
+	}
+	return false
+}
+
 func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 	initialismReplacements, err := buildInitialismReplacements(g.Initialisms)
 	if err != nil {
@@ -420,6 +430,7 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 	}
 
 	pkg := f.Name.Name
+	isTestOutput := g.isTestOutputFile(inputFile)
 
 	vBuff := bytes.NewBuffer([]byte{})
 	err = g.t.ExecuteTemplate(vBuff, "header", map[string]any{
@@ -454,16 +465,6 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 			return nil, pErr
 		}
 
-		// Determine parse method generation logic. --sqlint only adds SQL methods to
-		// string enums, so it applies to SQL and parse generation only there.
-		sqlMode := g.sqlModeFor(enum)
-		parseNeeded := g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
-		generateParse := !g.NoParse || parseNeeded
-
-		if err := g.validateEnum(f, enum, generateParse); err != nil {
-			return nil, err
-		}
-
 		data := g.enumTemplateData(name, enum)
 
 		prepared = append(prepared, preparedEnum{
@@ -473,8 +474,15 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 		})
 	}
 
+	for _, item := range prepared {
+		generateParse, _ := item.data["generateParse"].(bool)
+		if err := g.validateEnum(f, prepared, item.enum, generateParse, isTestOutput); err != nil {
+			return nil, err
+		}
+	}
+
 	if len(initialismReplacements) > 0 {
-		if err := g.validateConstantIdentifiers(f, prepared, initialismReplacements); err != nil {
+		if err := g.validateConstantIdentifiers(f, prepared, initialismReplacements, isTestOutput); err != nil {
 			return nil, err
 		}
 	}
@@ -504,12 +512,6 @@ func (g *Generator) generate(f *ast.File, inputFile string) ([]byte, error) {
 	}
 
 	if checkRenderedCollisions {
-		isTestOutput := false
-		if g.OutputFileName != "" {
-			isTestOutput = strings.HasSuffix(g.OutputFileName, "_test.go")
-		} else if inputFile != "" {
-			isTestOutput = strings.HasSuffix(inputFile, "_test.go")
-		}
 		if err := g.validateRenderedHelperCollisions(f, prepared, vBuff.Bytes(), headerEnd, itemRanges, isTestOutput); err != nil {
 			return nil, err
 		}

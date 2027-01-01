@@ -218,7 +218,7 @@ Verify that generated `*_enum.go` files exist and match the current source decla
 go-enum --check -f your_file.go --marshal --names
 ```
 
-The comparison ignores the four optional build-metadata lines (`Version`, `Revision`, `Build Date`, `Built By`) in the leading generated header block so checks do not depend on the checker binary's build provenance. If a source file no longer defines any enums but its sibling output file still carries the `go-enum` generated header, `--check` reports it as obsolete without deleting it. Unmatched `--file` globs, along with all missing, out-of-date, obsolete, and generation/read errors, are aggregated and exit non-zero, making `--check` safe for CI pipelines and coding agents.
+The comparison ignores the four optional build-metadata lines (`Version`, `Revision`, `Build Date`, `Built By`) in the leading generated header block so checks do not depend on the checker binary's build provenance. If a source file no longer defines any enums but its sibling output file still carries the `go-enum` generated header, `--check` reports it as obsolete without deleting it. Unmatched `--file` globs, along with all missing, out-of-date, obsolete, and generation/read errors, are aggregated and exit non-zero (unmatched `--template` globs also fail non-zero), making `--check` safe for CI pipelines and coding agents.
 
 ## Goal
 
