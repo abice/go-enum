@@ -1097,6 +1097,67 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 		assert.Contains(t, err.Error(), "rename the enum type")
 		assert.NotContains(t, err.Error(), "pass --noiter")
 	})
+
+	t.Run("overriding enum_string depending on forcelower omits forcelower removal hint", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Foo, FOO)\ntype Num int\n\n// ENUM(A)\ntype Str string\n"
+
+		tmplCond := writeTemplate(t, "str_forcelower_cond.tmpl", `{{define "enum_string"}}{{if not .forcelower}}func NumFoo() {}{{end}}{{end}}`)
+		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `duplicate serialized name "foo"`)
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+
+		tmplEmpty := writeTemplate(t, "str_empty.tmpl", `{{define "enum_string"}}{{end}}`)
+		gAllow := NewGenerator(WithForceLower(), WithTemplates(tmplEmpty))
+		fAllow, err := parser.ParseFile(gAllow.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outAllow, err := gAllow.Generate(fAllow)
+		require.Error(t, err)
+		assert.Nil(t, outAllow)
+		assert.Contains(t, err.Error(), "remove --forcelower")
+
+		gRetry := NewGenerator(WithTemplates(tmplEmpty))
+		fRetry, err := parser.ParseFile(gRetry.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outRetry, err := gRetry.Generate(fRetry)
+		require.NoError(t, err)
+		assert.NotEmpty(t, outRetry)
+	})
+
+	t.Run("overriding enum_string depending on restored prefix omits noprefix removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "str_prefix_cond.tmpl", `{{define "enum_string"}}{{if .enum.Prefix}}func NumA() {}{{end}}{{end}}`)
+		src := "package p\n\n// ENUM(A)\ntype Num int\n\n// ENUM(A)\ntype Other int\n\n// ENUM(A)\ntype Str string\n"
+
+		g := NewGenerator(WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "both produce constant identifier")
+		assert.Contains(t, err.Error(), "rename one value")
+		assert.NotContains(t, err.Error(), "remove --noprefix")
+	})
+
+	t.Run("overriding enum_string depending on stripped initialism omits initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "str_initialism_cond.tmpl", `{{define "enum_string"}}{{range .enum.Values}}{{if eq .PrefixedName "StrHttp"}}func NumHttp() {}{{end}}{{end}}{{end}}`)
+		src := "package p\n\n// ENUM(http, HTTP)\ntype Num int\n\n// ENUM(http)\ntype Str string\n"
+
+		g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.Contains(t, err.Error(), "rename one value in ENUM(...)")
+		assert.NotContains(t, err.Error(), "--initialism")
+	})
 }
 
 func TestValidationRemediationHintsTestFilesAndMultiEnum(t *testing.T) {

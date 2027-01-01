@@ -38,17 +38,23 @@ func (g *Generator) canResolveByRemovingCaseFlags(f *ast.File, prepared []prepar
 	candidate := make([]preparedEnum, len(prepared))
 	for i, item := range prepared {
 		enum := item.enum
+		data := maps.Clone(item.data)
+		if data == nil {
+			data = g.enumTemplateData(item.name, enum)
+		}
+		data["forcelower"] = forceLower
+		data["forceupper"] = forceUpper
+		if clearCaseInsensitive {
+			data["lowercase"] = false
+			data["nocase"] = false
+		}
+		candidate[i] = preparedEnum{name: item.name, enum: enum, data: data}
 		if !g.usesBuiltinTemplate(enum.Type) {
-			candidate[i] = item
 			continue
 		}
 		seenName := make(map[string]struct{}, len(enum.Values))
 		var seenFolded map[string]struct{}
-		generateParse, _ := item.data["generateParse"].(bool)
-		if item.data == nil {
-			sqlMode := g.sqlModeFor(enum)
-			generateParse = !g.NoParse || g.MustParse || g.Marshal || sqlMode.enabled || g.Flag
-		}
+		generateParse, _ := data["generateParse"].(bool)
 		checkCaseInsensitive := !clearCaseInsensitive && g.LowercaseLookup && (generateParse || enum.Type == "string")
 		if checkCaseInsensitive {
 			seenFolded = make(map[string]struct{}, len(enum.Values))
@@ -82,17 +88,6 @@ func (g *Generator) canResolveByRemovingCaseFlags(f *ast.File, prepared []prepar
 		if g.validateUniqueValues(enum) != nil {
 			return false
 		}
-		data := maps.Clone(item.data)
-		if data == nil {
-			data = g.enumTemplateData(item.name, enum)
-		}
-		data["forcelower"] = forceLower
-		data["forceupper"] = forceUpper
-		if clearCaseInsensitive {
-			data["lowercase"] = false
-			data["nocase"] = false
-		}
-		candidate[i] = preparedEnum{name: item.name, enum: enum, data: data}
 	}
 	decls, ok := g.renderCandidateDecls(packageName(f), candidate)
 	if !ok {
@@ -412,10 +407,7 @@ func (g *Generator) canResolveByRemovingNoPrefix(f *ast.File, prepared []prepare
 	seen := make(map[string]struct{})
 	candidate := make([]preparedEnum, len(prepared))
 	for i, item := range prepared {
-		if !g.usesBuiltinTemplate(item.enum.Type) {
-			candidate[i] = item
-			continue
-		}
+		isBuiltin := g.usesBuiltinTemplate(item.enum.Type)
 		enumCopy := *item.enum
 		restoredPrefix := g.Prefix + enumCopy.Name
 		enumCopy.Prefix = restoredPrefix
@@ -424,7 +416,7 @@ func (g *Generator) canResolveByRemovingNoPrefix(f *ast.File, prepared []prepare
 			if val.Name != skipHolder && val.PrefixedName != skipHolder {
 				ident := g.constantIdentifierWithPrefix(&enumCopy, val, restoredPrefix, initialismReplacements)
 				val.PrefixedName = ident
-				if ident != skipHolder {
+				if isBuiltin && ident != skipHolder {
 					if _, dup := fileDecls[ident]; dup {
 						return false
 					}
@@ -458,20 +450,17 @@ func (g *Generator) canResolveByRemovingInitialisms(f *ast.File, prepared []prep
 	changed := false
 	candidate := make([]preparedEnum, len(prepared))
 	for i, item := range prepared {
-		if !g.usesBuiltinTemplate(item.enum.Type) {
-			candidate[i] = item
-			continue
-		}
+		isBuiltin := g.usesBuiltinTemplate(item.enum.Type)
 		enumCopy := *item.enum
 		valuesCopy := make([]EnumValue, len(enumCopy.Values))
 		for j, val := range enumCopy.Values {
 			if val.Name != skipHolder && val.PrefixedName != skipHolder {
 				base := g.baseConstantIdentifier(&enumCopy, val)
-				if base != val.PrefixedName {
+				if isBuiltin && base != val.PrefixedName {
 					changed = true
 				}
 				val.PrefixedName = base
-				if base != skipHolder {
+				if isBuiltin && base != skipHolder {
 					if _, dup := fileDecls[base]; dup {
 						return false
 					}
