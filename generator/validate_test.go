@@ -1158,6 +1158,76 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 		assert.Contains(t, err.Error(), "rename one value in ENUM(...)")
 		assert.NotContains(t, err.Error(), "--initialism")
 	})
+
+	t.Run("overriding _go_enum_iter using namify reflects candidate forcelower flag without mutating generator", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
+
+		tmplCond := writeTemplate(t, "uni_namify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (namify .enum)}}func UniI() {}{{end}}{{end}}`)
+		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate serialized name")
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+		assert.True(t, g.ForceLower)
+
+		// Verify the original generator's namify closure still uses ForceLower=true.
+		validSrc := "package p\n\n// ENUM(Alpha, Beta)\ntype Safe int\n"
+		fValid, err := parser.ParseFile(g.fileSet, "valid.go", validSrc, parser.ParseComments)
+		require.NoError(t, err)
+		outValid, err := g.Generate(fValid)
+		require.NoError(t, err)
+		assert.Contains(t, string(outValid), `const _SafeName = "alphabeta"`)
+
+		tmplEmpty := writeTemplate(t, "uni_empty.tmpl", `{{define "_go_enum_iter"}}{{end}}`)
+		gAllow := NewGenerator(WithForceLower(), WithTemplates(tmplEmpty))
+		fAllow, err := parser.ParseFile(gAllow.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outAllow, err := gAllow.Generate(fAllow)
+		require.Error(t, err)
+		assert.Nil(t, outAllow)
+		assert.Contains(t, err.Error(), "remove --forcelower")
+
+		gRetry := NewGenerator(WithTemplates(tmplEmpty))
+		fRetry, err := parser.ParseFile(gRetry.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outRetry, err := gRetry.Generate(fRetry)
+		require.NoError(t, err)
+		assert.NotEmpty(t, outRetry)
+	})
+
+	t.Run("overriding _go_enum_iter using mapify reflects candidate forcelower flag", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
+		tmplCond := writeTemplate(t, "uni_mapify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (mapify .enum)}}func UniI() {}{{end}}{{end}}`)
+		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate serialized name")
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+		assert.True(t, g.ForceLower)
+	})
+
+	t.Run("overriding _go_enum_iter using unmapify reflects candidate forcelower flag", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
+		tmplCond := writeTemplate(t, "uni_unmapify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (unmapify .enum false)}}func UniI() {}{{end}}{{end}}`)
+		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate serialized name")
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+		assert.True(t, g.ForceLower)
+	})
 }
 
 func TestValidationRemediationHintsTestFilesAndMultiEnum(t *testing.T) {

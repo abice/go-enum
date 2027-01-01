@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math/big"
 	"strings"
+	"text/template"
 	"unicode"
 	"unicode/utf8"
 )
@@ -89,11 +90,36 @@ func (g *Generator) canResolveByRemovingCaseFlags(f *ast.File, prepared []prepar
 			return false
 		}
 	}
-	decls, ok := g.renderCandidateDecls(packageName(f), candidate)
+	cg := *g
+	cg.ForceLower = forceLower
+	cg.ForceUpper = forceUpper
+	if clearCaseInsensitive {
+		cg.LowercaseLookup = false
+		cg.CaseInsensitive = false
+	}
+	if forceLower != g.ForceLower || forceUpper != g.ForceUpper {
+		tClone, err := g.t.Clone()
+		if err != nil {
+			return false
+		}
+		tClone.Funcs(template.FuncMap{
+			"mapify": func(e Enum) (string, error) {
+				return mapifyForEnum(e, forceLower, forceUpper)
+			},
+			"unmapify": func(e Enum, lowercase bool) (string, error) {
+				return unmapifyForEnum(e, lowercase, forceLower, forceUpper)
+			},
+			"namify": func(e Enum) (string, error) {
+				return namifyForEnum(e, forceLower, forceUpper)
+			},
+		})
+		cg.t = tClone
+	}
+	decls, ok := cg.renderCandidateDecls(packageName(f), candidate)
 	if !ok {
 		return false
 	}
-	return g.candidateRenderedDeclsAreClean(fileDecls, candidate, decls, isTestOutput)
+	return cg.candidateRenderedDeclsAreClean(fileDecls, candidate, decls, isTestOutput)
 }
 
 func (g *Generator) validateEnum(f *ast.File, prepared []preparedEnum, enum *Enum, generateParse, isTestOutput bool) error {
