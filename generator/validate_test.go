@@ -1161,8 +1161,9 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 
 	t.Run("overriding _go_enum_iter using namify reflects candidate forcelower flag without mutating generator", func(t *testing.T) {
 		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
+		validSrc := "package p\n\n// ENUM(Ⱥ, B)\ntype Safe int\n"
 
-		tmplCond := writeTemplate(t, "uni_namify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (namify .enum)}}func UniI() {}{{end}}{{end}}`)
+		tmplCond := writeTemplate(t, "uni_namify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (namify .enum)}}func {{.enum.Name}}I() {}{{else}}var _{{.enum.Name}}Namify = {{namify .enum}}{{end}}{{end}}`)
 		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
 		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
 		require.NoError(t, err)
@@ -1175,12 +1176,14 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 		assert.True(t, g.ForceLower)
 
 		// Verify the original generator's namify closure still uses ForceLower=true.
-		validSrc := "package p\n\n// ENUM(Alpha, Beta)\ntype Safe int\n"
 		fValid, err := parser.ParseFile(g.fileSet, "valid.go", validSrc, parser.ParseComments)
 		require.NoError(t, err)
 		outValid, err := g.Generate(fValid)
 		require.NoError(t, err)
-		assert.Contains(t, string(outValid), `const _SafeName = "alphabeta"`)
+		assert.Contains(t, string(outValid), "var _SafeNamify = []string{")
+		assert.Contains(t, string(outValid), "_SafeName[0:3]")
+		assert.NotContains(t, string(outValid), "_SafeName[0:2]")
+		assert.NotContains(t, string(outValid), "func SafeI()")
 
 		tmplEmpty := writeTemplate(t, "uni_empty.tmpl", `{{define "_go_enum_iter"}}{{end}}`)
 		gAllow := NewGenerator(WithForceLower(), WithTemplates(tmplEmpty))
@@ -1201,7 +1204,8 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 
 	t.Run("overriding _go_enum_iter using mapify reflects candidate forcelower flag", func(t *testing.T) {
 		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
-		tmplCond := writeTemplate(t, "uni_mapify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (mapify .enum)}}func UniI() {}{{end}}{{end}}`)
+		validSrc := "package p\n\n// ENUM(Ⱥ, B)\ntype Safe int\n"
+		tmplCond := writeTemplate(t, "uni_mapify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (mapify .enum)}}func {{.enum.Name}}I() {}{{else}}var _{{.enum.Name}}Mapify = {{mapify .enum}}{{end}}{{end}}`)
 		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
 		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
 		require.NoError(t, err)
@@ -1212,11 +1216,21 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
 		assert.NotContains(t, err.Error(), "remove --forcelower")
 		assert.True(t, g.ForceLower)
+
+		fValid, err := parser.ParseFile(g.fileSet, "valid.go", validSrc, parser.ParseComments)
+		require.NoError(t, err)
+		outValid, err := g.Generate(fValid)
+		require.NoError(t, err)
+		assert.Contains(t, string(outValid), "var _SafeMapify = map[Safe]string{")
+		assert.Contains(t, string(outValid), "_SafeName[0:3]")
+		assert.NotContains(t, string(outValid), "_SafeName[0:2]")
+		assert.NotContains(t, string(outValid), "func SafeI()")
 	})
 
 	t.Run("overriding _go_enum_iter using unmapify reflects candidate forcelower flag", func(t *testing.T) {
 		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
-		tmplCond := writeTemplate(t, "uni_unmapify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (unmapify .enum false)}}func UniI() {}{{end}}{{end}}`)
+		validSrc := "package p\n\n// ENUM(Ⱥ, B)\ntype Safe int\n"
+		tmplCond := writeTemplate(t, "uni_unmapify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (unmapify .enum false)}}func {{.enum.Name}}I() {}{{else}}var _{{.enum.Name}}Unmapify = {{unmapify .enum false}}{{end}}{{end}}`)
 		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
 		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
 		require.NoError(t, err)
@@ -1227,6 +1241,15 @@ func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
 		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
 		assert.NotContains(t, err.Error(), "remove --forcelower")
 		assert.True(t, g.ForceLower)
+
+		fValid, err := parser.ParseFile(g.fileSet, "valid.go", validSrc, parser.ParseComments)
+		require.NoError(t, err)
+		outValid, err := g.Generate(fValid)
+		require.NoError(t, err)
+		assert.Contains(t, string(outValid), "var _SafeUnmapify = map[string]Safe{")
+		assert.Contains(t, string(outValid), "_SafeName[0:3]")
+		assert.NotContains(t, string(outValid), "_SafeName[0:2]")
+		assert.NotContains(t, string(outValid), "func SafeI()")
 	})
 }
 
