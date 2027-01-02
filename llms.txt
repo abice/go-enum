@@ -8,6 +8,7 @@
 - Add a directive to any Go file declaring enums: `//go:generate go tool go-enum [flags]`
   - `--file` / `-f` defaults to `$GOFILE` (set automatically by `go generate`), so `-f` is optional in `//go:generate`. Accepts explicit paths or `*` globs and may be repeated.
 - Regenerate with: `go generate ./...`
+- Verify generated files are up to date without overwriting (CI/agents): pass `--check` with the same flags (exits non-zero if any generated file is missing or stale).
 - Output filename defaults to `<input>_enum.go` (`<input>_enum_test.go` for `*_test.go`); override suffix with `--output-suffix` (`.go` is always appended).
 - Never hand-edit generated `*_enum.go` files; edit the source `ENUM(...)` comment or `//go:generate` flags and re-run `go generate ./...`.
 
@@ -62,6 +63,7 @@ Rules:
 - `--nocomments` — omit auto-generated constant doc comments (keeps inline user comments)
 - `--buildtag, -b <tag>` — add `//go:build <tag>` lines (repeatable)
 - `--output-suffix <sfx>` — replace `_enum` filename suffix (`.go` always appended)
+- `--check` — verify generated files are present and up to date without overwriting (ignores leading build-metadata header lines; reports obsolete `go-enum`-generated files and unmatched `--file`/`--template` globs; aggregates failures and exits non-zero)
 - `--template, -t <path>` — additional Go `text/template` file(s) with Sprig text functions and `quote` (`strconv.Quote`, overriding Sprig's variadic `quote`): new template names run alphabetically per enum, while definitions matching built-in names override them in place (e.g., `header` runs once per file with header keys only and is where third-party imports are declared; `stringer` runs for numeric enums only; see `README.md`)
 
 ## Flag Recipes
@@ -175,6 +177,7 @@ func (n *NullXStr) UnmarshalJSON(b []byte) error
 - `--marshal` generates `MarshalText`/`UnmarshalText`/`AppendText` on `X`, NOT `MarshalJSON`/`UnmarshalJSON` on `X` (`MarshalJSON`/`UnmarshalJSON` are generated on `NullX`/`NullXStr`).
 - `--sqlint` applies only to `string` enums; on `string` enums, `--sqlint` or `--sqlnullint` takes precedence over `--sql`/`--sqlnullstr` and makes `X.Value()` write `int64` (use `NullXStr` for nullable text when both nullable flags are set). On numeric enums, `--sqlnullint` alone makes both `X.Value()` and `NullX.Value()` write `int64`, while combining `--sqlnullint` with `--sql` or `--sqlnullstr` keeps `X.Value()` writing strings and `NullX.Value()` writing `int64`.
 - `--forcelower` and `--forceupper` apply only to numeric enums; for `string` enums, write the desired casing directly in `ENUM(...)`.
+- `--forcelower` and `--forceupper` are incompatible and return an error.
 - `--noparse` and `--mustparse` are incompatible and return an error.
 - In `*_test.go` files, `go-enum` rejects generated `<Enum>Iter()` and `<Enum>Len()` function names starting with `Example`, or starting with `Test`, `Benchmark`, or `Fuzz` followed by nothing or a non-lowercase rune (e.g., `TestIter` and `TestFooIter` are rejected, whereas `TestingIter` is allowed); rename the enum type or pass `--noiter` / omit `--len`.
 

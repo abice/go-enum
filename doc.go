@@ -69,4 +69,19 @@
 //     in the same input file, and
 //   - emitted <Enum>Iter or <Enum>Len functions in *_test.go output files
 //     whose names match Go's Test/Benchmark/Fuzz/Example discovery rules.
+//
+// # Check Mode
+//
+// Pass --check with the same generation flags to verify generated files are
+// present and up to date without writing or overwriting any file. The
+// comparison ignores the four optional build-metadata lines (Version, Revision,
+// Build Date, Built By) in the leading generated header block so checks do not
+// depend on the checker binary's build provenance. When a source file defines
+// no enums but its sibling output file carries the go-enum generated header,
+// --check reports it as obsolete without deleting it. go-enum exits non-zero
+// and aggregates all unmatched --file globs, missing, out-of-date, obsolete,
+// and generation/read errors, and fails on unmatched --template globs.
+//
+// Note that --forcelower and --forceupper are mutually exclusive and return an
+// error if combined, as do --noparse and --mustparse.
 package main

@@ -380,7 +380,11 @@ func TestAliasParsing(t *testing.T) {
 		},
 		"bad input": {
 			input: []string{"a:b,c"},
-			err:   errors.New(`invalid formatted alias entry "c", must be in the format "key:value"`),
+			err:   errors.New(`invalid formatted alias entry "c", must be in the format "key:value" (e.g., --alias "+:Plus,#:Sharp")`),
+		},
+		"empty key": {
+			input: []string{":Plus"},
+			err:   errors.New(`invalid formatted alias entry ":Plus", key before ":" cannot be empty; use "key:value" (e.g., --alias "+:Plus")`),
 		},
 		"multiple arrays": {
 			input: []string{
@@ -441,14 +445,14 @@ func TestEnumParseFailure(t *testing.T) {
 	`
 	g := NewGenerator(WithoutSnakeToCamel())
 	f, err := parser.ParseFile(g.fileSet, "TestRequiredErrors", input, parser.ParseComments)
-	assert.Nil(t, err, "Error parsing no struct input")
+	require.NoError(t, err, "Error parsing no struct input")
 
 	output, err := g.Generate(f)
-	assert.Nil(t, err, "Error generating formatted code")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `enum "Animal"`)
+	assert.Contains(t, err.Error(), "unclosed ENUM(...) comment")
+	assert.Contains(t, err.Error(), "close the declaration with ')'")
 	assert.Empty(t, string(output))
-	if false { // Debugging statement
-		fmt.Println(string(output))
-	}
 }
 
 // TestUintInvalidParsing
@@ -461,14 +465,14 @@ func TestUintInvalidParsing(t *testing.T) {
 	`
 	g := NewGenerator(WithoutSnakeToCamel())
 	f, err := parser.ParseFile(g.fileSet, "TestRequiredErrors", input, parser.ParseComments)
-	assert.Nil(t, err, "Error parsing no struct input")
+	require.NoError(t, err, "Error parsing no struct input")
 
 	output, err := g.Generate(f)
-	assert.Nil(t, err, "Error generating formatted code")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `enum "Animal" (type uint)`)
+	assert.Contains(t, err.Error(), "unsigned enums require a non-negative integer")
+	assert.Contains(t, err.Error(), "signed integer such as int")
 	assert.Empty(t, string(output))
-	if false { // Debugging statement
-		fmt.Println(string(output))
-	}
 }
 
 // TestIntInvalidParsing
@@ -481,14 +485,14 @@ func TestIntInvalidParsing(t *testing.T) {
 	`
 	g := NewGenerator(WithoutSnakeToCamel())
 	f, err := parser.ParseFile(g.fileSet, "TestRequiredErrors", input, parser.ParseComments)
-	assert.Nil(t, err, "Error parsing no struct input")
+	require.NoError(t, err, "Error parsing no struct input")
 
 	output, err := g.Generate(f)
-	assert.Nil(t, err, "Error generating formatted code")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `enum "Animal" (type int)`)
+	assert.Contains(t, err.Error(), "numeric enums require an integer")
+	assert.Contains(t, err.Error(), "type Animal string")
 	assert.Empty(t, string(output))
-	if false { // Debugging statement
-		fmt.Println(string(output))
-	}
 }
 
 // typeCheckGenerated type-checks the input together with the generated output.
@@ -2508,23 +2512,23 @@ func TestInitialismParsing(t *testing.T) {
 		},
 		"invalid lowercase": {
 			input: []string{"Http"},
-			err:   `invalid initialism "Http": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "Http": must be all uppercase ASCII letters; use "HTTP" (e.g., --initialism HTTP)`,
 		},
 		"invalid number": {
 			input: []string{"H2"},
-			err:   `invalid initialism "H2": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "H2": must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)`,
 		},
 		"invalid underscore": {
 			input: []string{"HTTP_URL"},
-			err:   `invalid initialism "HTTP_URL": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "HTTP_URL": must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)`,
 		},
 		"invalid non-ascii uppercase": {
 			input: []string{"Ü"},
-			err:   `invalid initialism "Ü": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "Ü": must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)`,
 		},
 		"invalid entry after valid entries": {
 			input: []string{"HTTP", "URL, H2 ,ID"},
-			err:   `invalid initialism "H2": must be all uppercase ASCII letters`,
+			err:   `invalid initialism "H2": must be all uppercase ASCII letters (e.g., --initialism HTTP,URL,ID)`,
 		},
 		"empty entries ignored": {
 			input:  []string{"HTTP,,URL"},
@@ -3315,8 +3319,8 @@ const (
 }
 
 // TestSkippedOnlyFileExecutesHeaderTemplate verifies that header template errors
-// still surface when every enum declaration in the file is skipped, while a valid
-// header still returns nil, nil.
+// surface before enum parsing, while a valid header still surfaces the
+// malformed ENUM(...) error.
 func TestSkippedOnlyFileExecutesHeaderTemplate(t *testing.T) {
 	const input = `package test
 
@@ -3336,13 +3340,14 @@ type Broken int
 		assert.Nil(t, output)
 	})
 
-	t.Run("valid header returns nil", func(t *testing.T) {
+	t.Run("valid header surfaces malformed enum error", func(t *testing.T) {
 		g := NewGenerator()
 		f, err := parser.ParseFile(g.fileSet, "test.go", input, parser.ParseComments)
 		require.NoError(t, err)
 
 		output, err := g.Generate(f)
-		require.NoError(t, err)
+		require.ErrorContains(t, err, `enum "Broken"`)
+		require.ErrorContains(t, err, "unclosed ENUM(...) comment")
 		assert.Nil(t, output)
 	})
 }
@@ -5039,4 +5044,521 @@ func TestZeroAllocs(t *testing.T) {
 	testCmd.Env = append(testCmd.Environ(), "GOWORK=off")
 	testOut, err := testCmd.CombinedOutput()
 	require.NoError(t, err, "go test failed:\n%s", string(testOut))
+}
+
+func TestMalformedEnumComments(t *testing.T) {
+	errorCases := []struct {
+		name           string
+		src            string
+		errContains    []string
+		errNotContains []string
+	}{
+		{
+			name:        "unclosed single-line ENUM(",
+			src:         "package p\n// ENUM(a, b\ntype Status int\n",
+			errContains: []string{`enum "Status"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
+			name:        "unclosed multi-line ENUM(",
+			src:         "package p\n// ENUM(\n// a,\n// b\ntype Status int\n",
+			errContains: []string{`enum "Status"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
+			name:        "unclosed multiline ENUM with unquoted opening paren",
+			src:         "package p\n// ENUM(\n// Open=(,\n// Word=word,\ntype Symbol string\n",
+			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
+			name:        "unclosed single-line ENUM with balanced inner parens",
+			src:         "package p\n// ENUM(Fn=foo(bar)\ntype Call string\n",
+			errContains: []string{`enum "Call"`, "unclosed ENUM(...) comment", "close the declaration with ')'"},
+		},
+		{
+			name:        "unclosed single-line ENUM with unbalanced opening paren",
+			src:         "package p\n// ENUM(Open=(, Word=word)\ntype Symbol string\n",
+			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", "close the declaration with ')'", `quote literal '(' values`},
+		},
+		{
+			name:        "unclosed ENUM when unquoted // hides closing paren",
+			src:         "package p\n// ENUM(a=http://x, b)\ntype Endpoint string\n",
+			errContains: []string{`enum "Endpoint"`, "unclosed ENUM(...) comment", `quote values containing "//"`},
+		},
+		{
+			name:        "unclosed ENUM with both unquoted open paren and // hiding closing paren",
+			src:         "package p\n// ENUM(Open=(, a=http://x)\ntype Symbol string\n",
+			errContains: []string{`enum "Symbol"`, "unclosed ENUM(...) comment", `quote literal '(' values`, `quote values containing "//"`},
+		},
+		{
+			name:        "empty ENUM()",
+			src:         "package p\n// ENUM()\ntype Status int\n",
+			errContains: []string{`enum "Status"`, "empty ENUM() declaration", "list at least one value"},
+		},
+		{
+			name:        "whitespace and comma only ENUM( , )",
+			src:         "package p\n// ENUM( , )\ntype Status int\n",
+			errContains: []string{`enum "Status"`, "empty ENUM() declaration", "list at least one value"},
+		},
+		{
+			name:        "missing name before equals with value",
+			src:         "package p\n// ENUM(=1)\ntype Status int\n",
+			errContains: []string{`enum "Status"`, `missing enumerator name before "="`, "Active=1"},
+		},
+		{
+			name:        "missing name before equals empty value",
+			src:         "package p\n// ENUM(=)\ntype Status int\n",
+			errContains: []string{`enum "Status"`, `missing enumerator name before "="`, "Active=1"},
+		},
+		{
+			name:        "negative value on uint",
+			src:         "package p\n// ENUM(a=-1)\ntype Count uint\n",
+			errContains: []string{`enum "Count" (type uint)`, "unsigned enums require a non-negative integer", "signed integer such as int"},
+		},
+		{
+			name:           "out-of-range explicit value on uint64",
+			src:            "package p\n// ENUM(a=99999999999999999999999)\ntype Count uint64\n",
+			errContains:    []string{`enum "Count" (type uint64)`, "exceeds uint64 range"},
+			errNotContains: []string{"declare the type as string"},
+		},
+		{
+			name:           "out-of-range explicit value on int64",
+			src:            "package p\n// ENUM(a=99999999999999999999999)\ntype Count int64\n",
+			errContains:    []string{`enum "Count" (type int64)`, "exceeds int64 range"},
+			errNotContains: []string{"declare the type as string"},
+		},
+		{
+			name:        "non-numeric value on uint",
+			src:         `package p` + "\n// ENUM(a=foo)\ntype Count uint\n",
+			errContains: []string{`enum "Count" (type uint)`, "unsigned enums require a non-negative integer", "type Count string"},
+		},
+		{
+			name:        "quoted value on int",
+			src:         `package p` + "\n// ENUM(failed=\"error\")\ntype Status int\n",
+			errContains: []string{`enum "Status" (type int)`, "numeric enums require an integer", "type Status string"},
+		},
+		{
+			name:        "fractional value on float64",
+			src:         "package p\n// ENUM(a=1.5)\ntype Ratio float64\n",
+			errContains: []string{`enum "Ratio" (type float64)`, "numeric enums require an integer", "type Ratio string"},
+		},
+		{
+			name:        "unclosed double quote on string enum",
+			src:         `package p` + "\n// ENUM(a=\"foo)\ntype Status string\n",
+			errContains: []string{`enum "Status"`, "unclosed quote", `a="foo"`},
+		},
+		{
+			name:        "unclosed single quote on string enum",
+			src:         `package p` + "\n// ENUM(a='foo)\ntype Status string\n",
+			errContains: []string{`enum "Status"`, "unclosed quote", `a="foo"`},
+		},
+		{
+			name:        "comma inside quoted string enum value",
+			src:         `package p` + "\n// ENUM(a=\"foo, bar\")\ntype Status string\n",
+			errContains: []string{`enum "Status"`, "unclosed quote", "avoid commas inside quoted ENUM(...) values"},
+		},
+		{
+			name:        "single lone double quote on string enum",
+			src:         `package p` + "\n// ENUM(a=\")\ntype Status string\n",
+			errContains: []string{`enum "Status"`, "unclosed quote", `a=""`},
+		},
+		{
+			name:        "type alias int",
+			src:         "package p\n// ENUM(a, b)\ntype Status = int\n",
+			errContains: []string{`enum "Status"`, "type aliases (type Status = int)", "type Status int"},
+		},
+		{
+			name:        "type alias string",
+			src:         "package p\n// ENUM(a, b)\ntype Status = string\n",
+			errContains: []string{`enum "Status"`, "type aliases (type Status = string)", "type Status string"},
+		},
+		{
+			name:        "unsupported struct underlying type",
+			src:         "package p\n// ENUM(a, b)\ntype Status struct{}\n",
+			errContains: []string{`enum "Status"`, "unsupported underlying type", "type Status int or type Status string"},
+		},
+		{
+			name:        "unsupported bool underlying type",
+			src:         "package p\n// ENUM(a, b)\ntype Flag bool\n",
+			errContains: []string{`enum "Flag"`, `unsupported underlying type "bool"`, "type Flag int or type Flag string"},
+		},
+		{
+			name:        "type alias bool suggests int or string",
+			src:         "package p\n// ENUM(a, b)\ntype Flag = bool\n",
+			errContains: []string{`enum "Flag"`, `unsupported underlying type "bool"`, "type Flag int or type Flag string"},
+		},
+		{
+			name:        "parenthesized predeclared alias rejected",
+			src:         "package p\n// ENUM(a, b)\ntype Flag = (int)\n",
+			errContains: []string{`enum "Flag"`, "type aliases (type Flag = int)", "type Flag int"},
+		},
+		{
+			name:        "slice underlying type rejected",
+			src:         "package p\n// ENUM(a, b)\ntype Bad []int\n",
+			errContains: []string{`enum "Bad"`, "unsupported underlying type", "type Bad int or type Bad string"},
+		},
+		{
+			name: "multi-enum file with one valid and one malformed enum",
+			src: `package p
+// ENUM(good1, good2)
+type Good int
+// ENUM(bad=nope)
+type Bad int
+`,
+			errContains: []string{`enum "Bad" (type int)`, "numeric enums require an integer"},
+		},
+	}
+
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "test.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			for _, want := range tc.errContains {
+				assert.Contains(t, err.Error(), want)
+			}
+			for _, unwant := range tc.errNotContains {
+				assert.NotContains(t, err.Error(), unwant)
+			}
+			if tc.name == "type alias bool suggests int or string" {
+				assert.NotContains(t, err.Error(), "type Flag bool")
+			}
+		})
+	}
+
+	t.Run("custom template overriding enum allows non-standard underlying type", func(t *testing.T) {
+		dir := t.TempDir()
+		tmplPath := filepath.Join(dir, "custom.tmpl")
+		require.NoError(t, os.WriteFile(tmplPath, []byte(`{{- define "enum"}}// custom {{.enum.Name}}{{end}}`), 0o600))
+
+		g := NewGenerator(WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", "package p\n// ENUM(a, b)\ntype Custom struct{}\n", parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), "// custom Custom")
+	})
+
+	t.Run("valid trailing equals and whitespace-only entries succeed", func(t *testing.T) {
+		src := "package p\n// ENUM(alpha, , grey=, beta)\ntype Color int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "ColorAlpha")
+		assert.Contains(t, outStr, "ColorGrey")
+		assert.Contains(t, outStr, "ColorBeta")
+	})
+
+	t.Run("alias to local defined type succeeds", func(t *testing.T) {
+		src := "package p\n\ntype Base int\n\n// ENUM(A, B)\ntype Status = Base\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), "StatusA Status = iota")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("selector underlying type succeeds", func(t *testing.T) {
+		src := "package p\n\nimport \"time\"\n\n// ENUM(Short, Long)\ntype Delay time.Duration\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), "DelayShort Delay = iota")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("parenthesized numeric underlying type succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(A, B)\ntype Status (int)\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), "StatusA Status = iota")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("parenthesized string underlying type succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(A, B)\ntype Label (string)\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), `LabelA Label = "A"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("quoted parentheses do not affect ENUM depth", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Open=\"(\",\n// Close=\")\",\n// Word=\"word\",\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted apostrophe in enum value succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(O'Brien, Foo)\ntype Name string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), `NameOBrien Name = "O'Brien"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted opening parenthesis in multiline string value succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Open=(,\n// Word=word,\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted opening parenthesis without trailing comma succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Open=(\n// Word=word\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted opening and closing parentheses in single-line declaration succeed", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Open=(, Close=), Word=word)\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("balanced parentheses in unquoted string value succeed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "single-line",
+				src:  "package p\n\n// ENUM(Fn=foo(bar), Next=ok)\ntype Call string\n",
+			},
+			{
+				name: "multi-line",
+				src:  "package p\n\n// ENUM(\n// Fn=foo(bar),\n// Next=ok,\n// )\ntype Call string\n",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewGenerator()
+				f, err := parser.ParseFile(g.fileSet, "test.go", tc.src, parser.ParseComments)
+				require.NoError(t, err)
+				out, err := g.Generate(f)
+				require.NoError(t, err)
+				outStr := string(out)
+				assert.Contains(t, outStr, `CallFn Call = "foo(bar)"`)
+				assert.Contains(t, outStr, `CallNext Call = "ok"`)
+				_, err = checkGenerated(tc.src, out, nil)
+				require.NoError(t, err)
+			})
+		}
+	})
+
+	t.Run("quoted string values containing // succeed in single-line and multiline declarations", func(t *testing.T) {
+		t.Run("single-line", func(t *testing.T) {
+			src := "package p\n\n// ENUM(home=\"https://example.com\", other=\"x\")\ntype URL string\n"
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			outStr := string(out)
+			assert.Contains(t, outStr, `URLHome URL = "https://example.com"`)
+			assert.Contains(t, outStr, `URLOther URL = "x"`)
+			_, err = checkGenerated(src, out, nil)
+			require.NoError(t, err)
+		})
+
+		t.Run("multiline with trailing doc comment", func(t *testing.T) {
+			src := "package p\n\n// ENUM(\n// home=\"https://example.com\", // homepage URL\n// docs='https://docs.example.com',\n// other=\"x\",\n// )\ntype URL string\n"
+			g := NewGenerator()
+			f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.NoError(t, err)
+			outStr := string(out)
+			assert.Contains(t, outStr, `URLHome URL = "https://example.com"`)
+			assert.Contains(t, outStr, `URLDocs URL = "https://docs.example.com"`)
+			assert.Contains(t, outStr, `URLOther URL = "x"`)
+			assert.Contains(t, outStr, "// homepage URL")
+			_, err = checkGenerated(src, out, nil)
+			require.NoError(t, err)
+		})
+	})
+
+	t.Run("unquoted closing before opening parenthesis on same line in multiline declaration succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Close=), Open=(,\n// Word=word,\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted closing before opening parenthesis in single-line declaration succeeds", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Close=), Open=(, Word=word)\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("single-line ENUM with trailing parenthesized prose closes before prose", func(t *testing.T) {
+		src := "package p\n\n// ENUM(a, b) (note)\ntype Kind int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "KindA Kind = iota")
+		assert.Contains(t, outStr, "KindB")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("single-line ENUM with empty trailing equals and prose closes before prose", func(t *testing.T) {
+		src := "package p\n\n// ENUM(alpha, grey=) (note)\ntype Color int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "ColorAlpha Color = iota")
+		assert.Contains(t, outStr, "ColorGrey")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("unquoted opening and closing parentheses on separate multiline entries succeed", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// Open=(,\n// Close=),\n// Word=word,\n// )\ntype Symbol string\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, `SymbolOpen Symbol = "("`)
+		assert.Contains(t, outStr, `SymbolClose Symbol = ")"`)
+		assert.Contains(t, outStr, `SymbolWord Symbol = "word"`)
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("single-line ENUM with empty trailing equals followed by comma prose closes at first paren", func(t *testing.T) {
+		src := "package p\n\n// ENUM(a, b=), and more prose\ntype Kind int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "KindA Kind = iota")
+		assert.Contains(t, outStr, "KindB")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("multiline ENUM with empty trailing equals and comma closes when no later line closes", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// a,\n// b=),\ntype Kind int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "KindA Kind = iota")
+		assert.Contains(t, outStr, "KindB")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("multiline ENUM with empty trailing equals and comma followed by parenthesized prose closes", func(t *testing.T) {
+		src := "package p\n\n// ENUM(\n// a,\n// b=),\n// See (note) for details.\ntype Kind int\n"
+		g := NewGenerator()
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		outStr := string(out)
+		assert.Contains(t, outStr, "KindA Kind = iota")
+		assert.Contains(t, outStr, "KindB")
+		_, err = checkGenerated(src, out, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("large multiline ENUM with quoted parentheses parses linearly", func(t *testing.T) {
+		const n = 4000
+		comments := make([]*ast.Comment, 0, n+2)
+		comments = append(comments, &ast.Comment{Text: "// ENUM("})
+		for i := range n {
+			comments = append(comments, &ast.Comment{Text: fmt.Sprintf("// V%d=\"value%d(bar)\",", i, i)})
+		}
+		comments = append(comments, &ast.Comment{Text: "// )"})
+
+		decl, err := getEnumDeclFromComments(comments)
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(decl, "ENUM("))
+		assert.Contains(t, decl, `V0="value0(bar)"`)
+		assert.Contains(t, decl, `V3999="value3999(bar)"`)
+	})
 }

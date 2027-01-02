@@ -626,3 +626,736 @@ func TestCollectUnboundSelectorQualifiers(t *testing.T) {
 		})
 	}
 }
+
+func TestValidationRemediationHints(t *testing.T) {
+	cases := []struct {
+		name           string
+		src            string
+		opts           []Option
+		errContains    []string
+		errNotContains []string
+	}{
+		{
+			name:        "duplicate serialized name plain",
+			src:         "package p\n// ENUM(dup, dup)\ntype Plain int\n",
+			errContains: []string{`duplicate serialized name "dup"`, "make each enum value unique in ENUM(...)"},
+		},
+		{
+			name:        "duplicate serialized name forcelower",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Lower int\n",
+			opts:        []Option{WithForceLower()},
+			errContains: []string{`duplicate serialized name "foo"`, "remove --forcelower"},
+		},
+		{
+			name:        "duplicate serialized name forcelower and lower",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Lower int\n",
+			opts:        []Option{WithForceLower(), WithLowercaseVariant()},
+			errContains: []string{`duplicate serialized name "foo"`, "remove --forcelower and --lower"},
+		},
+		{
+			name:        "duplicate serialized name forcelower and nocase",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Lower int\n",
+			opts:        []Option{WithForceLower(), WithCaseInsensitiveParse()},
+			errContains: []string{`duplicate serialized name "foo"`, "remove --forcelower and --nocase (and --lower if set)"},
+		},
+		{
+			name:           "duplicate serialized name forcelower nocase noparse",
+			src:            "package p\n// ENUM(Foo, FOO)\ntype Lower int\n",
+			opts:           []Option{WithForceLower(), WithCaseInsensitiveParse(), WithNoParse()},
+			errContains:    []string{`duplicate serialized name "foo"`, "remove --forcelower"},
+			errNotContains: []string{"--nocase"},
+		},
+		{
+			name:           "duplicate serialized name forcelower with colliding identifiers",
+			src:            "package p\n// ENUM(Foo, foo)\ntype Lower int\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:        "duplicate serialized name forceupper",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Upper int\n",
+			opts:        []Option{WithForceUpper()},
+			errContains: []string{`duplicate serialized name "FOO"`, "remove --forceupper"},
+		},
+		{
+			name:        "duplicate serialized name forceupper and lower",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Upper int\n",
+			opts:        []Option{WithForceUpper(), WithLowercaseVariant()},
+			errContains: []string{`duplicate serialized name "FOO"`, "remove --forceupper and --lower"},
+		},
+		{
+			name:        "duplicate serialized name forceupper and nocase",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Upper int\n",
+			opts:        []Option{WithForceUpper(), WithCaseInsensitiveParse()},
+			errContains: []string{`duplicate serialized name "FOO"`, "remove --forceupper and --nocase (and --lower if set)"},
+		},
+		{
+			name:           "duplicate serialized name forceupper with colliding identifiers",
+			src:            "package p\n// ENUM(a, A)\ntype Upper int\n",
+			opts:           []Option{WithForceUpper()},
+			errContains:    []string{`duplicate serialized name "A"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forceupper"},
+		},
+		{
+			name:           "duplicate string enum with forcelower",
+			src:            "package p\n// ENUM(A=\"same\", B=\"same\")\ntype Str string\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "same"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:        "case-insensitive collision nocase",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype NC int\n",
+			opts:        []Option{WithCaseInsensitiveParse()},
+			errContains: []string{`colliding case-insensitive name "foo"`, "remove --nocase (and --lower if set)"},
+		},
+		{
+			name:           "case-insensitive collision with colliding identifiers",
+			src:            "package p\n// ENUM(Foo, foo)\ntype NC int\n",
+			opts:           []Option{WithCaseInsensitiveParse()},
+			errContains:    []string{`colliding case-insensitive name "foo"`, "rename one value in ENUM(...)"},
+			errNotContains: []string{"remove --nocase"},
+		},
+		{
+			name:        "case-insensitive collision lower",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype LC int\n",
+			opts:        []Option{WithLowercaseVariant()},
+			errContains: []string{`colliding case-insensitive name "foo"`, "remove --lower"},
+		},
+		{
+			name:        "duplicate value",
+			src:         "package p\n// ENUM(A=1, B=1)\ntype DupVal int\n",
+			errContains: []string{"duplicate enum value", "assign distinct values in ENUM(...)"},
+		},
+		{
+			name:        "implicit overflow",
+			src:         "package p\n// ENUM(A=127, B)\ntype Tiny int8\n",
+			errContains: []string{"enum value overflow", "assign an explicit value (e.g., name=0) or use a wider integer type"},
+		},
+		{
+			name:           "implicit overflow uint64 omits wider integer type hint",
+			src:            "package p\n// ENUM(A=18446744073709551615, B)\ntype Big uint64\n",
+			errContains:    []string{"enum value overflow", "assign an explicit value (e.g., name=0)"},
+			errNotContains: []string{"wider integer type"},
+		},
+		{
+			name:           "implicit overflow string sqlint omits wider integer type hint",
+			src:            "package p\n// ENUM(A=9223372036854775807, B)\ntype Str string\n",
+			opts:           []Option{WithSQLInt()},
+			errContains:    []string{"enum value overflow", "assign an explicit value (e.g., name=0)"},
+			errNotContains: []string{"wider integer type"},
+		},
+		{
+			name:           "forcelower omits removal when another pair collides on identifier",
+			src:            "package p\n// ENUM(Foo, FOO, foo)\ntype Lower int\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "nocase omits removal when another pair collides on identifier",
+			src:            "package p\n// ENUM(Foo, FOO, foo)\ntype NC int\n",
+			opts:           []Option{WithCaseInsensitiveParse()},
+			errContains:    []string{`colliding case-insensitive name "foo"`, "rename one value in ENUM(...)"},
+			errNotContains: []string{"remove --nocase"},
+		},
+		{
+			name:           "forcelower omits removal when another pair shares unforced serialized name",
+			src:            "package p\n// ENUM(Foo, FOO, Bar, Bar)\ntype Lower int\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "forcelower omits removal when values collide",
+			src:            "package p\n// ENUM(Foo=1, FOO=1)\ntype Lower int\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "forcelower omits removal on same-file declaration collision",
+			src:            "package p\n// ENUM(Foo, FOO)\ntype Foo int\n",
+			opts:           []Option{WithNoPrefix(), WithForceLower()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:        "programmatic forcelower and forceupper both named in hint",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Both int\n",
+			opts:        []Option{WithForceLower(), WithForceUpper()},
+			errContains: []string{`duplicate serialized name "FOO"`, "remove --forcelower and --forceupper"},
+		},
+		{
+			name:        "programmatic forcelower forceupper and lower all named in hint",
+			src:         "package p\n// ENUM(Foo, FOO)\ntype Both int\n",
+			opts:        []Option{WithForceLower(), WithForceUpper(), WithLowercaseVariant()},
+			errContains: []string{`duplicate serialized name "FOO"`, "remove --forcelower, --forceupper, and --lower"},
+		},
+		{
+			name:           "string nocase omits removal when another pair shares exact value",
+			src:            `package p` + "\n// ENUM(A=\"foo\", B=\"FOO\", C=\"bar\", D=\"bar\")\ntype Str string\n",
+			opts:           []Option{WithCaseInsensitiveParse()},
+			errContains:    []string{`colliding case-insensitive name "foo"`, "rename one value in ENUM(...)"},
+			errNotContains: []string{"remove --nocase"},
+		},
+		{
+			name:        "same-enum initialism collision suggests removing initialism",
+			src:         "package p\n// ENUM(http, HTTP)\ntype Method int\n",
+			opts:        []Option{WithInitialisms("HTTP")},
+			errContains: []string{"duplicate constant identifier", "rename one value in ENUM(...)", "remove the conflicting --initialism"},
+		},
+		{
+			name:           "same-enum non-initialism collision omits initialism hint",
+			src:            "package p\n// ENUM(Foo, foo)\ntype Method int\n",
+			opts:           []Option{WithInitialisms("HTTP")},
+			errContains:    []string{"duplicate constant identifier", "rename one value in ENUM(...)"},
+			errNotContains: []string{"--initialism"},
+		},
+		{
+			name:           "cross-enum noprefix collision suggests removing noprefix not prefix",
+			src:            "package p\n// ENUM(http)\ntype First int\n// ENUM(HTTP)\ntype Second int\n",
+			opts:           []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains:    []string{"both produce constant identifier", "rename one value", "remove --noprefix"},
+			errNotContains: []string{"--prefix"},
+		},
+		{
+			name:           "cross-enum noprefix collision omits remove noprefix when restored prefixes collide",
+			src:            "package p\n// ENUM(C, BC)\ntype A int\n// ENUM(C)\ntype AB int\n",
+			opts:           []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains:    []string{"both produce constant identifier", "rename one value"},
+			errNotContains: []string{"remove --noprefix"},
+		},
+		{
+			name:           "cross-enum noprefix collision omits remove noprefix when restored prefix hits helper",
+			src:            "package p\n// ENUM(iter)\ntype Kind int\n// ENUM(iter)\ntype Other int\n",
+			opts:           []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains:    []string{"both produce constant identifier", "rename one value"},
+			errNotContains: []string{"remove --noprefix"},
+		},
+		{
+			name:           "same-enum initialism collision omits initialism hint when base hits helper",
+			src:            "package p\n// ENUM(iter, ITER)\ntype Kind int\n",
+			opts:           []Option{WithInitialisms("ITER")},
+			errContains:    []string{"duplicate constant identifier", "rename one value in ENUM(...)"},
+			errNotContains: []string{"--initialism"},
+		},
+		{
+			name:        "constant colliding with KindIter suggests noiter",
+			src:         "package p\n// ENUM(iter)\ntype Kind int\n",
+			errContains: []string{`collides with generated helper "KindIter"`, "pass --noiter"},
+		},
+		{
+			name:        "constant colliding with KindLen suggests omitting len",
+			src:         "package p\n// ENUM(len)\ntype Kind int\n",
+			opts:        []Option{WithLen()},
+			errContains: []string{`collides with generated helper "KindLen"`, "omit --len"},
+		},
+		{
+			name:        "constant colliding with KindNames suggests omitting names",
+			src:         "package p\n// ENUM(names)\ntype Kind int\n",
+			opts:        []Option{WithNames(), WithInitialisms("HTTP")},
+			errContains: []string{`collides with generated helper "KindNames"`, "omit --names"},
+		},
+		{
+			name:        "constant colliding with ParseKind suggests noparse when mustparse unset",
+			src:         "package p\n// ENUM(ParseKind)\ntype Kind int\n",
+			opts:        []Option{WithNoPrefix()},
+			errContains: []string{`collides with generated helper "ParseKind"`, "pass --noparse"},
+		},
+		{
+			name:           "constant colliding with ParseKind omits noparse when mustparse set",
+			src:            "package p\n// ENUM(ParseKind)\ntype Kind int\n",
+			opts:           []Option{WithNoPrefix(), WithMustParse()},
+			errContains:    []string{`collides with generated helper "ParseKind"`, "adjust --prefix/--noprefix"},
+			errNotContains: []string{"--noparse"},
+		},
+		{
+			name:        "same-file type KindLen collides with generated length helper",
+			src:         "package p\n\ntype KindLen int\n\n// ENUM(one, two)\ntype Kind int\n",
+			opts:        []Option{WithLen(), WithNoIter()},
+			errContains: []string{`generated length identifier "KindLen"`, "rename the conflicting type declaration or omit --len"},
+		},
+		{
+			name:        "same-file func KindIter collides with generated iterator helper",
+			src:         "package p\n\nfunc KindIter() {}\n\n// ENUM(one, two)\ntype Kind int\n",
+			errContains: []string{`generated iterator identifier "KindIter"`, "rename the conflicting func declaration or pass --noiter"},
+		},
+		{
+			name:           "forcelower omits removal when constant collides with errNilPtr helper",
+			src:            "package p\n// ENUM(KindNilPtr, KINDNILPTR)\ntype Kind int\n",
+			opts:           []Option{WithSQLDriver(), WithoutSnakeToCamel(), WithPrefix("err"), WithNoPrefix(), WithForceLower()},
+			errContains:    []string{`duplicate serialized name "kindnilptr"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "string nocase omits removal when constant collides with sqlInt helper",
+			src:            `package p` + "\n// ENUM(KindMap=\"foo\", KINDMAP=\"FOO\")\ntype Kind string\n",
+			opts:           []Option{WithSQLInt(), WithoutSnakeToCamel(), WithPrefix("sqlInt"), WithNoPrefix(), WithCaseInsensitiveParse()},
+			errContains:    []string{`colliding case-insensitive name "foo"`, "rename one value in ENUM(...)"},
+			errNotContains: []string{"remove --nocase"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			f, err := parser.ParseFile(g.fileSet, "test.go", tc.src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			for _, want := range tc.errContains {
+				assert.Contains(t, err.Error(), want)
+			}
+			for _, unwant := range tc.errNotContains {
+				assert.NotContains(t, err.Error(), unwant)
+			}
+		})
+	}
+}
+
+func TestValidationRemediationHintsWithOverriddenSubTemplates(t *testing.T) {
+	writeTemplate := func(t *testing.T, name, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+
+	t.Run("overriding _go_enum_iter allows initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "iter.tmpl", `{{define "_go_enum_iter"}}// custom iter{{end}}`)
+		src := "package p\n// ENUM(Iter, ITER)\ntype Color int\n"
+
+		g := NewGenerator(WithInitialisms("ITER"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.Contains(t, err.Error(), "rename one value in ENUM(...)")
+		assert.Contains(t, err.Error(), "remove the conflicting --initialism")
+
+		gRetry := NewGenerator(WithTemplates(tmplPath))
+		fRetry, err := parser.ParseFile(gRetry.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outRetry, err := gRetry.Generate(fRetry)
+		require.NoError(t, err)
+		assert.NotEmpty(t, outRetry)
+	})
+
+	t.Run("overriding stringer allows initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "stringer.tmpl", `{{define "stringer"}}const _ColorName = "IterITER"{{end}}`)
+		src := "package p\n// ENUM(Iter, ITER)\ntype Color int\n"
+
+		g := NewGenerator(WithInitialisms("ITER"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "remove the conflicting --initialism")
+
+		gRetry := NewGenerator(WithTemplates(tmplPath))
+		fRetry, err := parser.ParseFile(gRetry.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outRetry, err := gRetry.Generate(fRetry)
+		require.NoError(t, err)
+		assert.NotEmpty(t, outRetry)
+	})
+
+	t.Run("overriding _go_enum_errNilPtr allows forcelower removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "nilptr.tmpl", `{{define "_go_enum_errNilPtr"}}// custom nil ptr{{end}}`)
+		src := "package p\n// ENUM(KindNilPtr, KINDNILPTR)\ntype Kind int\n"
+
+		g := NewGenerator(WithSQLDriver(), WithoutSnakeToCamel(), WithPrefix("err"), WithNoPrefix(), WithForceLower(), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `duplicate serialized name "kindnilptr"`)
+		assert.Contains(t, err.Error(), "remove --forcelower")
+	})
+
+	t.Run("overriding _go_enum_iter omits noiter hint on helper collision", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "iter_func.tmpl", `{{define "_go_enum_iter"}}func ColorIter() {}{{end}}`)
+		src := "package p\n// ENUM(Iter)\ntype Color int\n"
+
+		g := NewGenerator(WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `collides with generated helper "ColorIter"`)
+		assert.NotContains(t, err.Error(), "pass --noiter")
+	})
+
+	t.Run("overriding _go_enum_iter that still emits ColorIter omits initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "iter_still_emits.tmpl", `{{define "_go_enum_iter"}}func ColorIter() {}{{end}}`)
+		src := "package p\n// ENUM(Iter, ITER)\ntype Color int\n"
+
+		g := NewGenerator(WithInitialisms("ITER"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.Contains(t, err.Error(), "rename one value in ENUM(...)")
+		assert.NotContains(t, err.Error(), "--initialism")
+	})
+
+	t.Run("overriding _go_enum_iter with invalid Go syntax omits initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "iter_invalid.tmpl", `{{define "_go_enum_iter"}}func ColorIter( {}{{end}}`)
+		src := "package p\n// ENUM(Iter, ITER)\ntype Color int\n"
+
+		g := NewGenerator(WithInitialisms("ITER"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.NotContains(t, err.Error(), "--initialism")
+	})
+
+	t.Run("overriding _go_enum_errNilPtr that still emits errKindNilPtr omits forcelower removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "nilptr_still_emits.tmpl", `{{define "_go_enum_errNilPtr"}}var errKindNilPtr = errors.New("custom"){{end}}`)
+		src := "package p\n// ENUM(KindNilPtr, KINDNILPTR)\ntype Kind int\n"
+
+		g := NewGenerator(WithSQLDriver(), WithoutSnakeToCamel(), WithPrefix("err"), WithNoPrefix(), WithForceLower(), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `duplicate serialized name "kindnilptr"`)
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+	})
+
+	t.Run("custom user template emitting ColorIter omits initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "custom_iter.tmpl", `{{define "_go_enum_iter"}}// custom iter{{end}}func ColorIter() {}`)
+		src := "package p\n// ENUM(Iter, ITER)\ntype Color int\n"
+
+		g := NewGenerator(WithInitialisms("ITER"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.NotContains(t, err.Error(), "--initialism")
+	})
+
+	t.Run("overriding _go_enum_iter with same-file func KindIter omits noiter hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "iter_same_file.tmpl", `{{define "_go_enum_iter"}}func KindIter() {}{{end}}`)
+		src := "package p\n\nfunc KindIter() {}\n\n// ENUM(one, two)\ntype Kind int\n"
+
+		g := NewGenerator(WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `generated iterator identifier "KindIter"`)
+		assert.Contains(t, err.Error(), "rename the conflicting func declaration")
+		assert.NotContains(t, err.Error(), "pass --noiter")
+	})
+
+	t.Run("overriding _go_enum_len with same-file func KindLen omits len hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "len_same_file.tmpl", `{{define "_go_enum_len"}}func KindLen() int { return 1 }{{end}}`)
+		src := "package p\n\nfunc KindLen() {}\n\n// ENUM(one, two)\ntype Kind int\n"
+
+		g := NewGenerator(WithLen(), WithNoIter(), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `generated length identifier "KindLen"`)
+		assert.Contains(t, err.Error(), "rename the conflicting func declaration")
+		assert.NotContains(t, err.Error(), "omit --len")
+	})
+
+	t.Run("overriding _go_enum_iter emitting TestKindIter in test file omits noiter hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "test_iter_override.tmpl", `{{define "_go_enum_iter"}}func TestKindIter() {}{{end}}`)
+		src := "package p\n\n// ENUM(one, two)\ntype TestKind int\n"
+
+		g := NewGenerator(WithTemplates(tmplPath))
+		g.OutputFileName = "foo_enum_test.go"
+		f, err := parser.ParseFile(g.fileSet, "foo_test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.ErrorIs(t, err, errTestFunctionNameCollision)
+		assert.Contains(t, err.Error(), "rename the enum type")
+		assert.NotContains(t, err.Error(), "pass --noiter")
+	})
+
+	t.Run("overriding enum_string depending on forcelower omits forcelower removal hint", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Foo, FOO)\ntype Num int\n\n// ENUM(A)\ntype Str string\n"
+
+		tmplCond := writeTemplate(t, "str_forcelower_cond.tmpl", `{{define "enum_string"}}{{if not .forcelower}}func NumFoo() {}{{end}}{{end}}`)
+		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), `duplicate serialized name "foo"`)
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+
+		tmplEmpty := writeTemplate(t, "str_empty.tmpl", `{{define "enum_string"}}{{end}}`)
+		gAllow := NewGenerator(WithForceLower(), WithTemplates(tmplEmpty))
+		fAllow, err := parser.ParseFile(gAllow.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outAllow, err := gAllow.Generate(fAllow)
+		require.Error(t, err)
+		assert.Nil(t, outAllow)
+		assert.Contains(t, err.Error(), "remove --forcelower")
+
+		gRetry := NewGenerator(WithTemplates(tmplEmpty))
+		fRetry, err := parser.ParseFile(gRetry.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outRetry, err := gRetry.Generate(fRetry)
+		require.NoError(t, err)
+		assert.NotEmpty(t, outRetry)
+	})
+
+	t.Run("overriding enum_string depending on restored prefix omits noprefix removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "str_prefix_cond.tmpl", `{{define "enum_string"}}{{if .enum.Prefix}}func NumA() {}{{end}}{{end}}`)
+		src := "package p\n\n// ENUM(A)\ntype Num int\n\n// ENUM(A)\ntype Other int\n\n// ENUM(A)\ntype Str string\n"
+
+		g := NewGenerator(WithNoPrefix(), WithInitialisms("HTTP"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "both produce constant identifier")
+		assert.Contains(t, err.Error(), "rename one value")
+		assert.NotContains(t, err.Error(), "remove --noprefix")
+	})
+
+	t.Run("overriding enum_string depending on stripped initialism omits initialism removal hint", func(t *testing.T) {
+		tmplPath := writeTemplate(t, "str_initialism_cond.tmpl", `{{define "enum_string"}}{{range .enum.Values}}{{if eq .PrefixedName "StrHttp"}}func NumHttp() {}{{end}}{{end}}{{end}}`)
+		src := "package p\n\n// ENUM(http, HTTP)\ntype Num int\n\n// ENUM(http)\ntype Str string\n"
+
+		g := NewGenerator(WithInitialisms("HTTP"), WithTemplates(tmplPath))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate constant identifier")
+		assert.Contains(t, err.Error(), "rename one value in ENUM(...)")
+		assert.NotContains(t, err.Error(), "--initialism")
+	})
+
+	t.Run("overriding _go_enum_iter using namify reflects candidate forcelower flag without mutating generator", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
+		validSrc := "package p\n\n// ENUM(Ⱥ, B)\ntype Safe int\n"
+
+		tmplCond := writeTemplate(t, "uni_namify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (namify .enum)}}func {{.enum.Name}}I() {}{{else}}var _{{.enum.Name}}Namify = {{namify .enum}}{{end}}{{end}}`)
+		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate serialized name")
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+		assert.True(t, g.ForceLower)
+
+		// Verify the original generator's namify closure still uses ForceLower=true.
+		fValid, err := parser.ParseFile(g.fileSet, "valid.go", validSrc, parser.ParseComments)
+		require.NoError(t, err)
+		outValid, err := g.Generate(fValid)
+		require.NoError(t, err)
+		assert.Contains(t, string(outValid), "var _SafeNamify = []string{")
+		assert.Contains(t, string(outValid), "_SafeName[0:3]")
+		assert.NotContains(t, string(outValid), "_SafeName[0:2]")
+		assert.NotContains(t, string(outValid), "func SafeI()")
+
+		tmplEmpty := writeTemplate(t, "uni_empty.tmpl", `{{define "_go_enum_iter"}}{{end}}`)
+		gAllow := NewGenerator(WithForceLower(), WithTemplates(tmplEmpty))
+		fAllow, err := parser.ParseFile(gAllow.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outAllow, err := gAllow.Generate(fAllow)
+		require.Error(t, err)
+		assert.Nil(t, outAllow)
+		assert.Contains(t, err.Error(), "remove --forcelower")
+
+		gRetry := NewGenerator(WithTemplates(tmplEmpty))
+		fRetry, err := parser.ParseFile(gRetry.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		outRetry, err := gRetry.Generate(fRetry)
+		require.NoError(t, err)
+		assert.NotEmpty(t, outRetry)
+	})
+
+	t.Run("overriding _go_enum_iter using mapify reflects candidate forcelower flag", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
+		validSrc := "package p\n\n// ENUM(Ⱥ, B)\ntype Safe int\n"
+		tmplCond := writeTemplate(t, "uni_mapify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (mapify .enum)}}func {{.enum.Name}}I() {}{{else}}var _{{.enum.Name}}Mapify = {{mapify .enum}}{{end}}{{end}}`)
+		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate serialized name")
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+		assert.True(t, g.ForceLower)
+
+		fValid, err := parser.ParseFile(g.fileSet, "valid.go", validSrc, parser.ParseComments)
+		require.NoError(t, err)
+		outValid, err := g.Generate(fValid)
+		require.NoError(t, err)
+		assert.Contains(t, string(outValid), "var _SafeMapify = map[Safe]string{")
+		assert.Contains(t, string(outValid), "_SafeName[0:3]")
+		assert.NotContains(t, string(outValid), "_SafeName[0:2]")
+		assert.NotContains(t, string(outValid), "func SafeI()")
+	})
+
+	t.Run("overriding _go_enum_iter using unmapify reflects candidate forcelower flag", func(t *testing.T) {
+		src := "package p\n\n// ENUM(Ⱥ, B, İ, I)\ntype Uni int\n"
+		validSrc := "package p\n\n// ENUM(Ⱥ, B)\ntype Safe int\n"
+		tmplCond := writeTemplate(t, "uni_unmapify_cond.tmpl", `{{define "_go_enum_iter"}}{{if contains "[0:2]" (unmapify .enum false)}}func {{.enum.Name}}I() {}{{else}}var _{{.enum.Name}}Unmapify = {{unmapify .enum false}}{{end}}{{end}}`)
+		g := NewGenerator(WithForceLower(), WithTemplates(tmplCond))
+		f, err := parser.ParseFile(g.fileSet, "test.go", src, parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "duplicate serialized name")
+		assert.Contains(t, err.Error(), "make each enum value unique in ENUM(...)")
+		assert.NotContains(t, err.Error(), "remove --forcelower")
+		assert.True(t, g.ForceLower)
+
+		fValid, err := parser.ParseFile(g.fileSet, "valid.go", validSrc, parser.ParseComments)
+		require.NoError(t, err)
+		outValid, err := g.Generate(fValid)
+		require.NoError(t, err)
+		assert.Contains(t, string(outValid), "var _SafeUnmapify = map[string]Safe{")
+		assert.Contains(t, string(outValid), "_SafeName[0:3]")
+		assert.NotContains(t, string(outValid), "_SafeName[0:2]")
+		assert.NotContains(t, string(outValid), "func SafeI()")
+	})
+}
+
+func TestValidationRemediationHintsTestFilesAndMultiEnum(t *testing.T) {
+	cases := []struct {
+		name           string
+		fileName       string
+		outFile        string
+		src            string
+		opts           []Option
+		errContains    []string
+		errNotContains []string
+	}{
+		{
+			name:           "test file initialism collision omits initialism removal hint",
+			fileName:       "foo_test.go",
+			outFile:        "foo_enum_test.go",
+			src:            "package p\n// ENUM(http, HTTP)\ntype TestKind int\n",
+			opts:           []Option{WithInitialisms("HTTP")},
+			errContains:    []string{"duplicate constant identifier", "rename one value in ENUM(...)"},
+			errNotContains: []string{"--initialism"},
+		},
+		{
+			name:           "test file forcelower collision omits forcelower removal hint",
+			fileName:       "foo_test.go",
+			outFile:        "foo_enum_test.go",
+			src:            "package p\n// ENUM(Foo, FOO)\ntype TestKind int\n",
+			opts:           []Option{WithForceLower()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "test file noprefix collision omits noprefix removal hint",
+			fileName:       "foo_test.go",
+			outFile:        "foo_enum_test.go",
+			src:            "package p\n// ENUM(A)\ntype TestKind int\n\n// ENUM(A)\ntype Other int\n",
+			opts:           []Option{WithNoPrefix(), WithInitialisms("HTTP")},
+			errContains:    []string{"both produce constant identifier", "rename one value"},
+			errNotContains: []string{"remove --noprefix"},
+		},
+		{
+			name:        "test file iter collision with len suggests noiter and omit len",
+			fileName:    "foo_test.go",
+			outFile:     "foo_enum_test.go",
+			src:         "package p\n// ENUM(one, two)\ntype TestKind int\n",
+			opts:        []Option{WithLen()},
+			errContains: []string{"TestKindIter", "pass --noiter and omit --len"},
+		},
+		{
+			name:           "multi-enum forcelower omits removal when colliding with second enum helper",
+			fileName:       "test.go",
+			src:            "package p\n// ENUM(SecondIter, SECONDITER)\ntype First int\n\n// ENUM(One)\ntype Second int\n",
+			opts:           []Option{WithNoPrefix(), WithForceLower()},
+			errContains:    []string{`duplicate serialized name "seconditer"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "multi-enum mixed file forcelower omits removal when second string enum collides",
+			fileName:       "test.go",
+			src:            "package p\n// ENUM(Foo, FOO)\ntype First int\n\n// ENUM(A=\"bar\", B=\"BAR\")\ntype Second string\n",
+			opts:           []Option{WithForceLower(), WithCaseInsensitiveParse(), WithNoParse()},
+			errContains:    []string{`duplicate serialized name "foo"`, "make each enum value unique in ENUM(...)"},
+			errNotContains: []string{"remove --forcelower"},
+		},
+		{
+			name:           "constant colliding with parseKind under marshal omits noparse hint",
+			fileName:       "test.go",
+			src:            "package p\n// ENUM(ParseKind, ZarseKind)\ntype Kind int\n",
+			opts:           []Option{WithNoPrefix(), WithMarshal(), WithoutSnakeToCamel(), WithAliases(map[string]string{"Z": "p"})},
+			errContains:    []string{`collides with generated helper "ParseKind"`, "adjust --prefix/--noprefix"},
+			errNotContains: []string{"--noparse"},
+		},
+		{
+			name:        "constant colliding with ParseKind under marshal without parseKind suggests noparse",
+			fileName:    "test.go",
+			src:         "package p\n// ENUM(ParseKind)\ntype Kind int\n",
+			opts:        []Option{WithNoPrefix(), WithMarshal(), WithoutSnakeToCamel()},
+			errContains: []string{`collides with generated helper "ParseKind"`, "pass --noparse"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGenerator(tc.opts...)
+			g.OutputFileName = tc.outFile
+			f, err := parser.ParseFile(g.fileSet, tc.fileName, tc.src, parser.ParseComments)
+			require.NoError(t, err)
+			out, err := g.Generate(f)
+			require.Error(t, err)
+			assert.Nil(t, out)
+			for _, want := range tc.errContains {
+				assert.Contains(t, err.Error(), want)
+			}
+			for _, unwant := range tc.errNotContains {
+				assert.NotContains(t, err.Error(), unwant)
+			}
+		})
+	}
+
+	t.Run("test file retry with WithNoIter and without WithLen succeeds", func(t *testing.T) {
+		g := NewGenerator(WithNoIter())
+		g.OutputFileName = "foo_enum_test.go"
+		f, err := parser.ParseFile(g.fileSet, "foo_test.go", "package p\n// ENUM(one, two)\ntype TestKind int\n", parser.ParseComments)
+		require.NoError(t, err)
+		out, err := g.Generate(f)
+		require.NoError(t, err)
+		assert.NotEmpty(t, out)
+	})
+}
